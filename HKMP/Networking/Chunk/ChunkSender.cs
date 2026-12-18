@@ -81,7 +81,17 @@ internal abstract class ChunkSender {
     /// Event that is called when we finish sending data. This is registered internally when the
     /// <see cref="FinishSendingData"/> method is called and we are waiting for the current chunk to finish sending.
     /// </summary>
-    private event Action FinishSendingDataEvent;
+    private Action _finishSendingCallbacks;
+
+    /// <summary>
+    /// Lock for the finish callbacks and the number of unfinished packets.
+    /// </summary>
+    private readonly object _finishLock = new object();
+
+    /// <summary>
+    /// The number of packets that are queued or being sent.
+    /// </summary>
+    private int _numUnfinishedPackets;
 
     /// <summary>
     /// Construct the chunk sender by initializing the blocking collection and manual reset event, and allocating the
@@ -104,8 +114,17 @@ internal abstract class ChunkSender {
         _sendTaskTokenSource?.Cancel();
         _sendTaskTokenSource?.Dispose();
         _sendTaskTokenSource = new CancellationTokenSource();
-        
-        new Thread(() => StartSends(_sendTaskTokenSource.Token)).Start();
+
+        // Forget what is left of a previous connection
+        while (_toSendPackets.TryTake(out _)) {
+        }
+
+        lock (_finishLock) {
+            _numUnfinishedPackets = 0;
+            _finishSendingCallbacks = null;
+        }
+
+        new Thread(() => StartSends(_sendTaskTokenSource.Token)) { Name = "HKMP chunk sender" }.Start();
     }
 
     /// <summary>
@@ -124,20 +143,34 @@ internal abstract class ChunkSender {
     public void FinishSendingData(Action callback) {
         // If we aren't currently sending and the queue does not contain any packets to send, we immediately invoke
         // the callback and return
-        if (!_isSending && _toSendPackets.Count == 0) {
-            callback?.Invoke();
-            return;
+        lock (_finishLock) {
+            if (_numUnfinishedPackets != 0) {
+                // Otherwise, we call it once after the last packet
+                _finishSendingCallbacks += callback;
+                return;
+            }
         }
 
-        // Otherwise, we register the event
-        // We do it like this so we can deregister the event immediately after it is called, so it doesn't trigger
-        // more than once
-        Action lambda = null;
-        lambda = () => {
-            callback?.Invoke();
-            FinishSendingDataEvent -= lambda;
-        };
-        FinishSendingDataEvent += lambda;
+        callback?.Invoke();
+    }
+
+    /// <summary>
+    /// Mark a packet as finished, and invoke the finish callbacks if it was the last one.
+    /// </summary>
+    private void OnPacketFinished() {
+        Action callbacks;
+
+        lock (_finishLock) {
+            _numUnfinishedPackets -= 1;
+            if (_numUnfinishedPackets > 0) {
+                return;
+            }
+
+            callbacks = _finishSendingCallbacks;
+            _finishSendingCallbacks = null;
+        }
+
+        callbacks?.Invoke();
     }
 
     /// <summary>
@@ -145,6 +178,10 @@ internal abstract class ChunkSender {
     /// </summary>
     /// <param name="packet">The packet to send.</param>
     public void EnqueuePacket(Packet.Packet packet) {
+        lock (_finishLock) {
+            _numUnfinishedPackets += 1;
+        }
+
         _toSendPackets.Add(packet);
     }
 
@@ -195,10 +232,6 @@ internal abstract class ChunkSender {
     /// <param name="cancellationToken">The cancellation token for cancelling the sending process.</param>
     private void StartSends(CancellationToken cancellationToken) {
         while (!cancellationToken.IsCancellationRequested) {
-            if (_toSendPackets.Count == 0) {
-                FinishSendingDataEvent?.Invoke();
-            }
-
             Packet.Packet packet;
             try {
                 packet = _toSendPackets.Take(cancellationToken);
@@ -206,12 +239,14 @@ internal abstract class ChunkSender {
                 continue;
             }
 
-            _isSending = true;
+            // Clear the acknowledgements of the previous chunk, otherwise we would never finish sending this one
+            Array.Clear(_acked, 0, _acked.Length);
+            _currentSliceId = 0;
+            _numAckedSlices = 0;
 
             //Logger.Debug("Successfully taken new packet from blocking collection, starting networking chunk");
 
             Array.Clear(_sliceStopwatches, 0, _sliceStopwatches.Length);
-            _numAckedSlices = 0;
 
             var packetBytes = packet.ToArray();
 
@@ -226,11 +261,14 @@ internal abstract class ChunkSender {
             // Skip over chunks that exceed the maximum size that our system can handle
             if (_chunkSize > ConnectionManager.MaxChunkSize) {
                 Logger.Error($"Could not send packet that exceeds max chunk size: {_chunkSize}");
+                OnPacketFinished();
                 continue;
             }
 
             // Copy the raw bytes from the packet into the chunk data array
             Array.Copy(packetBytes, _chunkData, _chunkSize);
+
+            _isSending = true;
 
             do {
                 //Logger.Debug($"Sending next slice: {_currentSliceId}");
@@ -276,6 +314,10 @@ internal abstract class ChunkSender {
             //Logger.Debug($"Incrementing chunk ID to: {_chunkId + 1}");
             _chunkId += 1;
             _isSending = false;
+
+            if (!cancellationToken.IsCancellationRequested) {
+                OnPacketFinished();
+            }
         }
 
         //Logger.Debug("Resetting values of chunk sender");

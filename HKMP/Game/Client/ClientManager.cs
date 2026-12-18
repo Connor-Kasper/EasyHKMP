@@ -143,6 +143,16 @@ internal class ClientManager : IClientManager {
     private bool _fullSynchronisation;
 
     /// <summary>
+    /// Whether we play in the world of the server, instead of on our own save file.
+    /// </summary>
+    private bool _shareSaves;
+
+    /// <summary>
+    /// Protects our own save files while we play in the world of a host.
+    /// </summary>
+    private readonly HostWorldManager _hostWorldManager = new();
+
+    /// <summary>
     /// Whether we have already determined whether we are scene host or not for the entity system.
     /// </summary>
     private bool _sceneHostDetermined;
@@ -273,13 +283,15 @@ internal class ClientManager : IClientManager {
         // Then authorize the key on the locally hosted server
         serverManager.AuthorizeKey(_modSettings.AuthKey);
 
+        _hostWorldManager.Initialize();
+
         // Register handlers for events from UI
         _uiManager.RequestClientConnectEvent += (address, port, username, autoConnect) => {
             _autoConnect = autoConnect;
             Connect(address, port, username);
         };
         _uiManager.RequestClientDisconnectEvent += Disconnect;
-        _uiManager.RequestServerStartHostEvent += _ => {
+        _uiManager.RequestServerStartHostEvent += (_, _) => {
             _saveManager.IsHostingServer = true;
         };
         _uiManager.RequestServerStopHostEvent += () => {
@@ -310,6 +322,9 @@ internal class ClientManager : IClientManager {
 
         if (_fullSynchronisation) {
             _entityManager.RegisterHooks();
+        }
+
+        if (_shareSaves) {
             _saveManager.RegisterHooks();
         }
         
@@ -338,6 +353,9 @@ internal class ClientManager : IClientManager {
 
         if (_fullSynchronisation) {
             _entityManager.DeregisterHooks();
+        }
+
+        if (_shareSaves) {
             _saveManager.DeregisterHooks();
         }
         
@@ -618,6 +636,7 @@ internal class ClientManager : IClientManager {
 
         // Note whether full synchronisation is enabled
         _fullSynchronisation = serverInfo.FullSynchronisation;
+        _shareSaves = serverInfo.ShareSaves;
 
         // Register hooks and packet handlers before we load into the game
         RegisterHooks();
@@ -627,15 +646,16 @@ internal class ClientManager : IClientManager {
         _addonManager.UpdateNetworkedAddonOrder(serverInfo.AddonOrder);
 
         if (!_autoConnect) {
-            if (_fullSynchronisation) {
-                // This was not an auto-connect and full synchronisation is enabled, so we set save data.
-                // Otherwise, with hosting we already have the save data, or with no full synchronisation, we don't
-                // need it.
+            if (_shareSaves) {
+                // This was not an auto-connect and saves are shared, so we set save data.
+                // Otherwise, with hosting we already have the save data, or without shared saves, we don't need it.
                 _saveManager.SetSaveWithData(serverInfo.CurrentSave);
+                _hostWorldManager.Enter(serverInfo.CurrentSave.Location);
                 _uiManager.EnterGameFromMultiplayerMenu(serverInfo.CurrentSave.NewForPlayer);
             } else {
-                // This was not an auto-connect and full synchronisation is disabled, so we need to prompt the user
+                // This was not an auto-connect and saves are not shared, so we need to prompt the user
                 // with a local save file that they want to use
+                UiManager.InternalChatBox.AddMessage("Everyone plays on their own file. Choose the one you want to use.");
                 _uiManager.OpenSaveSlotSelection(saveSelected => {
                     // If this callback executes, but we have not selected a save (by pressing the back button on the
                     // save selection screen, we need to disconnect from the server again, because we are not entering
@@ -1263,7 +1283,7 @@ internal class ClientManager : IClientManager {
     /// </summary>
     /// <param name="saveUpdate">The SaveUpdate packet data.</param>
     private void OnSaveUpdate(SaveUpdate saveUpdate) {
-        if (!_fullSynchronisation) {
+        if (!_shareSaves) {
             return;
         }
 

@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using Hkmp.Game.Client.Save;
 using Hkmp.Util;
 using Newtonsoft.Json;
@@ -16,6 +18,12 @@ internal class ModSaveFile {
     [JsonProperty("playerSaveData")]
     public Dictionary<string, SaveData> PlayerSaveData { get; set; }
 
+    /// <summary>
+    /// The last location of each player, by their auth key. Not in save files of older versions.
+    /// </summary>
+    [JsonProperty("playerLocations")]
+    public Dictionary<string, PlayerLocation> PlayerLocations { get; set; } = new();
+
     public ModSaveFile() {
         PlayerSaveData = new Dictionary<string, SaveData>();
     }
@@ -32,6 +40,8 @@ internal class ModSaveFile {
             serverSaveData.PlayerSaveData[authKey] = EncodeUtil.ConvertToServerSaveData(PlayerSaveData[authKey]);
         }
         
+        serverSaveData.PlayerLocations = new ConcurrentDictionary<string, PlayerLocation>(PlayerLocations);
+
         return serverSaveData;
     }
 
@@ -50,6 +60,8 @@ internal class ModSaveFile {
             // Store the entries in the player save data dictionary of the instance
             modSaveFile.PlayerSaveData[authKey] = saveData;
         }
+
+        modSaveFile.PlayerLocations = serverSaveData.PlayerLocations.ToDictionary(pair => pair.Key, pair => pair.Value);
 
         return modSaveFile;
     }

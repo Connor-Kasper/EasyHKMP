@@ -46,6 +46,11 @@ internal class ServerInfo : IPacketData {
     public bool FullSynchronisation { get; set; }
 
     /// <summary>
+    /// Whether players use the save data of the server. If not, they play on their own save files.
+    /// </summary>
+    public bool ShareSaves { get; set; }
+
+    /// <summary>
     /// The save data currently used on the server.
     /// </summary>
     public CurrentSave CurrentSave { get; set; }
@@ -69,6 +74,7 @@ internal class ServerInfo : IPacketData {
             ServerSettingsUpdate.WriteData(packet);
             
             packet.Write(FullSynchronisation);
+            packet.Write(ShareSaves);
 
             CurrentSave.WriteData(packet);
         
@@ -116,6 +122,7 @@ internal class ServerInfo : IPacketData {
             ServerSettingsUpdate.ReadData(packet);
 
             FullSynchronisation = packet.ReadBool();
+            ShareSaves = packet.ReadBool();
 
             CurrentSave = new CurrentSave();
             CurrentSave.ReadData(packet);

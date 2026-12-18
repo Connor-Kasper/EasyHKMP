@@ -21,6 +21,11 @@ internal abstract class UdpDatagramTransport : DatagramTransport {
     /// </summary>
     public BlockingCollection<ReceivedData> ReceivedDataCollection { get; }
 
+    /// <summary>
+    /// Whether the transport is closed, after which it will not receive anything anymore.
+    /// </summary>
+    public bool IsClosed => _cancellationTokenSource.IsCancellationRequested;
+
     protected UdpDatagramTransport() {
         _cancellationTokenSource = new CancellationTokenSource();
 

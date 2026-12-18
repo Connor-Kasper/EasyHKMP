@@ -1,32 +1,58 @@
-# HKMP <img src="https://files.catbox.moe/x2wnhc.svg" width="52" align="right">
+# Easy HKMP
 
-## What is Hollow Knight Multiplayer?
-As the name might suggest, Hollow Knight Multiplayer (HKMP) is a multiplayer mod for the popular 2D action-adventure game Hollow Knight.
-The main purpose of this mod is to allow people to host games and let others join them in their adventures.
-There is a dedicated [Discord server](https://discord.gg/KbgxvDyzHP) for the mod where you can ask questions or generally talk about the mod.
-Moreover, you can leave suggestions or bug reports. The latest announcements will be posted there.
+Play Hollow Knight with friends over Steam: no VPN, no port forwarding and no IP addresses.
+
+Easy HKMP is a modified version of [HKMP](https://github.com/Extremelyd1/HKMP) by Extremelyd1 and contributors.
+It is not an official HKMP release, so please report problems with it here and not to them.
 
 ## Install
-### Quick start
-A [community-made guide](https://geroyuni.notion.site/HKMP-Hollow-Knight-Multiplayer-21723018c74c41d3bc555ee9cfaeb743) exists to get started easily with the mod.
-If you are not experienced with Github and/or Hollow Knight modding, this is the recommended way to start using the mod.
-Alternatively, the sections below illustrate how to get the mod from the installer or install it manually.
 
-### Modding installer
-The latest version of the mod can be found on [Lumafly](https://github.com/themulhima/lumafly), a modding installer for Hollow Knight 1.5.
-Using [this link](https://themulhima.github.io/Lumafly?download) will automatically download the correct version of the Lumafly installer for your OS.
-This installer will then automatically download the modding API and you can install the mod via an easy-to-use interface.
+For Windows with the Steam version of Hollow Knight. You don't need Lumafly.
 
-### Manual install
-The mod works through the [Hollow Knight Modding API](https://github.com/hk-modding/api).
-After installing the API, this mod can be installed by dropping the compiled DLL into your mods folder, which can be found in your Steam installation:
-(Beware that these are the default locations. Your install may be on a different drive, in that case change your path accordingly.)
+1. **[Download EasyHKMP.zip](https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip)**
+2. Right-click the zip and choose **Extract All**.
+3. In the extracted folder, double-click **Install** and follow the window.
+   If Windows shows a blue warning, click **More info**, then **Run anyway**. It appears because the installer is new and
+   not signed. You can read what it does in [`install.ps1`](installer/install.ps1).
 
-- **Windows**: `C:\Program Files (x86)\Steam\steamapps\common\Hollow Knight\hollow_knight_Data\Managed\Mods\`
-- **Mac**: `~/Library/Application Support/Steam/steamapps/common/Hollow Knight/hollow_knight.app/`, then click "open package contents" and `content -> resources -> data -> managed -> mods`
-- **Linux**: `~/.local/share/Steam/steamapps/common/Hollow Knight/hollow_knight_Data/Managed/Mods/`
+The installer backs up your saves, helps you switch to the game version that the mod needs (1.5.78.11833), and installs the
+[Modding API](https://github.com/hk-modding/api) and the mod. Everyone who plays needs the same version of Easy HKMP.
 
-The latest version of the compiled DLL can be found on the [releases page](https://github.com/Extremelyd1/HKMP/releases).
+If you use Lumafly, don't update or reinstall HKMP there, because that puts the regular version back.
+
+## Play
+
+- **Host:** Start Multiplayer > Host a game > My Steam friends, and choose a save. Pause the game to see the join code, invite
+  friends or kick someone.
+- **Join:** Start Multiplayer > Join a Steam friend, or Join with a code.
+
+The host chooses which saves are used:
+
+| Option | What happens |
+| --- | --- |
+| Host's world | Everyone plays in the host's save, which also stores each friend's character and position. Friends' own saves are not changed. |
+| Own files | Everyone plays on their own save. |
+| Own files, same enemies | Like Own files, with shared enemies and bosses. Experimental. |
+
+In the host's world, progress is written when the host rests at a bench or quits to the menu.
+
+## Status
+
+This is an early version. Hosting, joining a local server, and storing characters and positions were tested in the game.
+Joining over Steam from another PC has not been tested yet.
+
+## Differences and licence
+
+[FORK_CHANGES.md](FORK_CHANGES.md) lists what differs from HKMP, and whose work it builds on. Like HKMP, this version is
+licensed under LGPL-2.1 (see [LICENSE](LICENSE)).
+
+To build it, follow the HKMP instructions below, then run `python installer/package.py` to make the zip.
+
+---
+
+# About HKMP
+
+The text below comes from the original HKMP README. Its parts about connecting and port forwarding do not apply to Easy HKMP.
 
 ## Usage
 The main interface of the mod can be found in the pause menu in-game.

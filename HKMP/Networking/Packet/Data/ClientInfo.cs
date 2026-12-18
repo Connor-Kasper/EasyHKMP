@@ -21,6 +21,16 @@ internal class ClientInfo : IPacketData {
     public string Username { get; set; }
 
     /// <summary>
+    /// The version of the mod that the client uses.
+    /// </summary>
+    public string ModVersion { get; set; }
+
+    /// <summary>
+    /// The PIN from the join code or invite that the client used, or 0 if there was none.
+    /// </summary>
+    public uint JoinPin { get; set; }
+
+    /// <summary>
     /// The authentication key of the client.
     /// </summary>
     public string AuthKey { get; set; }
@@ -32,6 +42,8 @@ internal class ClientInfo : IPacketData {
 
     /// <inheritdoc />
     public void WriteData(IPacket packet) {
+        packet.Write(ModVersion);
+        packet.Write(JoinPin);
         packet.Write(Username);
         packet.Write(AuthKey);
 
@@ -49,6 +61,8 @@ internal class ClientInfo : IPacketData {
 
     /// <inheritdoc />
     public void ReadData(IPacket packet) {
+        ModVersion = packet.ReadString(32);
+        JoinPin = packet.ReadUInt();
         Username = packet.ReadString(ServerManager.UsernameMaxLength);
         AuthKey = packet.ReadString();
 

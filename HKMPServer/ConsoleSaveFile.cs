@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Linq;
 using Hkmp.Game.Server.Save;
 using Hkmp.Util;
 using Newtonsoft.Json;
@@ -28,7 +30,9 @@ namespace HkmpServer {
             foreach (var authKey in PlayerSaveData.Keys) {
                 serverSaveData.PlayerSaveData[authKey] = EncodeUtil.ConvertToServerSaveData(PlayerSaveData[authKey]);
             }
-        
+
+            serverSaveData.PlayerLocations = new ConcurrentDictionary<string, PlayerLocation>(PlayerLocations);
+
             return serverSaveData;
         }
 
@@ -45,6 +49,9 @@ namespace HkmpServer {
                 // Store the entries in the player save data dictionary of the instance
                 consoleSaveFile.PlayerSaveData[authKey] = entries;
             }
+
+            consoleSaveFile.PlayerLocations = serverSaveData.PlayerLocations
+                .ToDictionary(pair => pair.Key, pair => pair.Value);
 
             return consoleSaveFile;
         }

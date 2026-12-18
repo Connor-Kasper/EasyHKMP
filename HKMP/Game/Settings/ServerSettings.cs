@@ -12,42 +12,42 @@ namespace Hkmp.Game.Settings;
 public class ServerSettings : IServerSettings, IEquatable<ServerSettings> {
     /// <inheritdoc />
     [SettingAlias("pvp")]
-    [ModMenuSetting("PvP", "Player versus Player damage")]
+    [ModMenuSetting("PvP", "Players can hurt each other")]
     public bool IsPvpEnabled { get; set; }
 
     /// <inheritdoc />
     [SettingAlias("bodydamage")]
-    [ModMenuSetting("Body Damage", "If PvP is on, whether player hitboxes do damage")]
+    [ModMenuSetting("Body Damage", "With PvP on, touching another player hurts")]
     public bool IsBodyDamageEnabled { get; set; } = true;
 
     /// <inheritdoc />
     [SettingAlias("globalmapicons")]
-    [ModMenuSetting("Global Map Icons", "Always show map icons for all players")]
+    [ModMenuSetting("Everyone on the Map", "Always show all players on the map")]
     public bool AlwaysShowMapIcons { get; set; }
 
     /// <inheritdoc />
     [SettingAlias("compassicon", "compassicons", "waywardicon", "waywardicons")]
-    [ModMenuSetting("Wayward Compass Map Icons", "Only show map icons when Wayward Compass is equipped")]
+    [ModMenuSetting("Compass Wearers on the Map", "Show players who wear Wayward Compass on the map")]
     public bool OnlyBroadcastMapIconWithWaywardCompass { get; set; } = true;
 
     /// <inheritdoc />
     [SettingAlias("names")]
-    [ModMenuSetting("Show Names", "Show names of player above their characters")]
+    [ModMenuSetting("Show Names", "Show player names above their heads")]
     public bool DisplayNames { get; set; } = true;
 
     /// <inheritdoc />
     [SettingAlias("teams")]
-    [ModMenuSetting("Teams", "Whether players can join teams")]
+    [ModMenuSetting("Teams", "Players can join teams")]
     public bool TeamsEnabled { get; set; }
 
     /// <inheritdoc />
     [SettingAlias("skins")]
-    [ModMenuSetting("Skins", "Whether players can have skins")]
+    [ModMenuSetting("Skins", "Players can use skins")]
     public bool AllowSkins { get; set; } = true;
 
     /// <inheritdoc />
     [SettingAlias("parries")]
-    [ModMenuSetting("Parries", "Whether parrying certain player attacks is possible")]
+    [ModMenuSetting("Parries", "With PvP on, nails can parry each other")]
     public bool AllowParries { get; set; } = true;
 
     /// <inheritdoc />
@@ -117,7 +117,7 @@ public class ServerSettings : IServerSettings, IEquatable<ServerSettings> {
 
     /// <inheritdoc />
     [SettingAlias("thornsofagonydamage", "thornsofagonydmg", "thornsdamage", "thornsdmg")]
-    [ModMenuSetting("Thorns of Agongy Damage", "The number of masks of damage that the Thorns of Agony lash deals")]
+    [ModMenuSetting("Thorns of Agony Damage", "The number of masks of damage that the Thorns of Agony lash deals")]
     public byte ThornOfAgonyDamage { get; set; } = 1;
 
     /// <inheritdoc />

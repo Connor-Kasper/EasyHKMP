@@ -1,0 +1,23 @@
+EASY HKMP - Hollow Knight multiplayer over Steam, no VPN needed
+
+INSTALL
+1. Right-click the zip and choose "Extract All".
+2. In the extracted folder, double-click Install.
+   If Windows shows a blue warning, click "More info", then "Run anyway".
+3. Follow the window. It backs up your saves and installs everything.
+   You don't need Lumafly.
+
+Everyone who plays needs this same version of the mod.
+If you use Lumafly, don't update or reinstall HKMP there. That puts the old version back.
+
+PLAY
+Host: Start Multiplayer > Host a game > My Steam friends, then choose a save.
+      Pause to see the join code, invite friends or kick someone.
+Join: Start Multiplayer > Join a Steam friend, or Join with a code.
+
+REMOVE
+Delete hollow_knight_Data\Managed\Mods\HKMP in the game folder. To play the newest version
+of Hollow Knight again, choose "Default Public Version" under Game Versions & Betas in Steam.
+
+More help, source code and licences: https://github.com/Connor-Kasper/EasyHKMP
+This is a modified version of HKMP by Extremelyd1 and contributors (LGPL-2.1), not an official release.

@@ -39,6 +39,11 @@ internal class SkinLoader {
     /// </summary>
     private readonly string _skinFolderPath;
 
+    /// <summary>
+    /// The folder names of the loaded skins by their ID, for showing in menus.
+    /// </summary>
+    public static SortedDictionary<byte, string> SkinNames { get; } = new();
+
     public SkinLoader() {
         var modsFolderPath = GetModsFolder();
 
@@ -105,6 +110,7 @@ internal class SkinLoader {
 
             // Save it in the mapping and overwrite an existing entry
             skins[idByte] = playerSkin;
+            SkinNames[idByte] = Path.GetFileName(directoryPath);
             // Also save the ID in a set so we know it is used already
             idsUsed.Add(idByte);
         }
@@ -141,6 +147,7 @@ internal class SkinLoader {
 
             // Save it in the mapping and overwrite an existing entry
             skins[idByte] = directorySkinPair.Value;
+            SkinNames[idByte] = Path.GetFileName(directoryPath);
             // Also save the ID in a set so we know it is used now
             idsUsed.Add(idByte);
         }

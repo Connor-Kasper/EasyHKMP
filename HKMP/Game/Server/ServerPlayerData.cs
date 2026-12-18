@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Hkmp.Api.Server;
 using Hkmp.Game.Server.Auth;
 using Hkmp.Math;
@@ -25,7 +26,28 @@ internal class ServerPlayerData : IServerPlayer {
     public string CurrentScene { get; set; }
 
     /// <inheritdoc />
-    public Vector2 Position { get; set; } = Vector2.Zero;
+    public Vector2 Position {
+        get => _position;
+        set {
+            if (value != _position) {
+                _positionStopwatch.Restart();
+            }
+
+            _position = value;
+        }
+    }
+
+    private Vector2 _position = Vector2.Zero;
+
+    /// <summary>
+    /// Measures how long the player has been at their current position.
+    /// </summary>
+    private readonly Stopwatch _positionStopwatch = Stopwatch.StartNew();
+
+    /// <summary>
+    /// Whether the player has been standing still, so they are likely not in the air or on something dangerous.
+    /// </summary>
+    public bool IsStandingStill => _positionStopwatch.ElapsedMilliseconds >= 300;
 
     /// <inheritdoc />
     public bool Scale { get; set; }

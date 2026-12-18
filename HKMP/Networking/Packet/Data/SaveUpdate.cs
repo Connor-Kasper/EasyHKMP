@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Hkmp.Game.Server.Save;
 
 namespace Hkmp.Networking.Packet.Data;
 
@@ -70,6 +71,11 @@ internal class CurrentSave : IPacketData {
     /// </summary>
     public Dictionary<ushort, byte[]> SaveData { get; set; }
 
+    /// <summary>
+    /// The location where the player continues, or null to start at their last bench.
+    /// </summary>
+    public PlayerLocation Location { get; set; }
+
     public CurrentSave() {
         SaveData = new Dictionary<ushort, byte[]>();
     }
@@ -79,6 +85,13 @@ internal class CurrentSave : IPacketData {
         packet.Write(NewForPlayer);
 
         WriteSaveDataDict(SaveData, packet);
+
+        packet.Write(Location != null);
+        if (Location != null) {
+            packet.Write(Location.Scene);
+            packet.Write(Location.X);
+            packet.Write(Location.Y);
+        }
     }
 
     /// <inheritdoc />
@@ -86,6 +99,14 @@ internal class CurrentSave : IPacketData {
         NewForPlayer = packet.ReadBool();
 
         SaveData = ReadSaveDataDict(packet);
+
+        if (packet.ReadBool()) {
+            Location = new PlayerLocation {
+                Scene = packet.ReadString(),
+                X = packet.ReadFloat(),
+                Y = packet.ReadFloat()
+            };
+        }
     }
 
     /// <summary>

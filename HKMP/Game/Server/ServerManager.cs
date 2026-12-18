@@ -99,6 +99,17 @@ internal abstract class ServerManager : IServerManager {
     protected bool FullSynchronisation;
 
     /// <summary>
+    /// Whether full synchronisation includes save data. If not, players keep to their own save files. Can only change
+    /// while the server is not running.
+    /// </summary>
+    protected bool ShareSaves = true;
+
+    /// <summary>
+    /// Lock for the save data, which changes on the networking thread while it can be saved on another.
+    /// </summary>
+    protected readonly object SaveDataLock = new object();
+
+    /// <summary>
     /// The save data for the server. The instance will be created in the constructor and is passed around to other
     /// objects. Therefore, it should not change instances.
     /// </summary>
@@ -242,7 +253,7 @@ internal abstract class ServerManager : IServerManager {
         CommandManager.RegisterCommand(_teamCommand);
         CommandManager.RegisterCommand(_skinCommand);
 
-        if (FullSynchronisation) {
+        if (FullSynchronisation && ShareSaves) {
             CommandManager.RegisterCommand(_copySaveCommand);
         }
     }
@@ -260,7 +271,7 @@ internal abstract class ServerManager : IServerManager {
         CommandManager.DeregisterCommand(_teamCommand);
         CommandManager.DeregisterCommand(_skinCommand);
 
-        if (FullSynchronisation) {
+        if (FullSynchronisation && ShareSaves) {
             CommandManager.DeregisterCommand(_copySaveCommand);
         }
     }
@@ -426,8 +437,9 @@ internal abstract class ServerManager : IServerManager {
         Logger.Info($"Received EnterScene data from ({id}, {playerData.Username}), new scene: {newSceneName}");
 
         // Store it in their PlayerData object
-        playerData.CurrentScene = newSceneName;
+        // The position goes first, so the old position can't be stored as a location in the new scene
         playerData.Position = playerEnterScene.Position;
+        playerData.CurrentScene = newSceneName;
         playerData.Scale = playerEnterScene.Scale;
         playerData.AnimationId = playerEnterScene.AnimationClipId;
 
@@ -600,7 +612,7 @@ internal abstract class ServerManager : IServerManager {
             return;
         }
 
-        HandlePlayerLeaveScene(id, false, false, playerLeaveScene.SceneName);
+        HandlePlayerLeaveScene(id, false, playerLeaveScene.SceneName);
 
         try {
             PlayerLeaveSceneEvent?.Invoke(playerData);
@@ -621,6 +633,8 @@ internal abstract class ServerManager : IServerManager {
         }
 
         if (playerUpdate.UpdateTypes.Contains(PlayerUpdateType.Position)) {
+            // Before moving away, the old position may have been a safe place
+            RecordLocation(playerData);
             playerData.Position = playerUpdate.Position;
 
             SendDataInSameScene(
@@ -988,10 +1002,9 @@ internal abstract class ServerManager : IServerManager {
     /// </summary>
     /// <param name="id">The ID of the player that left the scene.</param>
     /// <param name="disconnected">Whether the player disconnected from the server.</param>
-    /// <param name="timeout">Whether the disconnect was due to connection timeout.</param>
     /// <param name="sceneName">The name of the scene that the player left (if known from a received packet), or null
     /// if no such name is known.</param>
-    private void HandlePlayerLeaveScene(ushort id, bool disconnected, bool timeout = false, string sceneName = null) {
+    private void HandlePlayerLeaveScene(ushort id, bool disconnected, string sceneName = null) {
         if (!_playerData.TryGetValue(id, out var playerData)) {
             Logger.Warn($"Handling player leave scene (dc: {disconnected}) for ID {id}, but player is not in mapping");
             return;
@@ -1006,6 +1019,8 @@ internal abstract class ServerManager : IServerManager {
         
         Logger.Info($"Handling player leave scene (dc: {disconnected}) for ID {id}, left scene: {sceneName}");
 
+        RecordLocation(playerData);
+
         // If the current scene of the player is the one being left, we can set it to an empty string
         // It can happen that enter scene data arrives earlier than the leave scene packet, in which case this will
         // not be true, and we don't want to set the current scene (which is now already something else) to empty
@@ -1013,8 +1028,6 @@ internal abstract class ServerManager : IServerManager {
             playerData.CurrentScene = "";
         }
 
-        var username = playerData.Username;
-        
         // Keep track of whether the scene that the player has left is now empty
         var isSceneNowEmpty = true;
 
@@ -1049,9 +1062,8 @@ internal abstract class ServerManager : IServerManager {
                     Logger.Info($"  {idPlayerDataPair.Key} has become scene host");
                 }
 
-                if (disconnected) {
-                    updateManager.AddPlayerDisconnectData(id, username, timeout);
-                } else {
+                // All players are already told about a disconnect in ProcessPlayerDisconnect
+                if (!disconnected) {
                     updateManager.AddPlayerLeaveSceneData(id, sceneName);
                 }
             }
@@ -1107,10 +1119,9 @@ internal abstract class ServerManager : IServerManager {
             );
         }
 
-        // Now remove the client from the player data mapping
-        _playerData.TryRemove(id, out _);
-        
-        HandlePlayerLeaveScene(id, true, timeout);
+        // This also removes the client from the player data mapping. That should not happen earlier, otherwise no other
+        // player becomes the host of the scene
+        HandlePlayerLeaveScene(id, true);
 
         try {
             PlayerDisconnectEvent?.Invoke(playerData);
@@ -1131,9 +1142,13 @@ internal abstract class ServerManager : IServerManager {
 
         Logger.Info($"Received PlayerDeath data from ({id}, {playerData.Username})");
 
-        if (ServerSaveData.IsSteelSoul()) {
+        if (ShareSaves && ServerSaveData.IsSteelSoul()) {
             // We are running a Steel Soul save file, so we wipe the player-specific data for the player
-            ServerSaveData.PlayerSaveData.Remove(playerData.AuthKey);
+            lock (SaveDataLock) {
+                ServerSaveData.PlayerSaveData.Remove(playerData.AuthKey);
+            }
+
+            ServerSaveData.PlayerLocations.TryRemove(playerData.AuthKey, out _);
             
             Logger.Info("  Wiped player save data (Steel Soul)");
         }
@@ -1249,6 +1264,8 @@ internal abstract class ServerManager : IServerManager {
     /// Callback method for when the server is shut down.
     /// </summary>
     private void OnServerShutdown() {
+        RecordAllLocations();
+
         // Clear all existing player data
         _playerData.Clear();
     }
@@ -1264,6 +1281,14 @@ internal abstract class ServerManager : IServerManager {
     }
 
     /// <summary>
+    /// Check whether the given peer may join the current session.
+    /// </summary>
+    /// <param name="peer">The peer that tries to join.</param>
+    /// <param name="joinPin">The PIN that the peer supplied, or 0 if there was none.</param>
+    /// <returns>Null if the peer may join, otherwise the message to show to them.</returns>
+    protected virtual string CheckAccess(PeerId peer, uint joinPin) => null;
+
+    /// <summary>
     /// Method for handling a login request for a new client.
     /// </summary>
     /// <param name="netServerClient">The net server client that tries to connect.</param>
@@ -1271,13 +1296,31 @@ internal abstract class ServerManager : IServerManager {
     /// <param name="serverInfo">The server info instance to modify based on whether the client should be accepted
     /// or not.</param>
     private void OnConnectionRequest(NetServerClient netServerClient, ClientInfo clientInfo, ServerInfo serverInfo) {
-        Logger.Info($"Received connection request from IP: {netServerClient.EndPoint}, username: {clientInfo.Username}");
+        Logger.Info($"Received connection request from: {netServerClient.Peer}, username: {clientInfo.Username}");
 
-        if (_banList.IsIpBanned(netServerClient.EndPoint.Address.ToString()) || _banList.Contains(clientInfo.AuthKey)) {
+        if (_banList.IsIpBanned(netServerClient.Peer.Address) || _banList.Contains(clientInfo.AuthKey)) {
             Logger.Debug("  Client is banned from the server, rejected connection");
 
             serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
             serverInfo.ConnectionRejectedMessage = "Banned from the server";
+            return;
+        }
+
+        if (clientInfo.ModVersion != Version.String) {
+            Logger.Info($"  Client has different version: {clientInfo.ModVersion}, rejected connection");
+
+            serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
+            serverInfo.ConnectionRejectedMessage =
+                $"Different mod versions. Host: {Version.String}, you: {clientInfo.ModVersion}. Install the same one.";
+            return;
+        }
+
+        var accessMessage = CheckAccess(netServerClient.Peer, clientInfo.JoinPin);
+        if (accessMessage != null) {
+            Logger.Info("  Client is not allowed to join this session, rejected connection");
+
+            serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
+            serverInfo.ConnectionRejectedMessage = accessMessage;
             return;
         }
 
@@ -1380,6 +1423,7 @@ internal abstract class ServerManager : IServerManager {
         };
 
         serverInfo.FullSynchronisation = FullSynchronisation;
+        serverInfo.ShareSaves = FullSynchronisation && ShareSaves;
         
         // Construct the player info to send to the new client in the server info
         var playerInfo = new List<(ushort, string)>();
@@ -1404,12 +1448,16 @@ internal abstract class ServerManager : IServerManager {
         serverInfo.PlayerInfo = playerInfo;
 
         // Obtain the save data for the connecting client and add it to the server info
-        serverInfo.CurrentSave = ServerSaveData.GetCurrentSaveData(clientInfo.AuthKey);
+        lock (SaveDataLock) {
+            serverInfo.CurrentSave = serverInfo.ShareSaves
+                ? ServerSaveData.GetCurrentSaveData(clientInfo.AuthKey)
+                : new CurrentSave();
+        }
 
         // Create new player data and store it
         var playerData = new ServerPlayerData(
             netServerClient.Id,
-            netServerClient.EndPoint.ToString(),
+            netServerClient.Peer.ToString(),
             clientInfo.Username,
             clientInfo.AuthKey,
             _authorizedList
@@ -1576,7 +1624,41 @@ internal abstract class ServerManager : IServerManager {
     /// <param name="id">The ID of the player.</param>
     /// <param name="packet">The SaveUpdate packet data.</param>
     protected virtual void OnSaveUpdate(ushort id, SaveUpdate packet) {
-        if (!FullSynchronisation) {
+        lock (SaveDataLock) {
+            HandleSaveUpdate(id, packet);
+        }
+    }
+
+    /// <summary>
+    /// Store the location of the player in the save data, if saves are shared and they are standing still.
+    /// </summary>
+    private void RecordLocation(ServerPlayerData playerData) {
+        if (!FullSynchronisation || !ShareSaves || !playerData.IsStandingStill ||
+            string.IsNullOrEmpty(playerData.CurrentScene)) {
+            return;
+        }
+
+        ServerSaveData.PlayerLocations[playerData.AuthKey] = new PlayerLocation {
+            Scene = playerData.CurrentScene,
+            X = playerData.Position.X,
+            Y = playerData.Position.Y
+        };
+    }
+
+    /// <summary>
+    /// Store the locations of all players, for when the game is saved or the server stops.
+    /// </summary>
+    protected void RecordAllLocations() {
+        foreach (var playerData in _playerData.Values) {
+            RecordLocation(playerData);
+        }
+    }
+
+    /// <summary>
+    /// Store a save update and send it to the other players if needed.
+    /// </summary>
+    private void HandleSaveUpdate(ushort id, SaveUpdate packet) {
+        if (!FullSynchronisation || !ShareSaves) {
             return;
         }
 

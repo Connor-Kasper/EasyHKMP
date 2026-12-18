@@ -701,6 +701,11 @@ internal class SaveManager {
         
         Logger.Info("Received current save, updating...");
 
+        // Start from an empty save, so nothing of the player's own progress ends up in the world of the host
+        PlayerData.instance.Reset();
+        SceneData.instance.Reset();
+        ResetLastPlayerData();
+
         foreach (var keyValuePair in currentSave.SaveData) {
             var index = keyValuePair.Key;
             var value = keyValuePair.Value;

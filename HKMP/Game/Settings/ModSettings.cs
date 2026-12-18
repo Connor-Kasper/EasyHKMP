@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using Hkmp.Menu;
 using Modding.Converters;
 using Newtonsoft.Json;
@@ -47,10 +47,15 @@ internal class ModSettings {
     public HashSet<string> DisabledAddons { get; set; } = [];
 
     /// <summary>
-    /// Whether full synchronisation of bosses, enemies, worlds, and saves is enabled.
+    /// What is shared and saved in games that we host.
     /// </summary>
     // ReSharper disable once AutoPropertyCanBeMadeGetOnly.Global
-    public bool FullSynchronisation { get; set; }
+    public SaveMode SaveMode { get; set; } = SaveMode.SharedWorld;
+
+    /// <summary>
+    /// The port for hosting a game with direct connections.
+    /// </summary>
+    public int HostPort { get; set; } = 26950;
 
     /// <summary>
     /// The last used server settings in a hosted server.

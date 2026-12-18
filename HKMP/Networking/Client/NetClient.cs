@@ -1,3 +1,4 @@
+// Modified 2026-12 in the HKMP Steam P2P fork (Steam P2P transport and co-op features). See FORK_CHANGES.md.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -6,6 +7,7 @@ using System.Threading;
 using Hkmp.Api.Client;
 using Hkmp.Api.Client.Networking;
 using Hkmp.Logging;
+using Hkmp.Networking.Steam;
 using Hkmp.Networking.Chunk;
 using Hkmp.Networking.Packet;
 using Hkmp.Networking.Packet.Data;
@@ -116,13 +118,28 @@ internal class NetClient : INetClient {
         string authKey,
         List<AddonData> addonData
     ) {
-        Logger.Debug($"Trying to connect NetClient to '{address}:{port}'");
         ConnectionStatus = ClientConnectionStatus.Connecting;
+
+        // Pick the transport: "steam:<SteamID64>" connects over Steam P2P (port is ignored), anything else over UDP
+        ClientDatagramTransport transport;
+        if (PeerId.TryParseSteamAddress(address, out var hostSteamId, out var joinPin)) {
+            if (!SteamP2P.TryCreateClientTransport(hostSteamId, out transport, out var steamError)) {
+                Logger.Error($"Cannot connect over Steam P2P: {steamError}");
+
+                HandleConnectFailed(new ConnectionFailedMessageResult {
+                    Reason = ConnectionFailedReason.Other,
+                    Message = steamError
+                });
+                return;
+            }
+        } else {
+            transport = new UdpClientDatagramTransport(address, port);
+        }
 
         // Start a new thread for establishing the connection, otherwise Unity will hang
         new Thread(() => {
             try {
-                _dtlsClient.Connect(address, port);
+                _dtlsClient.Connect(transport);
             } catch (TlsTimeoutException) {
                 Logger.Info("DTLS connection timed out");
 
@@ -154,7 +171,7 @@ internal class NetClient : INetClient {
 
             Logger.Debug("Starting connection with connection manager");
             _chunkSender.Start();
-            _connectionManager.StartConnection(username, authKey, addonData);
+            _connectionManager.StartConnection(username, authKey, addonData, joinPin);
         }).Start();
     }
 
@@ -262,12 +279,8 @@ internal class NetClient : INetClient {
             throw new NotImplementedException("Unknown connection result in server info");
         }
         
-        UpdateManager?.StopUpdates();
-
-        ConnectionStatus = ClientConnectionStatus.NotConnected;
-        
-        // Invoke callback if it exists on the main thread of Unity
-        ThreadUtil.RunActionOnMainThread(() => { ConnectFailedEvent?.Invoke(result); });
+        // Fully clean up the connection, so the player can try again right away (for example with another code)
+        HandleConnectFailed(result);
     }
 
     /// <summary>
@@ -288,9 +301,12 @@ internal class NetClient : INetClient {
     /// Handles a failed connection with the given result.
     /// </summary>
     private void HandleConnectFailed(ConnectionFailedResult result) {
-        Disconnect();
+        // This can be called from networking threads, while the handlers change the UI
+        ThreadUtil.RunActionOnMainThread(() => {
+            Disconnect();
 
-        ConnectFailedEvent?.Invoke(result);
+            ConnectFailedEvent?.Invoke(result);
+        });
     }
 
     /// <inheritdoc />

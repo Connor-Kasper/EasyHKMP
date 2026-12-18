@@ -1,10 +1,12 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using GlobalEnums;
 using Hkmp.Api.Client;
+using Hkmp.Game.Server;
 using Hkmp.Game.Settings;
 using Hkmp.Networking.Client;
+using Hkmp.Networking.Steam;
 using Hkmp.Ui.Chat;
 using Hkmp.Util;
 using Modding;
@@ -78,7 +80,19 @@ internal class UiManager : IUiManager {
     /// <summary>
     /// Event that is fired when a server is requested to be hosted from the UI.
     /// </summary>
-    public event Action<int> RequestServerStartHostEvent;
+    public event Action<int, HostMode> RequestServerStartHostEvent;
+
+    /// <summary>
+    /// Event that is fired when the host wants to remove the player with the given ID.
+    /// </summary>
+    public event Action<ushort> RequestKickEvent;
+
+    /// <summary>
+    /// Function to get the ID and name of the connected players, except the host.
+    /// </summary>
+    public Func<List<(ushort Id, string Name)>> GetOtherPlayers {
+        set => _hostInterface.GetOtherPlayers = value;
+    }
 
     /// <summary>
     /// Event that is fired when a server is requested to be stopped.
@@ -110,6 +124,16 @@ internal class UiManager : IUiManager {
     /// The connect interface.
     /// </summary>
     private ConnectInterface _connectInterface;
+
+    /// <summary>
+    /// The panel in the pause menu for the host.
+    /// </summary>
+    private HostInterface _hostInterface;
+
+    /// <summary>
+    /// The host that the player asked to join through Steam while we were not in the main menu yet, or null.
+    /// </summary>
+    private (ulong SteamId, uint Pin)? _pendingSteamHost;
 
     /// <summary>
     /// The menu screen for the connection UI.
@@ -192,6 +216,9 @@ internal class UiManager : IUiManager {
             _connectGroup
         );
 
+        _hostInterface = new HostInterface();
+        _hostInterface.KickEvent += id => RequestKickEvent?.Invoke(id);
+
         var inGameGroup = new ComponentGroup(parent: uiGroup);
 
         var infoBoxGroup = new ComponentGroup(parent: inGameGroup);
@@ -209,6 +236,8 @@ internal class UiManager : IUiManager {
         // Register callbacks to make sure the UI is hidden and shown at correct times
         On.UIManager.SetState += (orig, self, state) => {
             orig(self, state);
+
+            _hostInterface.SetPaused(state == UIState.PAUSED);
 
             if (state == UIState.PAUSED) {
                 inGameGroup.SetActive(false);
@@ -242,17 +271,25 @@ internal class UiManager : IUiManager {
             orig(self);
 
             TryAddMultiplayerScreen();
+            TryJoinPendingSteamHost();
         };
+
+        SteamLobby.JoinHostRequested += (steamId, pin) => {
+            _pendingSteamHost = (steamId, pin);
+            TryJoinPendingSteamHost();
+        };
+        SteamLobby.JoinFailed += message => _connectInterface.ShowError(message);
+        SteamLobby.Initialize();
         
         TryAddMultiplayerScreen();
 
-        _connectInterface.StartHostButtonPressed += (username, port) => {
+        _connectInterface.StartHostButtonPressed += (username, port, hostMode) => {
             OpenSaveSlotSelection(saveSelected => {
                 if (!saveSelected) {
                     return;
                 }
 
-                RequestServerStartHostEvent?.Invoke(port);
+                RequestServerStartHostEvent?.Invoke(port, hostMode);
                 RequestClientConnectEvent?.Invoke(LocalhostAddress, port, username, true);
             });
         };
@@ -507,7 +544,48 @@ internal class UiManager : IUiManager {
         UM.currentDynamicMenu = _connectMenu;
         UM.menuState = MainMenuState.DYNAMIC_MENU;
 
+        _connectInterface.ShowHomePage();
         _connectGroup.SetActive(true);
+    }
+
+    /// <summary>
+    /// Join the host that the player chose through Steam if we are in the main menu. Otherwise, this is tried again when
+    /// the main menu opens.
+    /// </summary>
+    private void TryJoinPendingSteamHost() {
+        if (_pendingSteamHost == null) {
+            return;
+        }
+
+        if (_netClient.IsConnected) {
+            InternalChatBox.AddMessage("Leave this game first, then accept the invite again.");
+            _pendingSteamHost = null;
+            return;
+        }
+
+        if (!UM || !SceneUtil.IsNonGameplayScene(SceneUtil.GetCurrentSceneName())) {
+            InternalChatBox.AddMessage("Quit to the main menu to join your friend.");
+            return;
+        }
+
+        if (!_connectMenu || UM.menuState is not (
+                MainMenuState.MAIN_MENU or MainMenuState.SAVE_PROFILES or MainMenuState.DYNAMIC_MENU)) {
+            return;
+        }
+
+        var (steamId, pin) = _pendingSteamHost.Value;
+        _pendingSteamHost = null;
+
+        UM.StartCoroutine(JoinRoutine());
+        return;
+
+        IEnumerator JoinRoutine() {
+            if (UM.menuState != MainMenuState.DYNAMIC_MENU || UM.currentDynamicMenu != _connectMenu) {
+                yield return GoToMultiplayerMenu();
+            }
+
+            _connectInterface.JoinSteamHost(steamId, pin);
+        }
     }
 
     /// <summary>
@@ -561,6 +639,23 @@ internal class UiManager : IUiManager {
     }
     
     #region Internal UI manager methods
+
+    /// <summary>
+    /// Callback method for when we start hosting.
+    /// </summary>
+    /// <param name="joinCode">The code for joining, or null if the game is not hosted over Steam.</param>
+    public void OnHostingStarted(string joinCode) {
+        _hostInterface.OnHostingStarted(joinCode);
+
+        if (joinCode != null) {
+            InternalChatBox.AddMessage("You are hosting! Pause the game to invite friends or copy your join code.");
+        }
+    }
+
+    /// <summary>
+    /// Callback method for when we stop hosting.
+    /// </summary>
+    public void OnHostingStopped() => _hostInterface.OnHostingStopped();
 
     /// <summary>
     /// Callback method for when the client successfully connects.

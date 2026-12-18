@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using Hkmp.Game.Client.Save;
 using Hkmp.Logging;
@@ -50,6 +51,11 @@ internal class ServerSaveData {
     /// The player specific save data mapped to player's auth keys.
     /// </summary>
     public Dictionary<string, Dictionary<ushort, byte[]>> PlayerSaveData { get; set; }
+
+    /// <summary>
+    /// The last location of each player, by their auth key.
+    /// </summary>
+    public ConcurrentDictionary<string, PlayerLocation> PlayerLocations { get; set; } = new();
 
     /// <summary>
     /// Static constructor for initializing the indices for the Steel Soul and Godseeker variables and the Godseeker
@@ -106,6 +112,10 @@ internal class ServerSaveData {
         }
 
         currentSave.SaveData = saveData;
+
+        if (!currentSave.NewForPlayer && PlayerLocations.TryGetValue(authKey, out var location)) {
+            currentSave.Location = location;
+        }
 
         return currentSave;
     }

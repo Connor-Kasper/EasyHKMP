@@ -421,3 +421,4 @@ InitTestScene*.unity
 */lib/
 */Lib/
 LocalBuildProperties.props
+installer/EasyHKMP.zip

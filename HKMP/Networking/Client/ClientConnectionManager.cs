@@ -52,7 +52,8 @@ internal class ClientConnectionManager : ConnectionManager {
     /// <param name="authKey">The authentication key of the player.</param>
     /// <param name="addonData">List of addon data that represents the enabled networked addons that the client uses.
     /// </param>
-    public void StartConnection(string username, string authKey, List<AddonData> addonData) {
+    /// <param name="joinPin">The PIN from the join code or invite, or 0 if there is none.</param>
+    public void StartConnection(string username, string authKey, List<AddonData> addonData, uint joinPin) {
         Logger.Debug("StartConnection");
 
         // Create a connection packet that will be the entire chunk we will be sending
@@ -60,6 +61,8 @@ internal class ClientConnectionManager : ConnectionManager {
 
         // Set the client info data in the connection packet
         connectionPacket.SetSendingPacketData(ServerConnectionPacketId.ClientInfo, new ClientInfo {
+            ModVersion = Version.String,
+            JoinPin = joinPin,
             Username = username,
             AuthKey = authKey,
             AddonData = addonData

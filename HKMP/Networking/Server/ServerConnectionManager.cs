@@ -32,6 +32,11 @@ internal class ServerConnectionManager : ConnectionManager {
     private readonly Timer _timeoutTimer;
 
     /// <summary>
+    /// The callback for when the reply to the client has been sent, set while handling a connection request.
+    /// </summary>
+    private Action _finishCallback;
+
+    /// <summary>
     /// Event that is called when the client has sent the client info, and thus we can check the connection request.
     /// </summary>
     public event Action<ushort, ClientInfo, ServerInfo> ConnectionRequestEvent;
@@ -83,7 +88,7 @@ internal class ServerConnectionManager : ConnectionManager {
     /// </summary>
     /// <param name="callback">The action to execute when the connection is finished.</param>
     public void FinishConnection(Action callback) {
-        _chunkSender.FinishSendingData(callback);
+        _finishCallback = callback;
     }
 
     /// <summary>
@@ -109,6 +114,14 @@ internal class ServerConnectionManager : ConnectionManager {
         connectionPacket.CreatePacket(packet);
 
         _chunkSender.EnqueuePacket(packet);
+
+        // Only wait for the sends to finish once the reply is queued. Otherwise, a rejected client is disconnected before
+        // it can receive the reason
+        var finishCallback = _finishCallback;
+        _finishCallback = null;
+        if (finishCallback != null) {
+            _chunkSender.FinishSendingData(finishCallback);
+        }
     }
 
     /// <summary>
