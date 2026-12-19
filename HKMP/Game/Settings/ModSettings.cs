@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Hkmp.Game.Client;
 using Hkmp.Menu;
 using Modding.Converters;
 using Newtonsoft.Json;
@@ -41,10 +42,35 @@ internal class ModSettings {
     public bool DisplayPing { get; set; }
 
     /// <summary>
+    /// Where to show the health of other players.
+    /// </summary>
+    public HealthDisplay HealthDisplay { get; set; } = HealthDisplay.Both;
+
+    /// <summary>
+    /// Whether to show the emotes of other players.
+    /// </summary>
+    public bool ShowEmotes { get; set; } = true;
+
+    /// <summary>
     /// Set of addon names for addons that are disabled by the user.
     /// </summary>
     // ReSharper disable once AutoPropertyCanBeMadeGetOnly.Global
     public HashSet<string> DisabledAddons { get; set; } = [];
+
+    /// <summary>
+    /// The name of the skin that the player chose, or null for the default skin.
+    /// </summary>
+    public string Skin { get; set; }
+
+    /// <summary>
+    /// The skins that the player saved in the slots of the skin picker. Empty slots are null.
+    /// </summary>
+    public SkinPreset[] SkinPresets { get; set; } = [];
+
+    /// <summary>
+    /// Whether the skin picker opens when the player enters a multiplayer world.
+    /// </summary>
+    public bool OpenSkinPicker { get; set; } = true;
 
     /// <summary>
     /// What is shared and saved in games that we host.

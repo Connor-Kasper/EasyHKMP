@@ -1,15 +1,16 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
-using Hkmp.Util;
+using System.Linq;
 using UnityEngine;
 using Logger = Hkmp.Logging.Logger;
 
 namespace Hkmp.Game.Client.Skin;
 
 /// <summary>
-/// Class responsible for disk interaction for all skin related operations.
+/// Class responsible for finding the skins in the Skins folder.
 /// </summary>
-internal class SkinLoader {
+internal static class SkinLoader {
     /// <summary>
     /// The name of the mod folder within the Hollow Knight installation.
     /// </summary>
@@ -36,188 +37,158 @@ internal class SkinLoader {
     private const string IdFileName = "id.txt";
 
     /// <summary>
+    /// The full path of the HKMP mod folder.
+    /// </summary>
+    public static string ModFolderPath { get; } = Path.Combine(GetModsFolder(), ModFolderName);
+
+    /// <summary>
     /// The full path of the skin folder.
     /// </summary>
-    private readonly string _skinFolderPath;
+    private static readonly string SkinFolderPath = Path.Combine(ModFolderPath, SkinFolderName);
 
     /// <summary>
-    /// The folder names of the loaded skins by their ID, for showing in menus.
+    /// Find all skins in the Skins folder, and give IDs to those that don't have one.
     /// </summary>
-    public static SortedDictionary<byte, string> SkinNames { get; } = new();
+    /// <param name="problems">Messages for the player about folders that can't be used.</param>
+    /// <returns>The skins in the order of their names.</returns>
+    public static List<InstalledSkin> FindSkins(out List<string> problems) {
+        problems = [];
+        var skins = new List<InstalledSkin>();
 
-    public SkinLoader() {
-        var modsFolderPath = GetModsFolder();
+        try {
+            Directory.CreateDirectory(SkinFolderPath);
 
-        _skinFolderPath = CombinePaths(modsFolderPath, ModFolderName, SkinFolderName);
-        if (!Directory.Exists(_skinFolderPath)) {
-            Directory.CreateDirectory(_skinFolderPath);
+            foreach (var path in Directory.GetDirectories(SkinFolderPath)) {
+                AddSkins(path, skins, problems);
+            }
+
+            if (FindFile(SkinFolderPath, KnightTextureFileName) != null) {
+                problems.Add("Put each skin in its own folder inside the Skins folder");
+            }
+        } catch (Exception e) {
+            Logger.Error($"Could not look for skins:\n{e}");
+            problems.Add("The Skins folder can't be read");
         }
+
+        AssignIds(skins, problems);
+
+        foreach (var skin in skins) {
+            Logger.Info($"Found skin '{skin.Name}' with ID {skin.Id}");
+        }
+
+        foreach (var problem in problems) {
+            Logger.Warn($"Problem with skins: {problem}");
+        }
+
+        return skins.OrderBy(skin => skin.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     /// <summary>
-    /// Load all skins on disk in the given path into the given Dictionary. Assumes that the given
-    /// dictionary is non-null.
+    /// Open the Skins folder in the file manager of the computer.
     /// </summary>
-    /// <param name="skins">A non-null dictionary that will contain the loaded skins.</param>
-    public void LoadAllSkins(ref Dictionary<byte, PlayerSkin> skins) {
-        if (!Directory.Exists(_skinFolderPath)) {
-            Logger.Warn($"Tried to load all skins, but directory: {_skinFolderPath} did not exist");
+    public static void OpenFolder() {
+        Directory.CreateDirectory(SkinFolderPath);
+        Application.OpenURL(new Uri(SkinFolderPath).AbsoluteUri);
+    }
+
+    /// <summary>
+    /// Add the skins in the given folder. Unpacking a download often leaves the skin one folder deeper, and some downloads
+    /// have several skins.
+    /// </summary>
+    private static void AddSkins(string path, List<InstalledSkin> skins, List<string> problems) {
+        var name = Path.GetFileName(path);
+
+        if (TryGetFiles(path, out var files)) {
+            skins.Add(new InstalledSkin { Name = name, Files = files });
             return;
         }
 
-        var directoryPaths = Directory.GetDirectories(_skinFolderPath);
-        if (directoryPaths.Length == 0) {
-            Logger.Warn($"No skins can be loaded since there are no directories in: {_skinFolderPath}");
+        var innerSkins = new List<InstalledSkin>();
+        foreach (var innerPath in Directory.GetDirectories(path)) {
+            if (TryGetFiles(innerPath, out files)) {
+                innerSkins.Add(new InstalledSkin { Name = $"{name} - {Path.GetFileName(innerPath)}", Files = files });
+            }
+        }
+
+        if (innerSkins.Count == 0) {
+            problems.Add($"'{name}' has no Knight.png, so it can't be used");
             return;
         }
 
-        // Mapping of directory paths that do not have a file containing a valid ID to their skin
-        var directoriesWithoutId = new Dictionary<string, PlayerSkin>();
-        // Set of valid IDs that have been used for skins already
-        var idsUsed = new HashSet<byte>();
-
-        // We first loop over all directories and check whether they contain a file indicating their ID
-        foreach (var directoryPath in directoryPaths) {
-            // Try to load the player skin in this directory
-            if (!LoadTexturesForSkin(directoryPath, out var playerSkin)) {
-                Logger.Warn($"Tried to load player skin in directory: {directoryPath}, but failed");
-                continue;
-            }
-
-            // Check whether an ID file exists
-            var idFilePath = Path.Combine(directoryPath, IdFileName);
-            if (!File.Exists(idFilePath)) {
-                directoriesWithoutId[directoryPath] = playerSkin;
-                continue;
-            }
-
-            // Read the ID from the file and do sanity checks an whether it is a valid ID
-            var id = ReadIntFromFile(idFilePath);
-            if (id == -1) {
-                Logger.Warn($"Tried to load player skin, but ID: {id} is not valid");
-                directoriesWithoutId[directoryPath] = playerSkin;
-                continue;
-            }
-
-            if (id > 255 || id < 1) {
-                Logger.Warn($"Tried to load player skin, but ID: {id} is not valid (< 1 or > 255)");
-                directoriesWithoutId[directoryPath] = playerSkin;
-                continue;
-            }
-
-            var idByte = (byte) id;
-
-            Logger.Info($"Successfully loaded skin in directory: {directoryPath}, given ID: {idByte}");
-
-            // Save it in the mapping and overwrite an existing entry
-            skins[idByte] = playerSkin;
-            SkinNames[idByte] = Path.GetFileName(directoryPath);
-            // Also save the ID in a set so we know it is used already
-            idsUsed.Add(idByte);
+        if (innerSkins.Count == 1) {
+            innerSkins[0].Name = name;
         }
 
-        // Now we loop over the directories that didn't have an ID yet
-        foreach (var directorySkinPair in directoriesWithoutId) {
-            var directoryPath = directorySkinPair.Key;
+        skins.AddRange(innerSkins);
+    }
 
-            var idFilePath = Path.Combine(directoryPath, IdFileName);
+    /// <summary>
+    /// Get the files of the skin in the given folder.
+    /// </summary>
+    /// <returns>Whether there is a skin in the folder.</returns>
+    private static bool TryGetFiles(string path, out SkinFiles files) {
+        var knightPath = FindFile(path, KnightTextureFileName);
+        files = knightPath == null ? null : new SkinFiles(knightPath, FindFile(path, SprintTextureFileName));
+        return files != null;
+    }
 
-            // Whether the file exists or not, this will give a StreamWriter that (over)writes the file
-            var streamWriter = File.CreateText(idFilePath);
+    /// <summary>
+    /// Find a file in a folder, also if the case of its name is different.
+    /// </summary>
+    /// <returns>The full path, or null if there is no such file.</returns>
+    private static string FindFile(string path, string name) => Directory.GetFiles(path)
+        .FirstOrDefault(file => string.Equals(Path.GetFileName(file), name, StringComparison.OrdinalIgnoreCase));
 
-            // Find the lowest byte that hasn't been used yet for an ID
-            int id;
-            for (id = 1; id < 256; id++) {
-                if (!idsUsed.Contains((byte) id)) {
-                    break;
-                }
+    /// <summary>
+    /// Read the IDs of the skins from their folders, and store new ones for skins that have none.
+    /// </summary>
+    private static void AssignIds(List<InstalledSkin> skins, List<string> problems) {
+        var usedIds = new HashSet<byte>(BuiltInSkins.Skins.Select(skin => skin.Id));
+
+        foreach (var skin in skins) {
+            // If two skins have the same ID, for example because the download already had one, the second gets a new one
+            if (TryReadId(GetIdPath(skin), out var storedId) && usedIds.Add(storedId)) {
+                skin.Id = storedId;
+            }
+        }
+
+        foreach (var skin in skins.Where(skin => skin.Id == 0).ToList()) {
+            var newId = Enumerable.Range(1, byte.MaxValue).FirstOrDefault(id => !usedIds.Contains((byte) id));
+            if (newId == 0) {
+                problems.Add($"'{skin.Name}' can't be used, because there are more than {byte.MaxValue} skins");
+                skins.Remove(skin);
+                continue;
             }
 
-            if (id > 255) {
-                Logger.Warn("Could not find a valid ID for this skin, perhaps you have used all 255 slots?");
-                return;
+            skin.Id = (byte) newId;
+            usedIds.Add(skin.Id);
+
+            try {
+                File.WriteAllText(GetIdPath(skin), newId.ToString());
+            } catch (Exception e) {
+                Logger.Warn($"Could not store the ID of skin '{skin.Name}': {e.Message}");
             }
-
-            var idByte = (byte) id;
-
-            Logger.Info($"Successfully loaded skin in directory: {directoryPath}, given ID: {idByte}");
-
-            // Write the ID to the file and close the StreamWriter
-            streamWriter.Write(id);
-            streamWriter.Close();
-
-            // Save it in the mapping and overwrite an existing entry
-            skins[idByte] = directorySkinPair.Value;
-            SkinNames[idByte] = Path.GetFileName(directoryPath);
-            // Also save the ID in a set so we know it is used now
-            idsUsed.Add(idByte);
         }
     }
 
     /// <summary>
-    /// Try to load the textures for a player skin from disk at the given path. This path should be
-    /// the full path ending in the directory that contains the texture files.
+    /// Get the full path of the file with the ID of the given skin.
     /// </summary>
-    /// <param name="path">The full path of a directory containing a player skin.</param>
-    /// <param name="playerSkin">If the method returns, will contain the loaded player skin or a fallback
-    /// empty player skin if no skin could be loaded.</param>
-    /// <returns>true if the skin could be loaded, false otherwise.</returns>
-    private bool LoadTexturesForSkin(string path, out PlayerSkin playerSkin) {
-        // Fallback out value to make sure we can always return false if loading failed
-        playerSkin = new PlayerSkin();
+    private static string GetIdPath(InstalledSkin skin) =>
+        Path.Combine(Path.GetDirectoryName(skin.Files.KnightPath)!, IdFileName);
 
-        if (!Directory.Exists(path)) {
+    /// <summary>
+    /// Read an ID from a file.
+    /// </summary>
+    /// <returns>Whether the file exists and has a valid ID, which is not 0.</returns>
+    private static bool TryReadId(string path, out byte id) {
+        id = 0;
+        try {
+            return File.Exists(path) && byte.TryParse(File.ReadAllText(path).Trim(), out id) && id != 0;
+        } catch (Exception e) {
+            Logger.Warn($"Could not read the ID of a skin: {e.Message}");
             return false;
         }
-
-        var knightPath = Path.Combine(path, KnightTextureFileName);
-        if (LoadTexture(knightPath, out var knightTexture)) {
-            playerSkin.SetKnightTexture(knightTexture);
-        }
-
-        var sprintPath = Path.Combine(path, SprintTextureFileName);
-        if (LoadTexture(sprintPath, out var sprintTexture)) {
-            playerSkin.SetSprintTexture(sprintTexture);
-        }
-
-        return true;
-    }
-
-    /// <summary>
-    /// Try to load a texture at the given file path.
-    /// </summary>
-    /// <param name="filePath">The full path of the file.</param>
-    /// <param name="texture">If the method returns, will contain the loaded texture or null if no texture
-    /// could be loaded.</param>
-    /// <returns>true if the texture could be loaded, false otherwise.</returns>
-    private bool LoadTexture(string filePath, out Texture2D texture) {
-        texture = null;
-
-        if (!File.Exists(filePath)) {
-            Logger.Warn($"Tried to load texture at: {filePath}, but it didn't exist");
-            return false;
-        }
-
-        var textureBytes = File.ReadAllBytes(filePath);
-        texture = new Texture2D(1, 1);
-
-        return TextureUtil.LoadImage(texture, textureBytes);
-    }
-
-    /// <summary>
-    /// Reads an integer from a file at the given path. Returns -1 if the file contents cannot be parsed
-    /// to an int.
-    /// </summary>
-    /// <param name="path">The path of the file to read from.</param>
-    /// <returns><code>-1</code> if the file contents cannot be parsed as an int, otherwise the int
-    /// value.</returns>
-    private static int ReadIntFromFile(string path) {
-        var fileContent = File.ReadAllText(path);
-        if (!int.TryParse(fileContent, out var id)) {
-            return -1;
-        }
-
-        return id;
     }
 
     /// <summary>
@@ -231,30 +202,5 @@ internal class SkinLoader {
             default:
                 return Path.GetFullPath($"{Application.dataPath}/Managed/Mods");
         }
-    }
-
-    /// <summary>
-    /// Combines the variable number of given existing paths into a complete path. Uses Path.Combine
-    /// for intermediate steps.
-    /// </summary>
-    /// <param name="paths">String array containing the path to combine.</param>
-    /// <returns>The combined path from the given paths.</returns>
-    private static string CombinePaths(params string[] paths) {
-        if (paths.Length == 0) {
-            return "";
-        }
-
-        if (paths.Length == 1) {
-            return paths[0];
-        }
-
-        // A StringBuilder would be more efficient if the size of the input was significantly large.
-        // But we only call it with at most 5 paths or so, so it doesn't matter.
-        var resultPath = "";
-        foreach (var path in paths) {
-            resultPath = Path.Combine(resultPath, path);
-        }
-
-        return resultPath;
     }
 }

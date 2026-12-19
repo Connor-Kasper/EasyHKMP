@@ -28,6 +28,11 @@ internal class ClientPlayerSettingUpdate : GenericClientData {
     /// </summary>
     public byte SkinId { get; set; }
 
+    /// <summary>
+    /// The <see cref="Hkmp.Game.SkinSharing.SkinHash"/> of the skin, or null.
+    /// </summary>
+    public string SkinHash { get; set; }
+
     public ClientPlayerSettingUpdate() {
         UpdateTypes = new HashSet<PlayerSettingUpdateType>();
     }
@@ -48,6 +53,7 @@ internal class ClientPlayerSettingUpdate : GenericClientData {
 
         if (UpdateTypes.Contains(PlayerSettingUpdateType.Skin)) {
             packet.Write(SkinId);
+            Hkmp.Game.SkinSharing.SkinHash.Write(packet, SkinHash);
         }
     }
 
@@ -67,6 +73,7 @@ internal class ClientPlayerSettingUpdate : GenericClientData {
 
         if (UpdateTypes.Contains(PlayerSettingUpdateType.Skin)) {
             SkinId = packet.ReadByte();
+            SkinHash = Hkmp.Game.SkinSharing.SkinHash.Read(packet);
         }
     }
 }
@@ -97,6 +104,11 @@ internal class ServerPlayerSettingUpdate : IPacketData {
     /// </summary>
     public byte SkinId { get; set; }
 
+    /// <summary>
+    /// The <see cref="Hkmp.Game.SkinSharing.SkinHash"/> of the skin, or null.
+    /// </summary>
+    public string SkinHash { get; set; }
+
     public ServerPlayerSettingUpdate() {
         UpdateTypes = new HashSet<PlayerSettingUpdateType>();
     }
@@ -111,6 +123,7 @@ internal class ServerPlayerSettingUpdate : IPacketData {
 
         if (UpdateTypes.Contains(PlayerSettingUpdateType.Skin)) {
             packet.Write(SkinId);
+            Hkmp.Game.SkinSharing.SkinHash.Write(packet, SkinHash);
         }
     }
 
@@ -124,6 +137,7 @@ internal class ServerPlayerSettingUpdate : IPacketData {
 
         if (UpdateTypes.Contains(PlayerSettingUpdateType.Skin)) {
             SkinId = packet.ReadByte();
+            SkinHash = Hkmp.Game.SkinSharing.SkinHash.Read(packet);
         }
     }
 }

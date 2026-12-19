@@ -7,40 +7,30 @@ namespace Hkmp.Game.Client.Skin;
 /// </summary>
 internal class PlayerSkin {
     /// <summary>
-    /// Whether this skin contains the knight texture.
+    /// The knight texture for the skin, or null if it is not loaded.
     /// </summary>
-    public bool HasKnightTexture { get; private set; }
+    public Texture KnightTexture { get; set; }
 
     /// <summary>
-    /// The knight texture for the skin, or null if it does not have it.
+    /// The sprint texture for the skin, or null if it does not have it or it is not loaded.
     /// </summary>
-    public Texture KnightTexture { get; private set; }
+    public Texture SprintTexture { get; set; }
 
     /// <summary>
-    /// Whether this skin contains the sprint texture.
+    /// Whether the textures are still being loaded.
     /// </summary>
-    public bool HasSprintTexture { get; private set; }
+    public bool IsLoading { get; set; }
 
     /// <summary>
-    /// The sprint texture for the skin, or null if it does not have it.
+    /// The time at which the skin was used last.
     /// </summary>
-    public Texture SprintTexture { get; private set; }
+    public float LastUse { get; set; }
 
     /// <summary>
-    /// Set the knight texture for the skin.
+    /// Free the memory of the textures.
     /// </summary>
-    /// <param name="knightTexture">The knight texture.</param>
-    public void SetKnightTexture(Texture knightTexture) {
-        KnightTexture = knightTexture;
-        HasKnightTexture = true;
-    }
-
-    /// <summary>
-    /// Set the sprint texture for the skin.
-    /// </summary>
-    /// <param name="sprintTexture">The sprint texture.</param>
-    public void SetSprintTexture(Texture sprintTexture) {
-        SprintTexture = sprintTexture;
-        HasSprintTexture = true;
+    public void Destroy() {
+        Object.Destroy(KnightTexture);
+        Object.Destroy(SprintTexture);
     }
 }

@@ -50,6 +50,14 @@ internal class ServerUpdatePacket : UpdatePacket<ServerUpdatePacketId> {
                 return new PacketDataCollection<RoomEvent>();
             case ServerUpdatePacketId.PantheonProgress:
                 return new PacketDataCollection<PantheonProgress>();
+            case ServerUpdatePacketId.PlayerHealth:
+                return new PacketDataCollection<PlayerHealth>();
+            case ServerUpdatePacketId.PlayerEmote:
+                return new PacketDataCollection<PlayerEmote>();
+            case ServerUpdatePacketId.SkinRequest:
+                return new SkinRequest();
+            case ServerUpdatePacketId.SkinChunk:
+                return new PacketDataCollection<SkinChunk>();
             default:
                 return new EmptyData();
         }

@@ -188,6 +188,11 @@ internal abstract class ServerManager : IServerManager {
     /// The skin command.
     /// </summary>
     private readonly IServerCommand _skinCommand;
+
+    /// <summary>
+    /// Gives players the skins of others.
+    /// </summary>
+    private readonly SkinRelay _skinRelay;
     /// <summary>
     /// The copy save command.
     /// </summary>
@@ -254,6 +259,12 @@ internal abstract class ServerManager : IServerManager {
             (id, roomEvent) => _netServer.GetUpdateManagerForClient(id)?.AddRoomEvent(roomEvent),
             () => ServerSaveData,
             isBoss => !FullSynchronisation || OwnBosses && isBoss
+        );
+
+        _skinRelay = new SkinRelay(
+            id => _netServer.GetUpdateManagerForClient(id),
+            hash => _playerData.Values.Where(player => player.SkinHash == hash).Select(player => player.Id),
+            () => ServerSettings.AllowSkins
         );
 
         // Load the lists
@@ -366,9 +377,26 @@ internal abstract class ServerManager : IServerManager {
             ServerUpdatePacketId.PlayerSetting,
             OnPlayerSettingUpdate
         );
+        _packetManager.RegisterServerUpdatePacketHandler<PlayerHealth>(
+            ServerUpdatePacketId.PlayerHealth,
+            OnPlayerHealth
+        );
+        _packetManager.RegisterServerUpdatePacketHandler<PlayerEmote>(
+            ServerUpdatePacketId.PlayerEmote,
+            OnPlayerEmote
+        );
         _packetManager.RegisterServerUpdatePacketHandler<RoomEvent>(
             ServerUpdatePacketId.RoomEvent,
             OnRoomEvent
+        );
+
+        _packetManager.RegisterServerUpdatePacketHandler<SkinRequest>(
+            ServerUpdatePacketId.SkinRequest,
+            _skinRelay.OnRequest
+        );
+        _packetManager.RegisterServerUpdatePacketHandler<SkinChunk>(
+            ServerUpdatePacketId.SkinChunk,
+            _skinRelay.OnChunk
         );
 
         if (FullSynchronisation) {
@@ -414,6 +442,11 @@ internal abstract class ServerManager : IServerManager {
         _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.ServerSettings);
         _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.PlayerSetting);
         _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.RoomEvent);
+        _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.PlayerHealth);
+        _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.PlayerEmote);
+
+        _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.SkinRequest);
+        _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.SkinChunk);
 
         if (FullSynchronisation) {
             _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.EntitySpawn);
@@ -556,6 +589,16 @@ internal abstract class ServerManager : IServerManager {
 
         _netServer.SetDataForAllClients(updateManager => { updateManager.UpdateServerSettings(InternalServerSettings); });
 
+        if (!InternalServerSettings.AllowSkins) {
+            // Players send their skin again when skins are allowed again
+            foreach (var playerData in _playerData.Values) {
+                playerData.SkinId = 0;
+                playerData.SkinHash = null;
+            }
+
+            _skinRelay.RemoveUnused();
+        }
+
         lock (SaveDataLock) {
             SharedGeo.SetOn(ShareSaves && InternalServerSettings.IsGeoShared);
             SharedItems.SetOn(
@@ -594,6 +637,7 @@ internal abstract class ServerManager : IServerManager {
         playerData.AnimationId = playerEnterScene.AnimationClipId;
 
         OnClientEnterScene(playerData);
+        SendSkins(playerData);
 
         lock (SaveDataLock) {
             SharedGeo.OnEnterScene(playerData);
@@ -606,6 +650,26 @@ internal abstract class ServerManager : IServerManager {
             PlayerEnterSceneEvent?.Invoke(playerData);
         } catch (Exception e) {
             Logger.Error($"Exception thrown while invoking PlayerEnterScene event:\n{e}");
+        }
+    }
+
+    /// <summary>
+    /// Tell a player who just joined which skins the others use, so they can get them before they meet.
+    /// </summary>
+    /// <param name="playerData">The data of the player who joined.</param>
+    private void SendSkins(ServerPlayerData playerData) {
+        if (playerData.KnowsSkins) {
+            return;
+        }
+
+        playerData.KnowsSkins = true;
+
+        foreach (var other in _playerData.Values.Where(other => other.Id != playerData.Id && other.SkinId != 0)) {
+            _netServer.GetUpdateManagerForClient(playerData.Id)?.AddOtherPlayerSettingUpdateData(
+                other.Id,
+                skinId: other.SkinId,
+                skinHash: other.SkinHash
+            );
         }
     }
 
@@ -648,6 +712,7 @@ internal abstract class ServerManager : IServerManager {
                     playerData.Scale,
                     playerData.Team,
                     playerData.SkinId,
+                    playerData.SkinHash,
                     playerData.AnimationId
                 );
 
@@ -664,6 +729,7 @@ internal abstract class ServerManager : IServerManager {
                     Scale = otherPlayerData.Scale,
                     Team = otherPlayerData.Team,
                     SkinId = otherPlayerData.SkinId,
+                    SkinHash = otherPlayerData.SkinHash,
                     AnimationClipId = otherPlayerData.AnimationId
                 });
             }
@@ -1342,6 +1408,7 @@ internal abstract class ServerManager : IServerManager {
         // This also removes the client from the player data mapping. That should not happen earlier, otherwise no other
         // player becomes the host of the scene
         HandlePlayerLeaveScene(id, true);
+        _skinRelay.OnDisconnect(id);
 
         try {
             PlayerDisconnectEvent?.Invoke(playerData);
@@ -1430,8 +1497,26 @@ internal abstract class ServerManager : IServerManager {
     /// <param name="id">The ID of the player.</param>
     /// <param name="skinId">The ID of the skin to change the player to.</param>
     /// <param name="reason">The reason if the skin could not be updated, otherwise null.</param>
-    /// <returns>True if the player's team was updated, false otherwise.</returns>
+    /// <returns>True if the player's skin was updated, false otherwise.</returns>
     public bool TryUpdatePlayerSkin(ushort id, byte skinId, out string reason) {
+        if (_playerData.TryGetValue(id, out var playerData) && ServerSettings.AllowSkins && playerData.SkinId == skinId) {
+            reason = "Skin is already in use";
+            return false;
+        }
+
+        // Only the player knows which files the skin with this ID has, and sends the hash after being told about the ID
+        return TryUpdatePlayerSkin(id, skinId, null, out reason);
+    }
+
+    /// <summary>
+    /// Try to update the skin for the player with the given ID.
+    /// </summary>
+    /// <param name="id">The ID of the player.</param>
+    /// <param name="skinId">The ID of the skin to change the player to.</param>
+    /// <param name="skinHash">The hash of the skin, or null if it is not known or can't be shared.</param>
+    /// <param name="reason">The reason if the skin could not be updated, otherwise null.</param>
+    /// <returns>True if the player's skin was updated, false otherwise.</returns>
+    private bool TryUpdatePlayerSkin(ushort id, byte skinId, string skinHash, out string reason) {
         if (!_playerData.TryGetValue(id, out var playerData)) {
             Logger.Warn($"Received PlayerSkinUpdate data, but player with ID {id} is not in mapping");
             
@@ -1448,32 +1533,35 @@ internal abstract class ServerManager : IServerManager {
             return false;
         }
 
-        if (playerData.SkinId == skinId) {
+        if (playerData.SkinId == skinId && playerData.SkinHash == skinHash) {
             Logger.Info("  Skins is the same as current, won't update skin");
             
             reason = "Skin is already in use";
             return false;
         }
 
-        // Update the skin ID in the player data
+        // Update the skin in the player data
         playerData.SkinId = skinId;
+        playerData.SkinHash = skinId == 0 ? null : skinHash;
+        _skinRelay.RemoveUnused();
         
         foreach (var idPlayerDataPair in _playerData) {
             var otherId = idPlayerDataPair.Key;
             
             if (otherId == id) {
-                _netServer.GetUpdateManagerForClient(id)?.AddPlayerSettingUpdateData(skinId: skinId);
+                _netServer.GetUpdateManagerForClient(id)?.AddPlayerSettingUpdateData(
+                    skinId: skinId,
+                    skinHash: playerData.SkinHash
+                );
                 continue;
             }
             
-            var otherPd = idPlayerDataPair.Value;
-            
-            // Skip sending skin to players not in the same scene
-            if (!string.Equals(otherPd.CurrentScene, playerData.CurrentScene)) {
-                continue;
-            }
-            
-            _netServer.GetUpdateManagerForClient(otherId)?.AddOtherPlayerSettingUpdateData(id, skinId: skinId);
+            // Also to players in other scenes, so they can get the skin before they meet
+            _netServer.GetUpdateManagerForClient(otherId)?.AddOtherPlayerSettingUpdateData(
+                id,
+                skinId: skinId,
+                skinHash: playerData.SkinHash
+            );
         }
         
         reason = null;
@@ -1488,6 +1576,7 @@ internal abstract class ServerManager : IServerManager {
 
         // Clear all existing player data
         _playerData.Clear();
+        _skinRelay.Clear();
     }
 
     /// <summary>
@@ -1895,6 +1984,54 @@ internal abstract class ServerManager : IServerManager {
     }
 
     /// <summary>
+    /// Callback method for when the number of masks of a player changes.
+    /// </summary>
+    /// <param name="id">The ID of the player.</param>
+    /// <param name="health">The <see cref="PlayerHealth"/> packet data.</param>
+    private void OnPlayerHealth(ushort id, PlayerHealth health) {
+        if (!InternalServerSettings.ShowHealth || !_playerData.TryGetValue(id, out var playerData) ||
+            playerData.Health != null && health.Number <= playerData.Health.Number) {
+            return;
+        }
+
+        var isFirst = playerData.Health == null;
+        health.Id = id;
+        playerData.Health = health;
+
+        foreach (var other in _playerData.Values.Where(other => other.Id != id)) {
+            _netServer.GetUpdateManagerForClient(other.Id)?.AddPlayerHealth(health);
+
+            // The player may have joined after the others told theirs
+            if (isFirst && other.Health != null) {
+                _netServer.GetUpdateManagerForClient(id)?.AddPlayerHealth(other.Health);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Callback method for when a player shows an emote.
+    /// </summary>
+    /// <param name="id">The ID of the player.</param>
+    /// <param name="emote">The <see cref="PlayerEmote"/> packet data.</param>
+    private void OnPlayerEmote(ushort id, PlayerEmote emote) {
+        // The game of a player waits longer between two emotes, but they can arrive closer together
+        if (!InternalServerSettings.AllowEmotes || !Enum.IsDefined(typeof(Emote), emote.Emote) ||
+            !_playerData.TryGetValue(id, out var playerData) ||
+            DateTime.UtcNow - playerData.LastEmoteTime < TimeSpan.FromSeconds(0.25)) {
+            return;
+        }
+
+        playerData.LastEmoteTime = DateTime.UtcNow;
+        emote.Id = id;
+
+        SendDataInSameScene(
+            id,
+            playerData.CurrentScene,
+            otherId => _netServer.GetUpdateManagerForClient(otherId)?.AddPlayerEmote(emote)
+        );
+    }
+
+    /// <summary>
     /// Callback method for when a player is in another room of a pantheon, or no longer in one.
     /// </summary>
     /// <param name="id">The ID of the player.</param>
@@ -1965,9 +2102,7 @@ internal abstract class ServerManager : IServerManager {
         }
 
         if (playerSettingUpdate.UpdateTypes.Contains(PlayerSettingUpdateType.Skin)) {
-            if (TryUpdatePlayerSkin(id, playerSettingUpdate.SkinId, out var reason)) {
-                SendMessage(id, $"Skin ID changed to '{playerSettingUpdate.SkinId}'");
-            } else {
+            if (!TryUpdatePlayerSkin(id, playerSettingUpdate.SkinId, playerSettingUpdate.SkinHash, out var reason)) {
                 SendMessage(id, reason);
             }
         }

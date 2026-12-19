@@ -83,6 +83,21 @@ internal class UiManager : IUiManager {
     internal static ItemPopups ItemPopups;
 
     /// <summary>
+    /// The list with the health of the other players.
+    /// </summary>
+    internal static HealthList HealthList;
+
+    /// <summary>
+    /// The wheel to choose an emote.
+    /// </summary>
+    internal static EmoteWheel EmoteWheel;
+
+    /// <summary>
+    /// The group of everything that is shown during the game.
+    /// </summary>
+    internal static ComponentGroup InGameGroup;
+
+    /// <summary>
     /// The chat box instance.
     /// </summary>
     internal static ChatBox InternalChatBox;
@@ -237,10 +252,14 @@ internal class UiManager : IUiManager {
 
         var inGameGroup = new ComponentGroup(parent: uiGroup);
 
+        InGameGroup = inGameGroup;
+
         var infoBoxGroup = new ComponentGroup(parent: inGameGroup);
 
         InternalChatBox = new ChatBox(infoBoxGroup, _modSettings);
         ItemPopups = new ItemPopups(infoBoxGroup);
+        HealthList = new HealthList(infoBoxGroup);
+        EmoteWheel = new EmoteWheel(infoBoxGroup);
 
         var pingGroup = new ComponentGroup(parent: inGameGroup);
 
@@ -383,6 +402,12 @@ internal class UiManager : IUiManager {
             GM.StartCoroutine(GM.RunStartNewGame());
         } else {
             Logger.Debug("Entering game from MP menu for a continued game");
+
+            // Until the opening credits were shown, the game takes away control in the first room and only gives it back to
+            // players who fall into it. Whether they were shown is not stored in the host's world, so players who left in
+            // that room could not move after joining again
+            PlayerData.instance.SetBool("openingCreditsPlayed", true);
+
             GM.ContinueGame();
         }
     }

@@ -57,6 +57,9 @@ internal class PlayerManager {
     /// </summary>
     private readonly SkinManager _skinManager;
 
+    /// <inheritdoc cref="_skinManager" />
+    public SkinManager SkinManager => _skinManager;
+
     /// <summary>
     /// Reference to the client player data dictionary (<see cref="ClientManager._playerData"/>)
     /// from <see cref="ClientManager"/>.
@@ -308,8 +311,8 @@ internal class PlayerManager {
         // Remove name
         RemoveNameFromLocalPlayer();
 
-        // Reset the skin of the local player
-        _skinManager.ResetLocalPlayerSkin();
+        // Reset the skins of all players
+        _skinManager.ResetAll();
     }
 
     /// <summary>
@@ -332,6 +335,8 @@ internal class PlayerManager {
     private void RecyclePlayerByData(ClientPlayerData playerData) {
         // First reset the player
         ResetPlayer(playerData);
+
+        _skinManager.ForgetPlayer(playerData.PlayerObject);
 
         // Remove the player container from the player data
         playerData.PlayerContainer = null;
@@ -404,13 +409,15 @@ internal class PlayerManager {
     /// <param name="scale">The boolean representing the scale of the player.</param>
     /// <param name="team">The team the player is on.</param>
     /// <param name="skinId">The ID of the skin the player is using.</param>
+    /// <param name="skinHash">The hash of the skin the player is using, or null.</param>
     public void SpawnPlayer(
         ClientPlayerData playerData,
         string name,
         Vector2 position,
         bool scale,
         Team team,
-        byte skinId
+        byte skinId,
+        string skinHash
     ) {
         // First recycle the player by player data if they have an active container
         RecyclePlayerByData(playerData);
@@ -442,13 +449,14 @@ internal class PlayerManager {
         AddNameToPlayer(playerContainer, name, team);
 
         // Let the SkinManager update the skin
-        _skinManager.UpdatePlayerSkin(playerObject, skinId);
+        _skinManager.UpdatePlayerSkin(playerObject, _serverSettings.AllowSkins ? skinHash : null);
 
         // Store the player data
         playerData.PlayerContainer = playerContainer;
         playerData.PlayerObject = playerObject;
         playerData.Team = team;
         playerData.SkinId = skinId;
+        playerData.SkinHash = skinHash;
 
         // Set whether this player should have body damage
         // Only if:
@@ -647,9 +655,10 @@ internal class PlayerManager {
     /// </summary>
     /// <param name="self">Whether this update is for the local player.</param>
     /// <param name="skinId">The ID of the new skin of the player.</param>
+    /// <param name="skinHash">The hash of the new skin of the player, or null.</param>
     /// <param name="playerId">The ID of the player that has updated their skin if <paramref name="self"/> is true.
     /// </param>
-    public void OnPlayerSkinUpdate(bool self, byte skinId, ushort playerId = 0) {
+    public void OnPlayerSkinUpdate(bool self, byte skinId, string skinHash, ushort playerId = 0) {
         if (self) {
             Logger.Debug($"Received PlayerSkinUpdate for local player: {skinId}");
             
@@ -665,26 +674,27 @@ internal class PlayerManager {
         }
 
         playerData.SkinId = skinId;
+        playerData.SkinHash = skinHash;
 
         // If the player is not in the local scene, we don't have to apply the skin update to the player object
         if (!playerData.IsInLocalScene) {
+            _skinManager.Prepare(skinHash);
             return;
         }
 
-        _skinManager.UpdatePlayerSkin(playerData.PlayerObject, skinId);
+        _skinManager.UpdatePlayerSkin(playerData.PlayerObject, skinHash);
     }
 
     /// <summary>
     /// Reset the skins of all players.
     /// </summary>
     public void ResetAllPlayerSkins() {
-        // For each registered player, reset their skin
         foreach (var playerData in _playerData.Values) {
-            _skinManager.ResetPlayerSkin(playerData.PlayerObject);
+            playerData.SkinId = 0;
+            playerData.SkinHash = null;
         }
 
-        // Also reset our local players skin
-        _skinManager.ResetLocalPlayerSkin();
+        _skinManager.ResetAll();
     }
 
     /// <summary>

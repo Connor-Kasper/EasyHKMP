@@ -366,6 +366,22 @@ internal class AnimationManager {
     private bool _animationControllerWasLastSent;
 
     /// <summary>
+    /// Whether our own player acts out an emote. The others know the animations of it, so they are not sent.
+    /// </summary>
+    private bool _isPosing;
+
+    /// <inheritdoc cref="_isPosing" />
+    public bool IsPosing {
+        get => _isPosing;
+        set {
+            _isPosing = value;
+            // So that the next animation ends it for the others too
+            _animationControllerWasLastSent = false;
+            _lastAnimationClip = null;
+        }
+    }
+
+    /// <summary>
     /// Whether we should stop sending animations until the scene has changed.
     /// </summary>
     private bool _stopSendingAnimationUntilSceneChange;
@@ -590,6 +606,10 @@ internal class AnimationManager {
 
         // If we need to stop sending until a scene change occurs, we skip
         if (_stopSendingAnimationUntilSceneChange) {
+            return;
+        }
+
+        if (IsPosing) {
             return;
         }
 

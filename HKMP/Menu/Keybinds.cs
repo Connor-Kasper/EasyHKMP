@@ -11,8 +11,25 @@ internal class Keybinds : PlayerActionSet {
     /// </summary>
     public PlayerAction OpenChat { get; }
 
+    /// <summary>
+    /// Key to hold for the emotes.
+    /// </summary>
+    public PlayerAction OpenEmotes { get; }
+
+    /// <summary>
+    /// Button of a controller to hold for the emotes.
+    /// </summary>
+    public PlayerAction OpenEmotesController { get; }
+
     public Keybinds() {
         OpenChat = CreatePlayerAction("OpenChat");
         OpenChat.AddDefaultBinding(Key.T);
+
+        OpenEmotes = CreatePlayerAction("OpenEmotes");
+        OpenEmotes.AddDefaultBinding(Key.G);
+
+        // The game does not use this one
+        OpenEmotesController = CreatePlayerAction("OpenEmotesController");
+        OpenEmotesController.AddDefaultBinding(InputControlType.LeftStickButton);
     }
 }

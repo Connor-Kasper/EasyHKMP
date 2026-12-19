@@ -19,7 +19,14 @@ Changes made in December 2026:
   The save files of joining players are never written to, and their own progress does not carry over.
 - Fixed: other players did not take over the enemies of a room when the player controlling them disconnected.
 - Fixed: playing without shared saves could overwrite the co-op characters stored with a save file.
-- Simpler settings: buttons for co-op and PvP rules, a reset button, a separate damage menu and skins shown by name.
+- Simpler settings: buttons for co-op and PvP rules, a reset button and a separate damage menu.
+- Friends see each other's skins without having the files: the host passes them on in the background, and they are kept in
+  a cache of limited size. Skins are recognized by their files, chosen by name, and remembered. The Skins folder can be
+  opened and read again from the menu.
+- Twelve built-in characters and six cloak colors. Each player's computer draws them onto the textures of its own game, for
+  all animations, so nothing has to be sent for them and no textures of the game are distributed.
+- A skin picker with previews and four presets opens when a player joins a game, or from the menu. It
+  closes at once when the player is hurt or leaves the room, because the game goes on in the meantime.
 - An installer that also installs the Modding API and backs up saves.
 - Works with Hollow Knight 1.5.12620 as well as 1.5.78.11833. Players need the same version of the game, because some
   rooms have other objects in the newer one. The host refuses others, with a message that says what to do.
@@ -41,6 +48,14 @@ Changes made in December 2026:
 - The rule Shared Items gives everyone the items and abilities that one player finds, also players who are away. It is off by
   default and needs the host's world.
 - Some items that were not saved per player in the host's world are saved now, such as the tram pass.
+- The health of other players is shown above their heads and in a list, with the masks of the game's own health bar. Each player chooses where, and the host can turn it
+  off for everyone.
+- Emotes, on a wheel that is open while a key or controller button is held. The host can turn them off.
+  The knight acts them out until the player moves or is hurt.
+- Fixed: a player who left in the first room of the game, before its opening credits were shown, could not move after
+  joining again.
+- The check for changed progress in each frame is much faster and hardly creates garbage, which made the game stop for a
+  moment about once a minute.
 - The multiplayer menu shows when a newer version is on GitHub, and can install it. For this, the mod asks GitHub for the
   latest version when the game starts. Set `CheckForUpdates` to `false` in `HKMP.GlobalSettings.json` to turn that off.
 - Players who share bosses stay together in a pantheon: the room of a player who is behind ends by itself, until everyone is

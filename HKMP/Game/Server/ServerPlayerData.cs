@@ -67,6 +67,16 @@ internal class ServerPlayerData : IServerPlayer {
 
     /// <inheritdoc />
     public byte SkinId { get; set; }
+
+    /// <summary>
+    /// The <see cref="Hkmp.Game.SkinSharing.SkinHash"/> of the skin, or null.
+    /// </summary>
+    public string SkinHash { get; set; }
+
+    /// <summary>
+    /// Whether this player was told which skins the others use.
+    /// </summary>
+    public bool KnowsSkins { get; set; }
     
     /// <summary>
     /// Whether this player is the host of their current scene.
@@ -82,6 +92,16 @@ internal class ServerPlayerData : IServerPlayer {
     /// Where this player is in a pantheon.
     /// </summary>
     public PantheonProgress PantheonProgress { get; set; } = new();
+
+    /// <summary>
+    /// How many masks this player has, or null if that is not known.
+    /// </summary>
+    public PlayerHealth Health { get; set; }
+
+    /// <summary>
+    /// When this player last showed an emote.
+    /// </summary>
+    public System.DateTime LastEmoteTime { get; set; }
 
     /// <summary>
     /// Reference of the authorized list for checking whether this player is authorized.

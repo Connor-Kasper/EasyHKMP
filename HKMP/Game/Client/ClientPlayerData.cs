@@ -26,6 +26,11 @@ internal class ClientPlayerData : IClientPlayer {
     /// <inheritdoc />
     public byte SkinId { get; set; }
 
+    /// <summary>
+    /// The <see cref="Hkmp.Game.SkinSharing.SkinHash"/> of the skin, or null.
+    /// </summary>
+    public string SkinHash { get; set; }
+
     public ClientPlayerData(
         ushort id,
         string username

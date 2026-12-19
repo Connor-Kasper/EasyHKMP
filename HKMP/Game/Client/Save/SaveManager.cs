@@ -70,6 +70,11 @@ internal class SaveManager {
     private readonly List<FieldInfo> _playerDataSimpleSyncFields;
 
     /// <summary>
+    /// For each of the simple fields, the method that checks whether it changed.
+    /// </summary>
+    private readonly List<Func<PlayerData, PlayerData, bool>> _playerDataChangeChecks;
+
+    /// <summary>
     /// Dictionary of variable names mapped to FieldInfo for fields in PlayerData that are compound values that should
     /// be synced. Used for resetting the instance of PlayerData for last values and checking for updates to compound
     /// values.
@@ -140,6 +145,7 @@ internal class SaveManager {
         _bsCompHashes = new Dictionary<string, BossStatue.Completion>();
         _listHashes = new Dictionary<string, int>();
         _playerDataSimpleSyncFields = [];
+        _playerDataChangeChecks = [];
         _playerDataCompoundSyncFields = [];
     }
 
@@ -168,6 +174,7 @@ internal class SaveManager {
                 _playerDataCompoundSyncFields.Add(field);
             } else {
                 _playerDataSimpleSyncFields.Add(field);
+                _playerDataChangeChecks.Add(PlayerDataFields.CreateChangeCheck(field));
             }
         }
     }
@@ -388,34 +395,39 @@ internal class SaveManager {
             DerivedData.UpdateVoidHeart();
         }
 
-        foreach (var field in _playerDataSimpleSyncFields) {
-            var currentValue = field.GetValue(pd);
-            var lastValue = field.GetValue(_lastPlayerData);
-
-            if (currentValue.Equals(lastValue)) {
-                continue;
+        for (var i = 0; i < _playerDataSimpleSyncFields.Count; i++) {
+            if (_playerDataChangeChecks[i].Invoke(pd, _lastPlayerData)) {
+                OnPlayerDataChanged(_playerDataSimpleSyncFields[i], pd);
             }
+        }
+    }
 
-            Logger.Debug($"PlayerData value changed from: {lastValue} to {currentValue}");
+    /// <summary>
+    /// Callback method for when the value of a field in the player data changed.
+    /// </summary>
+    private void OnPlayerDataChanged(FieldInfo field, PlayerData pd) {
+        var currentValue = field.GetValue(pd);
+        var lastValue = field.GetValue(_lastPlayerData);
 
-            field.SetValue(_lastPlayerData, currentValue);
+        Logger.Debug($"PlayerData value changed from: {lastValue} to {currentValue}");
 
-            if (field.FieldType == typeof(int)) {
-                CheckSendSaveUpdate(
-                    field.Name, 
-                    () => EncodeSaveDataValue(currentValue), 
-                    () => {
-                        var delta = (int) currentValue - (int) lastValue;
-                        return EncodeSaveDataValue(delta);
-                    }
-                );
-            } else {
-                CheckSendSaveUpdate(
-                    field.Name,
-                    () => EncodeSaveDataValue(currentValue),
-                    isUnlock: currentValue is true
-                );
-            }
+        field.SetValue(_lastPlayerData, currentValue);
+
+        if (field.FieldType == typeof(int)) {
+            CheckSendSaveUpdate(
+                field.Name, 
+                () => EncodeSaveDataValue(currentValue), 
+                () => {
+                    var delta = (int) currentValue - (int) lastValue;
+                    return EncodeSaveDataValue(delta);
+                }
+            );
+        } else {
+            CheckSendSaveUpdate(
+                field.Name,
+                () => EncodeSaveDataValue(currentValue),
+                isUnlock: currentValue is true
+            );
         }
     }
 
@@ -788,6 +800,27 @@ internal class SaveManager {
     /// Called every unity update. Used to check for changes in non-primitive variables in the PlayerData.
     /// </summary>
     private void OnUpdateCompounds() {
+        // Separate from the check, because the lambdas create garbage even if nothing changed
+        void OnChanged<TVar>(string varName, TVar currentValue, Func<object, object, byte[]> deltaEncodeFunc) {
+            Logger.Debug($"Compound variable ({varName}) changed value");
+
+            if (deltaEncodeFunc == null) {
+                CheckSendSaveUpdate(varName, () => EncodeSaveDataValue(currentValue));
+            } else {
+                var lastValue = _lastPlayerData.GetVariableInternal<TVar>(varName);
+
+                CheckSendSaveUpdate(
+                    varName,
+                    () => EncodeSaveDataValue(currentValue),
+                    () => deltaEncodeFunc.Invoke(currentValue, lastValue)
+                );
+
+                // Also update the current value in the PlayerData instance for last values
+                // We copy the value, because otherwise it will be updated whenever the list is updated
+                _lastPlayerData.SetVariableInternal(varName, (TVar) GetCompoundCopy(currentValue));
+            }
+        }
+
         void CheckUpdates<TVar, TCheck>(
             List<string> variableNames,
             Dictionary<string, TCheck> checkDict,
@@ -797,7 +830,7 @@ internal class SaveManager {
         ) {
             foreach (var varName in variableNames) {
                 // Get current value from player data based on the variable name
-                var currentValue = (TVar) typeof(PlayerData).GetField(varName).GetValue(PlayerData.instance);
+                var currentValue = PlayerDataFields.Get<TVar>(PlayerData.instance, varName);
                 // Get the value with which to check whether this current value is new or not
                 // In some cases this is the same value, in others this is a hash of the value
                 var currentCheckValue = newCheckFunc.Invoke(currentValue);
@@ -814,26 +847,9 @@ internal class SaveManager {
                     continue;
                 }
 
-                Logger.Debug($"Compound variable ({varName}) changed value");
-
                 // Since the value changed, we update it in the dictionary
                 checkDict[varName] = currentCheckValue;
-
-                if (deltaEncodeFunc == null) {
-                    CheckSendSaveUpdate(varName, () => EncodeSaveDataValue(currentValue));
-                } else {
-                    var lastValue = _lastPlayerData.GetVariableInternal<TVar>(varName);
-
-                    CheckSendSaveUpdate(
-                        varName,
-                        () => EncodeSaveDataValue(currentValue),
-                        () => deltaEncodeFunc.Invoke(currentValue, lastValue)
-                    );
-
-                    // Also update the current value in the PlayerData instance for last values
-                    // We copy the value, because otherwise it will be updated whenever the list is updated
-                    _lastPlayerData.SetVariableInternal(varName, (TVar) GetCompoundCopy(currentValue));
-                }
+                OnChanged(varName, currentValue, deltaEncodeFunc);
             }
         }
 
@@ -1390,13 +1406,12 @@ internal class SaveManager {
     /// <returns>0 if the list is empty, otherwise a hash code matching the specific order of values in the list.
     /// </returns>
     private static int GetListHashCode<T>(List<T> list) {
-        if (list.Count == 0) {
-            return 0;
+        var total = 0;
+        foreach (var item in list) {
+            total ^= item.GetHashCode();
         }
 
-        return list
-            .Select(item => item.GetHashCode())
-            .Aggregate((total, nextCode) => total ^ nextCode);
+        return total;
     }
 
     /// <summary>

@@ -87,5 +87,25 @@ public enum ServerUpdatePacketId {
     /// <summary>
     /// Where a player is in a pantheon.
     /// </summary>
-    PantheonProgress = 16
+    PantheonProgress = 16,
+
+    /// <summary>
+    /// How many masks the player has.
+    /// </summary>
+    PlayerHealth = 17,
+
+    /// <summary>
+    /// The player shows an emote.
+    /// </summary>
+    PlayerEmote = 18,
+
+    /// <summary>
+    /// The player needs pieces of a skin.
+    /// </summary>
+    SkinRequest = 19,
+
+    /// <summary>
+    /// Pieces of the skin of the player.
+    /// </summary>
+    SkinChunk = 20
 }

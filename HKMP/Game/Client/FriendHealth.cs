@@ -1,0 +1,286 @@
+// Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Hkmp.Game.Settings;
+using Hkmp.Networking.Client;
+using Hkmp.Networking.Packet.Data;
+using Hkmp.Ui;
+using Hkmp.Ui.Resources;
+using Hkmp.Util;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace Hkmp.Game.Client;
+
+/// <summary>
+/// Where the health of other players is shown.
+/// </summary>
+internal enum HealthDisplay {
+    Off,
+    AboveHeads,
+    List,
+    Both
+}
+
+/// <summary>
+/// Shows the masks of the other players above their heads and in a list, and tells them how many we have.
+/// </summary>
+internal class FriendHealth {
+    private readonly NetClient _netClient;
+    private readonly ServerSettings _serverSettings;
+    private readonly ModSettings _modSettings;
+    private readonly Dictionary<ushort, ClientPlayerData> _playerData;
+
+    /// <summary>
+    /// The last health that was received from each of the other players.
+    /// </summary>
+    private readonly Dictionary<ushort, PlayerHealth> _others = new();
+
+    /// <summary>
+    /// The masks above the heads of the players in our room.
+    /// </summary>
+    private readonly Dictionary<ushort, MaskRow> _rows = new();
+
+    /// <summary>
+    /// The last health that was sent, or null if the others don't know it.
+    /// </summary>
+    private PlayerHealth _own;
+
+    /// <summary>
+    /// The number of the last message. It goes on if the rule is turned off in between.
+    /// </summary>
+    private int _number;
+
+    public FriendHealth(
+        NetClient netClient,
+        ServerSettings serverSettings,
+        ModSettings modSettings,
+        Dictionary<ushort, ClientPlayerData> playerData
+    ) {
+        _netClient = netClient;
+        _serverSettings = serverSettings;
+        _modSettings = modSettings;
+        _playerData = playerData;
+    }
+
+    /// <summary>
+    /// Register the hooks.
+    /// </summary>
+    public void RegisterHooks() {
+        Clear();
+        MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
+    }
+
+    /// <summary>
+    /// Deregister the hooks.
+    /// </summary>
+    public void DeregisterHooks() {
+        MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdate;
+        Clear();
+    }
+
+    private void Clear() {
+        Hide();
+        _own = null;
+        _number = 0;
+    }
+
+    /// <summary>
+    /// Forget and hide the health of the others.
+    /// </summary>
+    private void Hide() {
+        foreach (var row in _rows.Values) {
+            row.Destroy();
+        }
+
+        _rows.Clear();
+        _others.Clear();
+        UiManager.HealthList?.SetRows([]);
+    }
+
+    /// <summary>
+    /// Callback method for when the health of another player is received.
+    /// </summary>
+    public void OnHealth(PlayerHealth health) {
+        if (!_others.TryGetValue(health.Id, out var known) || known.Number < health.Number) {
+            _others[health.Id] = health;
+        }
+    }
+
+    /// <summary>
+    /// Callback method for when another player disconnects.
+    /// </summary>
+    public void OnPlayerDisconnect(ushort id) {
+        _others.Remove(id);
+        RemoveRow(id);
+    }
+
+    private void RemoveRow(ushort id) {
+        if (_rows.TryGetValue(id, out var row)) {
+            row.Destroy();
+            _rows.Remove(id);
+        }
+    }
+
+    private void OnUpdate() {
+        if (!_serverSettings.ShowHealth) {
+            if (_own != null) {
+                Hide();
+                _own = null;
+            }
+
+            return;
+        }
+
+        SendOwnHealth();
+
+        var display = _modSettings.HealthDisplay;
+        UpdateRows(display is HealthDisplay.AboveHeads or HealthDisplay.Both);
+
+        UiManager.HealthList.SetRows(display is not (HealthDisplay.List or HealthDisplay.Both)
+            ? []
+            : _playerData.Values
+                .Where(player => _others.ContainsKey(player.Id))
+                .OrderBy(player => player.Id)
+                .Select(player => (player.Username, _others[player.Id], player.IsInLocalScene))
+                .ToList()
+        );
+    }
+
+    /// <summary>
+    /// Tell the others how many masks we have, if that changed.
+    /// </summary>
+    private void SendOwnHealth() {
+        var data = PlayerData.instance;
+        if (!HeroController.SilentInstance || data == null) {
+            return;
+        }
+
+        var health = new PlayerHealth {
+            Health = ToByte(data.health),
+            MaxHealth = ToByte(data.CurrentMaxHealth),
+            Lifeblood = ToByte(data.healthBlue)
+        };
+        if (_own != null && _own.HasSameHealth(health)) {
+            return;
+        }
+
+        health.Number = ++_number;
+        _own = health;
+        _netClient.UpdateManager.AddPlayerHealth(health);
+    }
+
+    private static byte ToByte(int value) => (byte) System.Math.Max(0, System.Math.Min(byte.MaxValue, value));
+
+    /// <summary>
+    /// Show the masks above the heads of the players in our room.
+    /// </summary>
+    private void UpdateRows(bool isShown) {
+        foreach (var id in _rows.Keys.ToList()) {
+            if (!isShown || !_rows[id].IsAlive || !IsVisible(id)) {
+                RemoveRow(id);
+            }
+        }
+
+        if (!isShown) {
+            return;
+        }
+
+        foreach (var pair in _others) {
+            if (!IsVisible(pair.Key)) {
+                continue;
+            }
+
+            var container = _playerData[pair.Key].PlayerContainer;
+            if (!_rows.TryGetValue(pair.Key, out var row) || !row.IsOn(container)) {
+                RemoveRow(pair.Key);
+                _rows[pair.Key] = row = new MaskRow(container);
+            }
+
+            row.Show(pair.Value);
+        }
+    }
+
+    private bool IsVisible(ushort id) =>
+        _playerData.TryGetValue(id, out var player) && player.IsInLocalScene && player.PlayerContainer;
+
+    /// <summary>
+    /// The pictures for the given health: full masks, empty masks and lifeblood, like the game shows them.
+    /// </summary>
+    /// <param name="health">The health.</param>
+    /// <param name="max">The most pictures. Empty masks are left out first.</param>
+    public static List<Sprite> GetMasks(PlayerHealth health, int max) {
+        var full = System.Math.Min((int) health.Health, max);
+        var lifeblood = System.Math.Min((int) health.Lifeblood, max - full);
+        var empty = System.Math.Min(System.Math.Max(0, health.MaxHealth - health.Health), max - full - lifeblood);
+
+        return Enumerable.Repeat(GameMasks.Full, full)
+            .Concat(Enumerable.Repeat(GameMasks.Empty, empty))
+            .Concat(Enumerable.Repeat(GameMasks.Lifeblood, lifeblood))
+            .ToList();
+    }
+
+    /// <summary>
+    /// The masks above the head of one player.
+    /// </summary>
+    private class MaskRow {
+        private const int MaxMasks = 20;
+        private const int MasksPerLine = 10;
+        private const float Distance = 0.31f;
+        private const float Scale = 0.33f;
+
+        private readonly GameObject _container;
+        private readonly GameObject _object;
+        private readonly List<SpriteRenderer> _masks = [];
+        private PlayerHealth _health;
+
+        public MaskRow(GameObject container) {
+            _container = container;
+            _object = new GameObject("Health");
+            _object.transform.position = container.transform.position + new Vector3(0f, 1.78f, -0.001f);
+            _object.transform.SetParent(container.transform);
+            _object.AddComponent<KeepWorldScalePositive>();
+        }
+
+        public bool IsAlive => _object;
+
+        public bool IsOn(GameObject container) => IsAlive && _container == container;
+
+        public void Show(PlayerHealth health) {
+            if (_health == health) {
+                return;
+            }
+
+            _health = health;
+
+            var pictures = GetMasks(health, MaxMasks);
+            while (_masks.Count < pictures.Count) {
+                var mask = new GameObject("Mask");
+                mask.transform.SetParent(_object.transform, false);
+                mask.transform.localScale = new Vector3(Scale, Scale, 1f);
+                _masks.Add(mask.AddComponent<SpriteRenderer>());
+            }
+
+            for (var i = 0; i < _masks.Count; i++) {
+                _masks[i].gameObject.SetActive(i < pictures.Count);
+                if (i >= pictures.Count) {
+                    continue;
+                }
+
+                var line = i / MasksPerLine;
+                var inLine = System.Math.Min(MasksPerLine, pictures.Count - line * MasksPerLine);
+                _masks[i].sprite = pictures[i];
+                _masks[i].transform.localPosition = new Vector3(
+                    (i % MasksPerLine - (inLine - 1) / 2f) * Distance, line * Distance * 1.25f, 0f
+                );
+            }
+        }
+
+        public void Destroy() {
+            if (_object) {
+                Object.Destroy(_object);
+            }
+        }
+    }
+}

@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Timers;
 using Hkmp.Concurrency;
 using Hkmp.Logging;
@@ -42,6 +44,37 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     /// The number of sequence numbers to store in the received queue to construct ack fields with.
     /// </summary>
     private const int ReceiveQueueSize = AckSize;
+
+    /// <summary>
+    /// The size up to which pieces of skins are added to a packet. Steam sends packets over 1200 bytes, including what DTLS
+    /// adds, in a way that holds up the ones after it.
+    /// </summary>
+    private const int SkinPacketSize = 1140;
+
+    /// <summary>
+    /// The number of packets with only pieces of skins that can be sent after a normal one.
+    /// </summary>
+    private const int MaxSkinPackets = 3;
+
+    /// <summary>
+    /// The round trip time in milliseconds over which such packets are not sent.
+    /// </summary>
+    private const int MaxSkinRtt = 200;
+
+    /// <summary>
+    /// How much such packets can raise the round trip time in milliseconds. It rises when the connection can't take more.
+    /// </summary>
+    private const int MaxSkinRttRise = 25;
+
+    /// <summary>
+    /// How often in milliseconds the round trip time is measured without such packets.
+    /// </summary>
+    private const int SkinPacketInterval = 5000;
+
+    /// <summary>
+    /// How long in milliseconds that takes.
+    /// </summary>
+    private const int SkinMeasureTime = 1000;
 
     /// <summary>
     /// The UDP congestion manager instance.
@@ -96,6 +129,21 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     private int _lastSendRate;
 
     /// <summary>
+    /// Measures the time since the round trip time was last measured without packets with only pieces of skins.
+    /// </summary>
+    private readonly Stopwatch _skinStopwatch = new();
+
+    /// <summary>
+    /// The round trip time without such packets, or null while it is being measured.
+    /// </summary>
+    private int? _rttWithoutSkins;
+
+    /// <summary>
+    /// Whether the last packet was filled with pieces of skins, so there are probably more.
+    /// </summary>
+    private bool _hasMoreSkinChunks;
+
+    /// <summary>
     /// Whether this update manager is actually updating and sending packets.
     /// </summary>
     private bool _isUpdating;
@@ -114,6 +162,12 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     /// Moving average of round trip time (RTT) between sending and receiving a packet.
     /// </summary>
     public int AverageRtt => (int) System.Math.Round(_udpCongestionManager.AverageRtt);
+
+    /// <summary>
+    /// Function to get at most the given number of pieces of skins, for which there is room in a packet. Null if none are
+    /// needed. Called while this is locked.
+    /// </summary>
+    public Func<int, List<SkinChunk>> SkinChunkSource { get; set; }
 
     /// <summary>
     /// Event that is called when the client times out.
@@ -246,6 +300,8 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
 
             try {
                 CurrentUpdatePacket.CreatePacket(packet);
+                _hasMoreSkinChunks = false;
+                packet = AddSkinChunks(packet);
             } catch (Exception e) {
                 Logger.Error($"An error occurred while trying to create packet:\n{e}");
 
@@ -293,16 +349,73 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     }
 
     /// <summary>
+    /// Fill the rest of a packet with pieces of skins, so everything else goes first.
+    /// </summary>
+    /// <param name="packet">The packet with everything else.</param>
+    /// <returns>The packet to send.</returns>
+    private Packet.Packet AddSkinChunks(Packet.Packet packet) {
+        var room = (SkinPacketSize - packet.Length - sizeof(ushort)) / SkinChunk.PacketSize;
+        if (room <= 0 || SkinChunkSource == null) {
+            return packet;
+        }
+
+        var chunks = SkinChunkSource.Invoke(room);
+        if (chunks.Count == 0) {
+            return packet;
+        }
+
+        _hasMoreSkinChunks = chunks.Count == room;
+
+        var collection = new PacketDataCollection<SkinChunk>();
+        foreach (var chunk in chunks) {
+            collection.DataInstances.Add(chunk);
+        }
+
+        SetSkinChunks(collection);
+
+        packet = new Packet.Packet();
+        CurrentUpdatePacket.CreatePacket(packet);
+        return packet;
+    }
+
+    /// <summary>
+    /// Set pieces of skins in the current packet.
+    /// </summary>
+    /// <param name="chunks">The pieces.</param>
+    protected abstract void SetSkinChunks(PacketDataCollection<SkinChunk> chunks);
+
+    /// <summary>
     /// Callback method for when the send timer elapses. Will create and send a new update packet and update the
     /// timer interval in case the send rate changes.
     /// </summary>
     private void OnSendTimerElapsed(object sender, ElapsedEventArgs elapsedEventArgs) {
         CreateAndSendUpdatePacket();
 
+        for (var i = 0; i < MaxSkinPackets && _hasMoreSkinChunks && CanSendSkinPacket(); i++) {
+            CreateAndSendUpdatePacket();
+        }
+
         if (_lastSendRate != CurrentSendRate) {
             _sendTimer.Interval = CurrentSendRate;
             _lastSendRate = CurrentSendRate;
         }
+    }
+
+    /// <summary>
+    /// Whether the connection easily takes more packets, which are then used for sending skins faster.
+    /// </summary>
+    private bool CanSendSkinPacket() {
+        if (!_skinStopwatch.IsRunning || _skinStopwatch.ElapsedMilliseconds > SkinPacketInterval) {
+            _skinStopwatch.Restart();
+            _rttWithoutSkins = null;
+        }
+
+        if (_skinStopwatch.ElapsedMilliseconds < SkinMeasureTime) {
+            return false;
+        }
+
+        _rttWithoutSkins ??= AverageRtt;
+        return AverageRtt <= System.Math.Min(MaxSkinRtt, _rttWithoutSkins.Value + MaxSkinRttRise);
     }
 
     /// <summary>

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -66,6 +67,16 @@ internal static class TextureManager {
     /// The network icon sprite.
     /// </summary>
     public static Sprite NetworkIcon;
+
+    /// <summary>
+    /// The pictures of emotes and masks, by the name of the file.
+    /// </summary>
+    private static readonly Dictionary<string, Sprite> Pictures = new();
+
+    /// <summary>
+    /// Get the picture of an emote or a mask, or null if there is none with this name.
+    /// </summary>
+    public static Sprite GetPicture(string name) => Pictures.TryGetValue(name, out var sprite) ? sprite : null;
 
     /// <summary>
     /// Load texture by searching for the embedded resources in the assembly.
@@ -250,6 +261,10 @@ internal static class TextureManager {
                 return;
             case "network_icon":
                 NetworkIcon = sprite;
+                return;
+            case var _ when textureName.StartsWith("emote_") || textureName.StartsWith("health_"):
+                // These are also shown in the world, where the middle has to be in the middle
+                Pictures[textureName] = Sprite.Create(sprite.texture, sprite.rect, new Vector2(0.5f, 0.5f));
                 return;
             default:
                 Logger.Warn(

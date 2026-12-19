@@ -19,6 +19,10 @@ Host: Start Multiplayer > Host a game > My Steam friends, then choose a save.
       Pause to see the join code, invite friends, kick someone or allow them
       to change settings.
 Join: Start Multiplayer > Join a Steam friend, or Join with a code.
+Emotes: hold G, point at one and let go. Controller: hold the left stick in and
+        point with the right stick.
+Skins:  choose one when you enter a world with friends. Friends see it too.
+Options > Mods > HKMP > Your Settings changes or turns off all of this.
 
 REMOVE
 Delete hollow_knight_Data\Managed\Mods\HKMP in the game folder.

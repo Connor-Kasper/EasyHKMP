@@ -5,7 +5,6 @@ using System.Reflection;
 using System.Linq;
 using Hkmp.Game;
 using Hkmp.Game.Client;
-using Hkmp.Game.Client.Skin;
 using Hkmp.Game.Server;
 using Hkmp.Game.Settings;
 using Hkmp.Networking.Client;
@@ -63,6 +62,8 @@ internal class ModMenu {
         nameof(ServerSettings.AlwaysShowMapIcons),
         nameof(ServerSettings.OnlyBroadcastMapIconWithWaywardCompass),
         nameof(ServerSettings.DisplayNames),
+        nameof(ServerSettings.ShowHealth),
+        nameof(ServerSettings.AllowEmotes),
         nameof(ServerSettings.TeamsEnabled),
         nameof(ServerSettings.AllowSkins)
     ];
@@ -166,14 +167,9 @@ internal class ModMenu {
     private bool _isServerWorldShared;
 
     /// <summary>
-    /// The IDs of the installed skins, in the order of the skin option. The first is the default skin.
+    /// The page for choosing and adding skins.
     /// </summary>
-    private List<byte> _skinIds = [0];
-
-    /// <summary>
-    /// The index of the current skin in the skin option.
-    /// </summary>
-    private int _skinIndex;
+    private readonly SkinMenu _skinMenu;
 
     /// <summary>
     /// A local copy of the server settings for modification through the menu that will be used to either network to
@@ -190,11 +186,6 @@ internal class ModMenu {
     /// Coroutine that delays applying the team setting until no more changes are made within a certain time period.
     /// </summary>
     private Coroutine _delayedApplyTeamRoutine;
-    
-    /// <summary>
-    /// Coroutine that delays applying the skin setting until no more changes are made within a certain time period.
-    /// </summary>
-    private Coroutine _delayedApplySkinRoutine;
 
     /// <summary>
     /// The horizontal option for changing teams.
@@ -202,20 +193,10 @@ internal class ModMenu {
     private MenuOptionHorizontal _teamHorizontalOption;
     
     /// <summary>
-    /// The horizontal option for changing skins.
-    /// </summary>
-    private MenuOptionHorizontal _skinHorizontalOption;
-
-    /// <summary>
     /// Whether the horizontal option for changing teams is enabled (as in, whether the user can modify their team).
     /// </summary>
     private bool _teamHorizontalOptionEnabled;
     
-    /// <summary>
-    /// Whether the horizontal option for changing skins is enabled (as in, whether the user can modify their skin).
-    /// </summary>
-    private bool _skinHorizontalOptionEnabled;
-
     /// <summary>
     /// Constructs the mod menu class for HKMP.
     /// </summary>
@@ -236,6 +217,7 @@ internal class ModMenu {
         _clientManager = clientManager;
         _serverManager = serverManager;
         _netClient = netClient;
+        _skinMenu = new SkinMenu(clientManager.SkinManager, clientManager.SkinClient, clientManager.SkinPicker, modSettings);
 
         _serverSettingsChangedCallbacks = [];
     }
@@ -261,19 +243,9 @@ internal class ModMenu {
                 _teamHorizontalOption.SetOptionTo((int) team);
             }
         };
-        _clientManager.SkinChangedEvent += skinId => {
-            _skinIndex = Mathf.Max(0, _skinIds.IndexOf(skinId));
-            if (_skinHorizontalOption) {
-                _skinHorizontalOption.SetOptionTo(_skinIndex);
-            }
-        };
         _clientManager.ServerSettingsChangedEvent += newSettings => {
             if (newSettings.TeamsEnabled != _teamHorizontalOptionEnabled) {
                 ModifyTeamHorizontalOption(newSettings.TeamsEnabled);
-            }
-
-            if (newSettings.AllowSkins != _skinHorizontalOptionEnabled) {
-                ModifySkinHorizontalOption(newSettings.AllowSkins);
             }
 
             OnServerSettingsChanged(KeepUnsentRules(newSettings));
@@ -334,7 +306,7 @@ internal class ModMenu {
                     Proceed = true,
                     CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(modListMenu),
                     Description = new DescriptionInfo {
-                        Text = "Your team, skin, chat key and ping display"
+                        Text = "Your skin, team, keys and what is shown on the screen"
                     }
                 });
 
@@ -357,6 +329,7 @@ internal class ModMenu {
         _hkmpMenu = builder.Build();
 
         _clientSettingsMenu = CreateClientSettingsMenu();
+        _skinMenu.Create(_clientSettingsMenu);
         _serverSettingsMenu = CreateServerSettingsMenu();
 
         return _hkmpMenu;
@@ -367,11 +340,10 @@ internal class ModMenu {
     /// </summary>
     /// <returns>A <see cref="MenuScreen"/> for the client settings menu.</returns>
     private MenuScreen CreateClientSettingsMenu() {
-        var builder = MenuUtils.CreateMenuBuilderWithBackButton("Your Settings", _hkmpMenu, out _);
+        var builder = MenuUtils.CreateMenuBuilderWithBackButton("Your Settings", _hkmpMenu, out var backButton);
 
-        builder.AddContent(
-            RegularGridLayout.CreateVerticalLayout(150f),
-            c => {
+        AddScrollingContent(
+            builder, backButton, _hkmpMenu, 8, 112f, c => {
                 c.AddHorizontalOption(
                     "TeamOption",
                     new HorizontalOptionConfig {
@@ -388,29 +360,19 @@ internal class ModMenu {
                 );
                 ModifyTeamHorizontalOption(_teamHorizontalOptionEnabled);
 
-                // Only show the skins that are installed, by the name of their folder
-                _skinIds = [0];
-                _skinIds.AddRange(SkinLoader.SkinNames.Keys.Where(id => id != 0));
-                var skinOptions = _skinIds
-                    .Select(id => id == 0 ? "Default" : $"{SkinLoader.SkinNames[id]} ({id})")
-                    .ToArray();
-
-                c.AddHorizontalOption(
-                    "SkinOption",
-                    new HorizontalOptionConfig {
-                        Options = skinOptions,
-                        Label = "Skin",
-                        ApplySetting = (_, _) => { },
-                        RefreshSetting = (s, _) => s.optionList.SetOptionTo(_skinIndex),
-                        CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu),
-                        Description = new DescriptionInfo {
-                            Text = ""
-                        }
+                c.AddMenuButton("Skins", new MenuButtonConfig {
+                    Label = "Skins",
+                    SubmitAction = button => {
+                        SetFirstSelected(_clientSettingsMenu, button);
+                        _skinMenu.Open();
                     },
-                    out _skinHorizontalOption
-                );
-                ModifySkinHorizontalOption(_skinHorizontalOptionEnabled);
-                
+                    Proceed = true,
+                    CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu),
+                    Description = new DescriptionInfo {
+                        Text = "Choose how your knight looks, or add new skins"
+                    }
+                });
+
                 MenuUtils.AddModMenuContent(
                     [
                         new IMenuMod.MenuEntry {
@@ -419,6 +381,20 @@ internal class ModMenu {
                             Values = ["Off", "On"],
                             Saver = index => _modSettings.DisplayPing = index == 1,
                             Loader = () => _modSettings.DisplayPing ? 1 : 0
+                        },
+                        new IMenuMod.MenuEntry {
+                            Name = "Friends' Health",
+                            Description = "Where to show how many masks the other players have",
+                            Values = ["Off", "Above Heads", "List", "Both"],
+                            Saver = index => _modSettings.HealthDisplay = (HealthDisplay) index,
+                            Loader = () => (int) _modSettings.HealthDisplay
+                        },
+                        new IMenuMod.MenuEntry {
+                            Name = "Friends' Emotes",
+                            Description = "Show the emotes of the other players",
+                            Values = ["Off", "On"],
+                            Saver = index => _modSettings.ShowEmotes = index == 1,
+                            Loader = () => _modSettings.ShowEmotes ? 1 : 0
                         }
                     ],
                     c,
@@ -432,6 +408,25 @@ internal class ModMenu {
                         Label = "Key to open the chat",
                         CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu)
                     }
+                );
+
+                c.AddKeybind(
+                    "OpenEmotesKeybind",
+                    _modSettings.Keybinds.OpenEmotes,
+                    new KeybindConfig {
+                        Label = "Hold for emotes",
+                        CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu)
+                    }
+                );
+
+                c.AddButtonBind(
+                    "OpenEmotesButton",
+                    _modSettings.Keybinds.OpenEmotesController,
+                    new ButtonBindConfig {
+                        Label = "Controller button",
+                        CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu)
+                    },
+                    out _
                 );
             }
         );
@@ -618,7 +613,7 @@ internal class ModMenu {
     /// <summary>
     /// Change the text that is shown below a menu entry when it is selected.
     /// </summary>
-    private static void SetDescription(MenuSelectable entry, string text) =>
+    internal static void SetDescription(MenuSelectable entry, string text) =>
         entry.transform.Find("Description").GetComponent<Text>().text = text;
 
     /// <summary>
@@ -698,25 +693,27 @@ internal class ModMenu {
                     c,
                     "CoopPreset",
                     "Use Co-op Rules",
-                    "PvP off, everyone on the map and names shown. The rest stays.",
+                    "PvP off, everyone on the map, names and health shown. The rest stays.",
                     "Co-op rules are on",
                     () => ChangeRules(rules => {
                         rules.IsPvpEnabled = false;
                         rules.AlwaysShowMapIcons = true;
                         rules.DisplayNames = true;
+                        rules.ShowHealth = true;
                     })
                 );
                 AddButton(
                     c,
                     "PvpPreset",
                     "Use PvP Rules",
-                    "PvP on, only compass wearers on the map and names shown. The rest stays.",
+                    "PvP on, only compass wearers on the map, names shown, health hidden. The rest stays.",
                     "PvP rules are on",
                     () => ChangeRules(rules => {
                         rules.IsPvpEnabled = true;
                         rules.AlwaysShowMapIcons = false;
                         rules.OnlyBroadcastMapIconWithWaywardCompass = true;
                         rules.DisplayNames = true;
+                        rules.ShowHealth = false;
                     })
                 );
                 AddButton(
@@ -772,6 +769,65 @@ internal class ModMenu {
     }
 
     /// <summary>
+    /// Add entries to a menu that scroll if there is no room for all of them.
+    /// </summary>
+    /// <param name="builder">The builder of the menu.</param>
+    /// <param name="backButton">The back button of the menu.</param>
+    /// <param name="parentMenu">The menu to go back to.</param>
+    /// <param name="count">The number of entries.</param>
+    /// <param name="entryHeight">The height of an entry.</param>
+    /// <param name="addEntries">Action that adds the entries.</param>
+    /// <returns>The object that has the entries.</returns>
+    private static GameObject AddScrollingContent(
+        MenuBuilder builder,
+        MenuButton backButton,
+        MenuScreen parentMenu,
+        int count,
+        float entryHeight,
+        Action<ContentArea> addEntries
+    ) {
+        GameObject content = null;
+
+        builder.AddContent(new NullContentLayout(), nullContentArea => {
+            nullContentArea.AddScrollPaneContent(
+                new ScrollbarConfig {
+                    Navigation = new Navigation {
+                        mode = Navigation.Mode.Explicit,
+                        selectOnUp = backButton,
+                        selectOnDown = backButton
+                    },
+                    Position = new AnchoredPosition {
+                        ChildAnchor = new Vector2(0.0f, 1f),
+                        ParentAnchor = new Vector2(1f, 1f),
+                        Offset = new Vector2(-310f, 0.0f)
+                    },
+                    CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(parentMenu)
+                },
+                new RelLength(count * entryHeight),
+                RegularGridLayout.CreateVerticalLayout(entryHeight),
+                scrollGridContentArea => {
+                    content = scrollGridContentArea.ContentObject;
+                    addEntries.Invoke(scrollGridContentArea);
+                },
+                out _,
+                out var scrollbar
+            );
+
+            foreach (Transform entry in content!.transform) {
+                UnityEngine.Object.DestroyImmediate(entry.GetComponent<ScrollPaneSelector>());
+
+                var scroller = entry.gameObject.AddComponent<ScrollToSelected>();
+                scroller.Content = (RectTransform) content.transform;
+                scroller.Margin = entryHeight / 2f;
+            }
+
+            AddScrollHint(nullContentArea, scrollbar);
+        });
+
+        return content;
+    }
+
+    /// <summary>
     /// Create a scrolling menu with an option for each of the given server settings.
     /// </summary>
     /// <param name="title">The title of the menu.</param>
@@ -793,155 +849,123 @@ internal class ModMenu {
         int countAfter = 0,
         Action<ContentArea> addAfter = null
     ) {
-        GameObject content = null;
-        var contentHeight = (serverSettingsProps.Length + countBefore + countAfter) * entryHeight;
-
         var builder = MenuUtils.CreateMenuBuilderWithBackButton(
             title,
             parentMenu,
             out var serverSettingsBackButton
         );
 
-        builder.AddContent(new NullContentLayout(), nullContentArea => {
-            nullContentArea.AddScrollPaneContent(
-                new ScrollbarConfig {
-                    Navigation = new Navigation {
-                        mode = Navigation.Mode.Explicit,
-                        selectOnUp = serverSettingsBackButton,
-                        selectOnDown = serverSettingsBackButton
-                    },
-                    Position = new AnchoredPosition {
-                        ChildAnchor = new Vector2(0.0f, 1f),
-                        ParentAnchor = new Vector2(1f, 1f),
-                        Offset = new Vector2(-310f, 0.0f)
-                    },
-                    CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(parentMenu)
-                },
-                new RelLength(contentHeight),
-                RegularGridLayout.CreateVerticalLayout(entryHeight),
-                scrollGridContentArea => {
-                    content = scrollGridContentArea.ContentObject;
-                    addBefore?.Invoke(scrollGridContentArea);
+        var content = AddScrollingContent(
+            builder, serverSettingsBackButton, parentMenu,
+            serverSettingsProps.Length + countBefore + countAfter, entryHeight, scrollGridContentArea => {
+                addBefore?.Invoke(scrollGridContentArea);
 
-                    foreach (var propInfo in serverSettingsProps) {
-                        var name = propInfo.Name;
-                        var type = propInfo.PropertyType;
+                foreach (var propInfo in serverSettingsProps) {
+                    var name = propInfo.Name;
+                    var type = propInfo.PropertyType;
 
-                        // Define variables for the eventual creation of an individual setting that depend on the
-                        // type of the setting (for example, the options will be different for a byte than for a bool)
-                        string[] options;
-                        Action<int> saver;
-                        Func<int> loader;
-                        // This action will be invoked whenever the server settings are changed externally, so outside
-                        // the mod menu
-                        Action<ServerSettings, MenuOptionHorizontal> serverSettingsChangedAction;
+                    // Define variables for the eventual creation of an individual setting that depend on the
+                    // type of the setting (for example, the options will be different for a byte than for a bool)
+                    string[] options;
+                    Action<int> saver;
+                    Func<int> loader;
+                    // This action will be invoked whenever the server settings are changed externally, so outside
+                    // the mod menu
+                    Action<ServerSettings, MenuOptionHorizontal> serverSettingsChangedAction;
 
-                        if (type == typeof(bool)) {
-                            options = name == nameof(ServerSettings.KeepGeoOnDeath) ? DeathNames : ["Off", "On"];
+                    if (type == typeof(bool)) {
+                        options = name == nameof(ServerSettings.KeepGeoOnDeath) ? DeathNames : ["Off", "On"];
 
-                            saver = i => {
-                                if (name is not (nameof(ServerSettings.IsGeoShared) or nameof(ServerSettings.AreItemsShared) or
-                                        nameof(ServerSettings.IsEssenceShared)) ||
-                                    CanShareGeo) {
-                                    ReflectionHelper.SetProperty(_localServerSettings, name, i == 1);
-                                    HandleUpdateServerSettings();
-                                }
-
-                                UpdateGeoOptions();
-                            };
-                            loader = () => ReflectionHelper.GetProperty<ServerSettings, bool>(_localServerSettings, name)
-                                ? 1
-                                : 0;
-
-                            serverSettingsChangedAction = (newSettings, horizontalOptionToChange) => {
-                                // Get the old and new values and check whether there is a change
-                                var oldValue = ReflectionHelper.GetProperty<ServerSettings, bool>(_localServerSettings, name);
-                                var newValue = ReflectionHelper.GetProperty<ServerSettings, bool>(newSettings, name);
-
-                                if (oldValue != newValue) {
-                                    // Set the mod menu option and update our local server settings instance
-                                    horizontalOptionToChange.SetOptionTo(newValue ? 1 : 0);
-                                    ReflectionHelper.SetProperty(_localServerSettings, name, newValue);
-                                }
-                            };
-                        } else if (type == typeof(byte) && name.EndsWith("Damage")) {
-                            // If the field is for the amount of damage for something, we fill the values with 0 through 20
-                            options = new string[21];
-                            for (var i = 0; i <= 20; i++) {
-                                options[i] = i.ToString();
-                            }
-
-                            saver = i => {
-                                ReflectionHelper.SetProperty(_localServerSettings, name, (byte) i);
+                        saver = i => {
+                            if (name is not (nameof(ServerSettings.IsGeoShared) or nameof(ServerSettings.AreItemsShared) or
+                                    nameof(ServerSettings.IsEssenceShared)) ||
+                                CanShareGeo) {
+                                ReflectionHelper.SetProperty(_localServerSettings, name, i == 1);
                                 HandleUpdateServerSettings();
-                            };
-                            loader = () => ReflectionHelper.GetProperty<ServerSettings, byte>(_localServerSettings, name);
-
-                            serverSettingsChangedAction = (newSettings, horizontalOptionToChange) => {
-                                // Get the old and new values and check whether there is a change
-                                var oldValue = ReflectionHelper.GetProperty<ServerSettings, byte>(_localServerSettings, name);
-                                var newValue = ReflectionHelper.GetProperty<ServerSettings, byte>(newSettings, name);
-
-                                if (oldValue != newValue) {
-                                    // Set the mod menu option and update our local server settings instance
-                                    horizontalOptionToChange.SetOptionTo(newValue);
-                                    ReflectionHelper.SetProperty(_localServerSettings, name, newValue);
-                                }
-                            };
-                        } else {
-                            throw new InvalidOperationException(
-                                $"Could not make menu entry for unknown field type: {type}, for field: {name}");
-                        }
-
-                        // Try to obtain the label and description of the setting using the mod menu attribute
-                        var label = name;
-                        DescriptionInfo? descriptionInfo = null;
-                        var menuSettingAttr = propInfo.GetCustomAttribute<ModMenuSettingAttribute>();
-                        if (menuSettingAttr != null) {
-                            label = menuSettingAttr.Name;
-                            if (menuSettingAttr.Description != null) {
-                                descriptionInfo = new DescriptionInfo {
-                                    Text = menuSettingAttr.Description
-                                };
                             }
+
+                            UpdateGeoOptions();
+                        };
+                        loader = () => ReflectionHelper.GetProperty<ServerSettings, bool>(_localServerSettings, name)
+                            ? 1
+                            : 0;
+
+                        serverSettingsChangedAction = (newSettings, horizontalOptionToChange) => {
+                            // Get the old and new values and check whether there is a change
+                            var oldValue = ReflectionHelper.GetProperty<ServerSettings, bool>(_localServerSettings, name);
+                            var newValue = ReflectionHelper.GetProperty<ServerSettings, bool>(newSettings, name);
+
+                            if (oldValue != newValue) {
+                                // Set the mod menu option and update our local server settings instance
+                                horizontalOptionToChange.SetOptionTo(newValue ? 1 : 0);
+                                ReflectionHelper.SetProperty(_localServerSettings, name, newValue);
+                            }
+                        };
+                    } else if (type == typeof(byte) && name.EndsWith("Damage")) {
+                        // If the field is for the amount of damage for something, we fill the values with 0 through 20
+                        options = new string[21];
+                        for (var i = 0; i <= 20; i++) {
+                            options[i] = i.ToString();
                         }
 
-                        scrollGridContentArea.AddHorizontalOption(
-                            name,
-                            new HorizontalOptionConfig {
-                                Options = options,
-                                Label = label,
-                                ApplySetting = (_, i) => saver.Invoke(i),
-                                RefreshSetting = (s, _) => s.optionList.SetOptionTo(loader.Invoke()),
-                                CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(parentMenu),
-                                Description = descriptionInfo
-                            },
-                            out var horizontalOption
-                        );
-                        horizontalOption.menuSetting.RefreshValueFromGameSettings();
-                        _ruleOptions[name] = horizontalOption;
+                        saver = i => {
+                            ReflectionHelper.SetProperty(_localServerSettings, name, (byte) i);
+                            HandleUpdateServerSettings();
+                        };
+                        loader = () => ReflectionHelper.GetProperty<ServerSettings, byte>(_localServerSettings, name);
 
-                        _serverSettingsChangedCallbacks.Add(newSettings => {
-                            serverSettingsChangedAction.Invoke(newSettings, horizontalOption);
-                        });
+                        serverSettingsChangedAction = (newSettings, horizontalOptionToChange) => {
+                            // Get the old and new values and check whether there is a change
+                            var oldValue = ReflectionHelper.GetProperty<ServerSettings, byte>(_localServerSettings, name);
+                            var newValue = ReflectionHelper.GetProperty<ServerSettings, byte>(newSettings, name);
+
+                            if (oldValue != newValue) {
+                                // Set the mod menu option and update our local server settings instance
+                                horizontalOptionToChange.SetOptionTo(newValue);
+                                ReflectionHelper.SetProperty(_localServerSettings, name, newValue);
+                            }
+                        };
+                    } else {
+                        throw new InvalidOperationException(
+                            $"Could not make menu entry for unknown field type: {type}, for field: {name}");
                     }
 
-                    addAfter?.Invoke(scrollGridContentArea);
-                },
-                out _,
-                out var scrollbar
-            );
+                    // Try to obtain the label and description of the setting using the mod menu attribute
+                    var label = name;
+                    DescriptionInfo? descriptionInfo = null;
+                    var menuSettingAttr = propInfo.GetCustomAttribute<ModMenuSettingAttribute>();
+                    if (menuSettingAttr != null) {
+                        label = menuSettingAttr.Name;
+                        if (menuSettingAttr.Description != null) {
+                            descriptionInfo = new DescriptionInfo {
+                                Text = menuSettingAttr.Description
+                            };
+                        }
+                    }
 
-            foreach (Transform entry in content!.transform) {
-                UnityEngine.Object.DestroyImmediate(entry.GetComponent<ScrollPaneSelector>());
+                    scrollGridContentArea.AddHorizontalOption(
+                        name,
+                        new HorizontalOptionConfig {
+                            Options = options,
+                            Label = label,
+                            ApplySetting = (_, i) => saver.Invoke(i),
+                            RefreshSetting = (s, _) => s.optionList.SetOptionTo(loader.Invoke()),
+                            CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(parentMenu),
+                            Description = descriptionInfo
+                        },
+                        out var horizontalOption
+                    );
+                    horizontalOption.menuSetting.RefreshValueFromGameSettings();
+                    _ruleOptions[name] = horizontalOption;
 
-                var scroller = entry.gameObject.AddComponent<ScrollToSelected>();
-                scroller.Content = (RectTransform) content.transform;
-                scroller.Margin = entryHeight / 2f;
+                    _serverSettingsChangedCallbacks.Add(newSettings => {
+                        serverSettingsChangedAction.Invoke(newSettings, horizontalOption);
+                    });
+                }
+
+                addAfter?.Invoke(scrollGridContentArea);
             }
-
-            AddScrollHint(nullContentArea, scrollbar);
-        });
+        );
 
         var menu = builder.Build();
 
@@ -989,7 +1013,8 @@ internal class ModMenu {
         Update(scrollbar.value);
         return;
 
-        void Update(float value) => hint.enabled = value > 0.02f;
+        // The scrollbar is hidden if everything fits
+        void Update(float value) => hint.enabled = scrollbar.gameObject.activeSelf && scrollbar.size < 0.99f && value > 0.02f;
     }
 
     /// <summary>
@@ -1044,16 +1069,11 @@ internal class ModMenu {
     private void OnClientConnectionChange(bool connected) {
         if (!connected) {
             ModifyTeamHorizontalOption(false);
-            ModifySkinHorizontalOption(false);
             return;
         }
 
         if (_localServerSettings.TeamsEnabled) {
             ModifyTeamHorizontalOption(true);
-        }
-
-        if (_localServerSettings.AllowSkins) {
-            ModifySkinHorizontalOption(true);
         }
     }
 
@@ -1095,44 +1115,6 @@ internal class ModMenu {
         _teamHorizontalOption.gameObject.transform.Find("Description").GetComponent<Text>().text = description;
     }
     
-    /// <summary>
-    /// Modify the horizontal option for skins to either allow or disallow skin selection.
-    /// </summary>
-    /// <param name="allowSkins">Whether to allow the player to select a skin.</param>
-    private void ModifySkinHorizontalOption(bool allowSkins) {
-        string description;
-        MenuSetting.ApplySetting applySetting;
-
-        if (allowSkins) {
-            applySetting = (_, i) => {
-                if (_netClient.IsConnected) {
-                    RunActionWhenNoChanges(() => {
-                        _netClient.UpdateManager.AddPlayerSettingUpdate(skinId: _skinIds[i]);
-                    }, ref _delayedApplySkinRoutine);
-                }
-            };
-
-            description = "Other players need the same skin installed to see it";
-        } else {
-            applySetting = (m, _) => {
-                m.optionList.SetOptionTo(0);
-            };
-
-            description = "You can pick a skin once you are in a game with skins on";
-        }
-        
-        _skinHorizontalOptionEnabled = allowSkins;
-
-        // Returning to the main menu can destroy the menu. It is made again with the stored value
-        if (!_skinHorizontalOption) {
-            return;
-        }
-
-        _skinHorizontalOption.menuSetting.customApplySetting = applySetting;
-
-        _skinHorizontalOption.gameObject.transform.Find("Description").GetComponent<Text>().text = description;
-    }
-
     /// <summary>
     /// Run the given action with the given delay.
     /// </summary>

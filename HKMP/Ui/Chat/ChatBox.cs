@@ -98,6 +98,16 @@ internal class ChatBox : IChatBox {
     private bool _isOpen;
 
     /// <summary>
+    /// Whether the chat is currently open.
+    /// </summary>
+    public bool IsOpen => _isOpen;
+
+    /// <summary>
+    /// Whether the chat can't be opened, because something else uses the keys.
+    /// </summary>
+    public bool IsBlocked { get; set; }
+
+    /// <summary>
     /// Event that is called when the user submits a message in the chat input.
     /// </summary>
     public event Action<string> ChatInputEvent;
@@ -171,7 +181,7 @@ internal class ChatBox : IChatBox {
             if (InputHandler.Instance.inputActions.pause.WasPressed) {
                 HideChatInput();
             }
-        } else if (modSettings.Keybinds.OpenChat.IsPressed) {
+        } else if (modSettings.Keybinds.OpenChat.IsPressed && !IsBlocked) {
             var gameManager = GameManager.instance;
             if (gameManager == null) {
                 Logger.Debug("Could not open chat, GM is null");
@@ -235,6 +245,14 @@ internal class ChatBox : IChatBox {
             DebugMod.SetLockKeyBinds(true);
         }
     }
+
+    /// <summary>
+    /// Whether the player is playing, and not typing or in a menu, so other keys of the mod can be used.
+    /// </summary>
+    public bool CanUseKeys =>
+        _chatBoxGroup.IsActive() && !_isOpen && HeroController.SilentInstance &&
+        GameManager.instance.gameState == GameState.PLAYING && UIManager.instance.uiState == UIState.PLAYING &&
+        !IsInventoryOpen() && !IsGodHomeMenuOpen();
 
     /// <summary>
     /// Hide the chat input component.
@@ -339,7 +357,7 @@ internal class ChatBox : IChatBox {
     /// Set whether the hero actions for input are enabled.
     /// </summary>
     /// <param name="enabled">The new boolean value for enabled.</param>
-    private static void SetEnabledHeroActions(bool enabled) {
+    internal static void SetEnabledHeroActions(bool enabled) {
         var inputHandler = InputHandler.Instance;
         if (inputHandler == null) {
             return;
@@ -383,7 +401,7 @@ internal class ChatBox : IChatBox {
     /// Checks whether the inventory is open.
     /// </summary>
     /// <returns>true if the inventory is open; otherwise false.</returns>
-    private static bool IsInventoryOpen() {
+    internal static bool IsInventoryOpen() {
         var gameManager = GameManager.instance;
         if (gameManager == null) {
             return false;
@@ -398,7 +416,7 @@ internal class ChatBox : IChatBox {
     /// Checks whether either a pantheon challenge UI or a boss challenge UI from Godhome is open. 
     /// </summary>
     /// <returns>true if either challenge UI from pantheons or bosses is open; otherwise false.</returns>
-    private static bool IsGodHomeMenuOpen() {
+    internal static bool IsGodHomeMenuOpen() {
         var bossChallengeUi = Object.FindObjectsOfType<BossChallengeUI>();
         var bossDoorChallengeUi = Object.FindObjectsOfType<BossDoorChallengeUI>();
 

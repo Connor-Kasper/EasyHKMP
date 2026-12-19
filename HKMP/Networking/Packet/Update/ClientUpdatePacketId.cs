@@ -108,4 +108,24 @@ internal enum ClientUpdatePacketId {
     /// Where a player is in a pantheon.
     /// </summary>
     PantheonProgress = 20,
+
+    /// <summary>
+    /// How many masks a player has.
+    /// </summary>
+    PlayerHealth = 21,
+
+    /// <summary>
+    /// A player shows an emote.
+    /// </summary>
+    PlayerEmote = 22,
+
+    /// <summary>
+    /// The server needs pieces of the skin of the player.
+    /// </summary>
+    SkinRequest = 23,
+
+    /// <summary>
+    /// Pieces of a skin that the player asked for.
+    /// </summary>
+    SkinChunk = 24,
 }

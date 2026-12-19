@@ -51,6 +51,14 @@ internal class ClientUpdatePacket : UpdatePacket<ClientUpdatePacketId> {
                 return new PacketDataCollection<RoomEvent>();
             case ClientUpdatePacketId.PantheonProgress:
                 return new PacketDataCollection<PantheonProgress>();
+            case ClientUpdatePacketId.PlayerHealth:
+                return new PacketDataCollection<PlayerHealth>();
+            case ClientUpdatePacketId.PlayerEmote:
+                return new PacketDataCollection<PlayerEmote>();
+            case ClientUpdatePacketId.SkinRequest:
+                return new SkinRequest();
+            case ClientUpdatePacketId.SkinChunk:
+                return new PacketDataCollection<SkinChunk>();
             default:
                 return new EmptyData();
         }

@@ -31,6 +31,13 @@ If you use Lumafly, don't update or reinstall HKMP there, because that puts the 
 - **Host:** Start Multiplayer > Host a game > My Steam friends, and choose a save. Pause the game to see the join code, invite
   friends, kick someone, or allow them to change settings and use commands.
 - **Join:** Start Multiplayer > Join a Steam friend, or Join with a code.
+- **Emotes:** hold **G**, move the mouse to one and let go, or press its number. With a controller, hold the left stick in and
+  point with the right stick.
+- **Friends' health:** masks above their heads and in a list at the left.
+- **Skins:** the skin picker opens when you enter a world with friends. Be one of twelve characters, such as a fox, a mushroom or a crowned king, pick a cloak color, or use one of your own skins, and save up to
+  four presets. Friends see your skin without installing anything.
+
+Keys and what is shown can be changed in Options > Mods > HKMP > Your Settings.
 
 The host chooses two things when hosting:
 
@@ -134,8 +141,7 @@ settings can be changed with the settings command.
 The client settings contain the following entries:
 - **Team Selection**: Allows the player to change their current team.
   This setting can only be changed when it is enabled server-side.
-- **Player skin ID**: Allows the player to input the ID of the skin they would like to change into.
-  After pressing the "Apply skin" button, this will locally change the skin and transmit it to the server.
+- **Skins**: Opens a page for choosing and adding skins, see [Skins](#skins).
   This only has effect if skins are enabled on the server.
 - **Display ping**: Whether a ping display is enabled in the top-left side of the in-game screen.
   This will display the current RTT (round trip time) of the client-server connection.
@@ -188,10 +194,19 @@ Following is a list of the setting names for these along with their aliases in t
 Skins can be installed by dropping a folder into the skins directory (`<steam>/Hollow Knight/hollow_knight_Data/Managed/Mods/HKMP/Skins`).
 If this directory structure is not present yet, it should be generated once you have launched the game at least once with HKMP installed.
 This folder can be named anything, but the files should be texture sheets that Hollow Knight also normally uses.
-After running the game with skins installed, each of these skin directories should have a corresponding `id.txt` file generated.
-This ID file contains a single integer representing the ID of that skin.
-This ID can then be used in-game to select the skin from the client settings menu.
-Normally, these IDs start at `1` and incrementally increase the more skins you use, but it is possible to manually edit the ID files to use other IDs.
+The folder needs at least a `Knight.png`, and can also have a `Sprint.png`. Skins that are one folder deeper are found too.
+
+The menu of the mod has a page for this under `Your Settings`, `Skins`. It opens the folder, reads it again after you added skins, and lets you choose a skin by name.
+The choice is used in every game from then on.
+
+The skin picker opens when you enter a multiplayer world. It shows twelve built-in characters, six cloak colors and your own skins, and has four slots for presets.
+It can be turned off in the picker itself or on the same page, which can also open it later. It doesn't open near enemies or in a pantheon.
+
+Other players see your skin even if they don't have it: they receive it through the host while you play, which can take a minute for large skins.
+Until then, they see the default knight. Received skins are kept in the `SkinCache` folder next to the `Skins` folder, which holds at most 200 MB.
+Skins can be up to 16 MB and 4096 x 4096 pixels to be shared. The host can turn all of this off with the rule for skins.
+
+Each skin folder also gets an `id.txt` file with the ID of the skin on your computer, which add-ons use.
 
 ## Contributing
 There are a few ways you can contribute to this project, which are all outlined below.

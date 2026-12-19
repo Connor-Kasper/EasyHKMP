@@ -9,6 +9,7 @@ using Hkmp.Fsm;
 using Hkmp.Game.Client.Entity;
 using Hkmp.Game.Client.Room;
 using Hkmp.Game.Client.Save;
+using Hkmp.Game.Client.Skin;
 using Hkmp.Game.Command.Client;
 using Hkmp.Game.Server;
 using Hkmp.Game.Settings;
@@ -99,6 +100,16 @@ internal class ClientManager : IClientManager {
     private readonly PantheonSync _pantheonSync;
 
     /// <summary>
+    /// Shows the health of the other players.
+    /// </summary>
+    private readonly FriendHealth _friendHealth;
+
+    /// <summary>
+    /// Shows the emotes of all players.
+    /// </summary>
+    private readonly EmoteManager _emoteManager;
+
+    /// <summary>
     /// The game patcher instance.
     /// </summary>
     private readonly GamePatcher _gamePatcher;
@@ -180,6 +191,21 @@ internal class ClientManager : IClientManager {
     /// </summary>
     public event Action<Team> TeamChangedEvent;
     
+    /// <summary>
+    /// Sends the skin of the player and gets those of others.
+    /// </summary>
+    public SkinClient SkinClient { get; }
+
+    /// <summary>
+    /// The panel for choosing a skin during the game.
+    /// </summary>
+    public SkinPicker SkinPicker { get; }
+
+    /// <summary>
+    /// The skin manager instance.
+    /// </summary>
+    public SkinManager SkinManager => _playerManager.SkinManager;
+
     /// <summary>
     /// Event for when the player's skin changes after being received from the server.
     /// </summary>
@@ -277,6 +303,27 @@ internal class ClientManager : IClientManager {
             id => _playerData.TryGetValue(id, out var player) ? player.Username : ""
         );
 
+        _friendHealth = new FriendHealth(netClient, serverSettings, modSettings, _playerData);
+        _emoteManager = new EmoteManager(
+            netClient, serverSettings, modSettings, _playerData, _animationManager, () => SkinPicker.IsOpen
+        );
+
+        SkinClient = new SkinClient(
+            netClient,
+            SkinManager,
+            modSettings,
+            () => _serverSettings.AllowSkins,
+            () => _playerData.Values.Select(player => player.SkinHash)
+        );
+        SkinPicker = new SkinPicker(
+            UiManager.InGameGroup,
+            netClient,
+            SkinManager,
+            SkinClient,
+            modSettings,
+            () => _serverSettings.AllowSkins
+        );
+
         _pauseManager = new PauseManager(netClient);
         _gamePatcher = new GamePatcher(netClient);
         _fsmPatcher = new FsmPatcher();
@@ -296,6 +343,7 @@ internal class ClientManager : IClientManager {
     /// </summary>
     public void Initialize(ServerManager serverManager) {
         _playerManager.Initialize();
+        SkinClient.Initialize();
         _animationManager.Initialize(_serverSettings);
         _mapManager.Initialize();
         
@@ -352,6 +400,8 @@ internal class ClientManager : IClientManager {
         _animationManager.RegisterHooks();
         _mapManager.RegisterHooks();
         _pauseManager.RegisterHooks();
+        _friendHealth.RegisterHooks();
+        _emoteManager.RegisterHooks();
         _gamePatcher.RegisterHooks();
         _fsmPatcher.RegisterHooks();
 
@@ -389,6 +439,8 @@ internal class ClientManager : IClientManager {
         _animationManager.DeregisterHooks();
         _mapManager.DeregisterHooks();
         _pauseManager.DeregisterHooks();
+        _friendHealth.DeregisterHooks();
+        _emoteManager.DeregisterHooks();
         _gamePatcher.DeregisterHooks();
         _fsmPatcher.DeregisterHooks();
 
@@ -480,6 +532,23 @@ internal class ClientManager : IClientManager {
             ClientUpdatePacketId.RoomEvent,
             _roomManager.OnRoomEvent
         );
+        _packetManager.RegisterClientUpdatePacketHandler<PlayerHealth>(
+            ClientUpdatePacketId.PlayerHealth,
+            _friendHealth.OnHealth
+        );
+        _packetManager.RegisterClientUpdatePacketHandler<PlayerEmote>(
+            ClientUpdatePacketId.PlayerEmote,
+            _emoteManager.OnEmote
+        );
+
+        _packetManager.RegisterClientUpdatePacketHandler<SkinRequest>(
+            ClientUpdatePacketId.SkinRequest,
+            SkinClient.OnRequest
+        );
+        _packetManager.RegisterClientUpdatePacketHandler<SkinChunk>(
+            ClientUpdatePacketId.SkinChunk,
+            SkinClient.OnChunk
+        );
 
         // Register packet handlers related to full synchronisation
         if (_fullSynchronisation) {
@@ -530,6 +599,11 @@ internal class ClientManager : IClientManager {
         _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.PlayerSetting);
         _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.PlayerDeath);
         _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.RoomEvent);
+        _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.PlayerHealth);
+        _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.PlayerEmote);
+
+        _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.SkinRequest);
+        _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.SkinChunk);
 
         if (_fullSynchronisation) {
             _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.EntitySpawn);
@@ -595,6 +669,7 @@ internal class ClientManager : IClientManager {
 
         // Let the player manager know we disconnected
         _playerManager.OnDisconnect();
+        SkinClient.Clear();
 
         // Clear the player data dictionary
         _playerData.Clear();
@@ -743,6 +818,8 @@ internal class ClientManager : IClientManager {
         foreach (var (id, username) in serverInfo.PlayerInfo) {
             _playerData[id] = new ClientPlayerData(id, username);
         }
+
+        SkinClient.SendChosenSkin();
         
         // Add the username to the player if we are in-game already
         if (HeroController.instance && HeroController.instance.gameObject) {
@@ -828,6 +905,7 @@ internal class ClientManager : IClientManager {
 
         _roomManager.OnPlayerDisconnect(id);
         _pantheonSync.OnPlayerDisconnect(id);
+        _friendHealth.OnPlayerDisconnect(id);
 
         // Instruct the player manager to recycle the player object
         _playerManager.RecyclePlayer(id);
@@ -840,6 +918,7 @@ internal class ClientManager : IClientManager {
 
         // Clear the player from the player data mapping
         _playerData.Remove(id);
+        SkinClient.OnOthersChanged();
 
         if (playerDisconnect.TimedOut) {
             UiManager.InternalChatBox.AddMessage($"Player '{username}' timed out");
@@ -930,7 +1009,8 @@ internal class ClientManager : IClientManager {
             enterSceneData.Position,
             enterSceneData.Scale,
             enterSceneData.Team,
-            enterSceneData.SkinId
+            enterSceneData.SkinId,
+            enterSceneData.SkinHash
         );
         _animationManager.UpdatePlayerAnimation(id, enterSceneData.AnimationClipId, 0);
         _roomManager.OnPlayerEnter(id);
@@ -1211,6 +1291,20 @@ internal class ClientManager : IClientManager {
             Logger.Info(message);
         }
 
+        if (_serverSettings.ShowHealth != newServerSettings.ShowHealth) {
+            var message = $"The health of other players is {(newServerSettings.ShowHealth ? "now" : "no longer")} shown";
+
+            UiManager.InternalChatBox.AddMessage(message);
+            Logger.Info(message);
+        }
+
+        if (_serverSettings.AllowEmotes != newServerSettings.AllowEmotes) {
+            var message = $"Emotes are now {(newServerSettings.AllowEmotes ? "on" : "off")}";
+
+            UiManager.InternalChatBox.AddMessage(message);
+            Logger.Info(message);
+        }
+
         // Update the settings so callbacks can read updated values
         _serverSettings.SetAllProperties(newServerSettings);
         // Call the event that the settings were updated
@@ -1243,8 +1337,11 @@ internal class ClientManager : IClientManager {
         // event
         if (allowSkinsChanged && !_serverSettings.AllowSkins) {
             _playerManager.ResetAllPlayerSkins();
+            SkinClient.Clear();
             
             SkinChangedEvent?.Invoke(0);
+        } else if (allowSkinsChanged) {
+            SkinClient.SendChosenSkin();
         }
     }
 
@@ -1382,11 +1479,18 @@ internal class ClientManager : IClientManager {
 
         if (settingUpdate.UpdateTypes.Contains(PlayerSettingUpdateType.Skin)) {
             if (settingUpdate.Self) {
-                _playerManager.OnPlayerSkinUpdate(true, settingUpdate.SkinId);
+                _playerManager.OnPlayerSkinUpdate(true, settingUpdate.SkinId, settingUpdate.SkinHash);
+                SkinClient.OnOwnSkinUpdate(settingUpdate.SkinId, settingUpdate.SkinHash);
                 
                 SkinChangedEvent?.Invoke(settingUpdate.SkinId);
             } else {
-                _playerManager.OnPlayerSkinUpdate(false, settingUpdate.SkinId, settingUpdate.Id);
+                _playerManager.OnPlayerSkinUpdate(
+                    false,
+                    settingUpdate.SkinId,
+                    settingUpdate.SkinHash,
+                    settingUpdate.Id
+                );
+                SkinClient.OnOthersChanged();
             }
         }
     }

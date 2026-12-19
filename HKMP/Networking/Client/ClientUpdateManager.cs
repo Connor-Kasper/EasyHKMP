@@ -423,6 +423,42 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
     }
 
     /// <summary>
+    /// Add how many masks a player has to the current packet.
+    /// </summary>
+    public void AddPlayerHealth(PlayerHealth health) {
+        lock (Lock) {
+            PacketDataCollection<PlayerHealth> collection;
+
+            if (CurrentUpdatePacket.TryGetSendingPacketData(ServerUpdatePacketId.PlayerHealth, out var packetData)) {
+                collection = (PacketDataCollection<PlayerHealth>) packetData;
+            } else {
+                collection = new PacketDataCollection<PlayerHealth>();
+                CurrentUpdatePacket.SetSendingPacketData(ServerUpdatePacketId.PlayerHealth, collection);
+            }
+
+            collection.DataInstances.Add(health);
+        }
+    }
+
+    /// <summary>
+    /// Add an emote of a player to the current packet.
+    /// </summary>
+    public void AddPlayerEmote(PlayerEmote emote) {
+        lock (Lock) {
+            PacketDataCollection<PlayerEmote> collection;
+
+            if (CurrentUpdatePacket.TryGetSendingPacketData(ServerUpdatePacketId.PlayerEmote, out var packetData)) {
+                collection = (PacketDataCollection<PlayerEmote>) packetData;
+            } else {
+                collection = new PacketDataCollection<PlayerEmote>();
+                CurrentUpdatePacket.SetSendingPacketData(ServerUpdatePacketId.PlayerEmote, collection);
+            }
+
+            collection.DataInstances.Add(emote);
+        }
+    }
+
+    /// <summary>
     /// Add where a player is in a pantheon to the current packet.
     /// </summary>
     /// <param name="progress">The progress of the player.</param>
@@ -483,7 +519,8 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
     /// updated.</param>
     /// <param name="skinId">The ID of the skin that the player would like to switch to, or null, if the skin does not
     /// need to be updated.</param>
-    public void AddPlayerSettingUpdate(Team? team = null, byte? skinId = null) {
+    /// <param name="skinHash">The hash of the skin, or null if it has none.</param>
+    public void AddPlayerSettingUpdate(Team? team = null, byte? skinId = null, string skinHash = null) {
         if (!team.HasValue && !skinId.HasValue) {
             return;
         }
@@ -507,7 +544,29 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
             if (skinId.HasValue) {
                 playerSettingUpdate.UpdateTypes.Add(PlayerSettingUpdateType.Skin);
                 playerSettingUpdate.SkinId = skinId.Value;
+                playerSettingUpdate.SkinHash = skinHash;
             }
         }
+    }
+
+    /// <summary>
+    /// Ask for pieces of a skin.
+    /// </summary>
+    /// <param name="request">The pieces to ask for.</param>
+    public void AddSkinRequest(SkinRequest request) {
+        lock (Lock) {
+            if (CurrentUpdatePacket.TryGetSendingPacketData(ServerUpdatePacketId.SkinRequest, out var packetData) &&
+                packetData is SkinRequest current && current.Hash == request.Hash) {
+                current.Indices.AddRange(request.Indices);
+                return;
+            }
+
+            CurrentUpdatePacket.SetSendingPacketData(ServerUpdatePacketId.SkinRequest, request);
+        }
+    }
+
+    /// <inheritdoc />
+    protected override void SetSkinChunks(PacketDataCollection<SkinChunk> chunks) {
+        CurrentUpdatePacket.SetSendingPacketData(ServerUpdatePacketId.SkinChunk, chunks);
     }
 }

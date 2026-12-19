@@ -45,6 +45,20 @@ public class ServerSettings : IServerSettings, IEquatable<ServerSettings> {
     [ModMenuSetting("Skins", "Players can use skins")]
     public bool AllowSkins { get; set; } = true;
 
+    /// <summary>
+    /// Whether players see how many masks the others have.
+    /// </summary>
+    [SettingAlias("health")]
+    [ModMenuSetting("Show Health", "Players can see how many masks the others have")]
+    public bool ShowHealth { get; set; } = true;
+
+    /// <summary>
+    /// Whether players can show emotes.
+    /// </summary>
+    [SettingAlias("emotes")]
+    [ModMenuSetting("Emotes", "Players can show emotes above their heads")]
+    public bool AllowEmotes { get; set; } = true;
+
     /// <inheritdoc />
     [SettingAlias("parries")]
     [ModMenuSetting("Parries", "With PvP on, nails can parry each other")]
