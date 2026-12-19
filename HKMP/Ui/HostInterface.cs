@@ -313,7 +313,7 @@ internal class HostInterface {
         new Vector2(width, ButtonComponent.DefaultHeight),
         text,
         TextureManager.ButtonBg,
-        FontManager.UIFontRegular,
+        UiFonts.UIFontRegular,
         UiManager.NormalFontSize
     );
 }

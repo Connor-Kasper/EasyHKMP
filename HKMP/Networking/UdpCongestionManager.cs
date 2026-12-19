@@ -140,6 +140,23 @@ internal class UdpCongestionManager<TOutgoing, TPacketId>
     }
 
     /// <summary>
+    /// Forget the packets and round trip times of the previous connection.
+    /// </summary>
+    public void Reset() {
+        _sentQueue.Clear();
+        _firstPacketReceived = false;
+
+        AverageRtt = 0f;
+        _isChannelCongested = false;
+        _currentSwitchTimeThreshold = 10000;
+        _spentTimeThreshold = false;
+        _belowThresholdStopwatch.Reset();
+        _currentCongestionStopwatch.Reset();
+
+        _udpUpdateManager.CurrentSendRate = HighSendRate;
+    }
+
+    /// <summary>
     /// Callback method for when we receive a packet.
     /// </summary>
     /// <param name="packet">The incoming packet.</param>

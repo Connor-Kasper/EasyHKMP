@@ -82,5 +82,10 @@ public enum ServerUpdatePacketId {
     /// <summary>
     /// Something happened in the room of the player.
     /// </summary>
-    RoomEvent = 15
+    RoomEvent = 15,
+
+    /// <summary>
+    /// Where a player is in a pantheon.
+    /// </summary>
+    PantheonProgress = 16
 }

@@ -83,6 +83,11 @@ internal class ClientPlayerAlreadyInScene : IPacketData {
     public bool DropReliableDataIfNewerExists => false;
 
     /// <summary>
+    /// The tag of the scene that this is about, see <see cref="Hkmp.Util.SceneTag"/>.
+    /// </summary>
+    public ushort Scene { get; set; }
+
+    /// <summary>
     /// List of client player enter scene data instances.
     /// </summary>
     public List<ClientPlayerEnterScene> PlayerEnterSceneList { get; }
@@ -119,6 +124,8 @@ internal class ClientPlayerAlreadyInScene : IPacketData {
 
     /// <inheritdoc />
     public void WriteData(IPacket packet) {
+        packet.Write(Scene);
+
         var length = System.Math.Min(byte.MaxValue, PlayerEnterSceneList.Count);
 
         packet.Write((byte) length);
@@ -156,6 +163,8 @@ internal class ClientPlayerAlreadyInScene : IPacketData {
 
     /// <inheritdoc />
     public void ReadData(IPacket packet) {
+        Scene = packet.ReadUShort();
+
         int length = packet.ReadByte();
         for (var i = 0; i < length; i++) {
             // Create new instance of generic type

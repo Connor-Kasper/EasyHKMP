@@ -164,6 +164,7 @@ internal class NetClient : INetClient {
                 return;
             }
 
+            UpdateManager.Reset();
             UpdateManager.DtlsTransport = _dtlsClient.DtlsTransport;
             // During the connection process we register the connection failed callback if we time out
             UpdateManager.TimeoutEvent += OnConnectTimedOut;

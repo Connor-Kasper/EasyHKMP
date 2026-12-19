@@ -6,7 +6,11 @@ using Hkmp.Game.Settings;
 using Hkmp.Ui.Resources;
 using Hkmp.Util;
 using Modding.Utils;
+#if GAME_12620
+using TMProOld;
+#else
 using TMPro;
+#endif
 using UnityEngine;
 using Logger = Hkmp.Logging.Logger;
 using Object = UnityEngine.Object;
@@ -783,7 +787,7 @@ internal class PlayerManager {
         var textMeshObject = nameObject.AddComponent<TextMeshPro>();
         textMeshObject.text = UsernameObjectName;
         textMeshObject.alignment = TextAlignmentOptions.Center;
-        textMeshObject.font = FontManager.InGameNameFont;
+        textMeshObject.font = UiFonts.InGameNameFont;
         textMeshObject.fontSize = 22;
         textMeshObject.outlineWidth = 0.2f;
         textMeshObject.outlineColor = Color.black;

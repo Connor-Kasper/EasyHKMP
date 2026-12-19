@@ -561,7 +561,7 @@ internal class ConnectInterface {
         value,
         placeholder,
         TextureManager.InputFieldBg,
-        FontManager.UIFontRegular,
+        UiFonts.UIFontRegular,
         UiManager.NormalFontSize,
         characterLimit,
         onValidateInput: (_, _, addedChar) => validate(addedChar)
@@ -577,7 +577,7 @@ internal class ConnectInterface {
             new Vector2(FieldWidth, ButtonComponent.DefaultHeight),
             "",
             TextureManager.ButtonBg,
-            FontManager.UIFontRegular,
+            UiFonts.UIFontRegular,
             UiManager.NormalFontSize
         );
         button.SetOnPress(onPress);
@@ -605,7 +605,7 @@ internal class ConnectInterface {
             new Vector2(InnerWidth - 4f, StartButtonHeight - 4f),
             text,
             TextureManager.ButtonBg,
-            FontManager.MenuFont,
+            UiFonts.MenuFont,
             UiManager.NormalFontSize
         );
         button.SetOnPress(onPress);
@@ -635,7 +635,7 @@ internal class ConnectInterface {
             new Vector2(width, ButtonComponent.DefaultHeight),
             text,
             TextureManager.ButtonBg,
-            FontManager.UIFontRegular,
+            UiFonts.UIFontRegular,
             UiManager.NormalFontSize
         );
         button.SetOnPress(onPress);

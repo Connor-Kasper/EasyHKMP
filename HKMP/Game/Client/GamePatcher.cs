@@ -79,6 +79,8 @@ internal class GamePatcher {
         IL.CameraLockArea.IsInApplicableGameState -= CameraLockAreaOnIsInApplicableGameState;
         
         On.IgnoreHeroCollision.Ignore -= IgnoreHeroCollisionOnIgnore;
+
+        On.SceneAdditiveLoadConditional.OnEnable -= SceneAdditiveLoadConditionalOnEnable;
     }
     
     /// <summary>

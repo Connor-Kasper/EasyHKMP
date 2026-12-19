@@ -33,7 +33,11 @@ internal class PauseManager : IPauseManager {
         On.UIManager.TogglePauseGame += UIManagerOnTogglePauseGame;
 
         On.HeroController.Pause += HeroControllerOnPause;
-        On.TransitionPoint.OnTriggerEnter2D += TransitionPointOnOnTriggerEnter2D;
+#if GAME_12620
+        On.TransitionPoint.TryDoTransition += TransitionPointOnTryDoTransition;
+#else
+        On.TransitionPoint.OnTriggerEnter2D += TransitionPointOnTryDoTransition;
+#endif
         On.HeroController.DieFromHazard += HeroControllerOnDieFromHazard;
 
         ModHooks.BeforePlayerDeadHook += OnDeath;
@@ -47,7 +51,11 @@ internal class PauseManager : IPauseManager {
         On.UIManager.TogglePauseGame -= UIManagerOnTogglePauseGame;
 
         On.HeroController.Pause -= HeroControllerOnPause;
-        On.TransitionPoint.OnTriggerEnter2D -= TransitionPointOnOnTriggerEnter2D;
+#if GAME_12620
+        On.TransitionPoint.TryDoTransition -= TransitionPointOnTryDoTransition;
+#else
+        On.TransitionPoint.OnTriggerEnter2D -= TransitionPointOnTryDoTransition;
+#endif
         On.HeroController.DieFromHazard -= HeroControllerOnDieFromHazard;
 
         ModHooks.BeforePlayerDeadHook -= OnDeath;
@@ -138,15 +146,20 @@ internal class PauseManager : IPauseManager {
     }
 
     /// <summary>
-    /// Callback method for the TransitionPoint#OnTriggerEnter2D method.
+    /// Callback method for the TransitionPoint#OnTriggerEnter2D method, or since game version 1.5.12620 TryDoTransition, which the
+    /// game uses for entering an exit and for standing in it.
     /// If we go through a transition while being paused, we can only let the transition occur if we
     /// unpause first and then let the original method continue.
     /// </summary>
     /// <param name="orig">The original method.</param>
     /// <param name="self">The TransitionPoint instance.</param>
     /// <param name="obj">The collider that enters the trigger.</param>
-    private void TransitionPointOnOnTriggerEnter2D(
+    private void TransitionPointOnTryDoTransition(
+#if GAME_12620
+        On.TransitionPoint.orig_TryDoTransition orig,
+#else
         On.TransitionPoint.orig_OnTriggerEnter2D orig,
+#endif
         TransitionPoint self,
         Collider2D obj
     ) {

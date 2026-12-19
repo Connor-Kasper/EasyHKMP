@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Reflection;
 using Hkmp.Logging;
 using HutongGames.PlayMaker;
@@ -22,16 +23,22 @@ public static class CustomHooks {
     private const BindingFlags BindingFlags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
     
     /// <summary>
-    /// The instruction match set for matching the instructions below. This is the call to HeroInPosition.Invoke.
+    /// The instruction match set for matching the instructions below. This is the call that invokes HeroInPosition.
     /// </summary>
-    // IL_01ae: ldloc.1      // V_1
-    // IL_01af: ldfld        class HeroController/HeroInPosition HeroController::heroInPosition
-    // IL_01b4: ldc.i4.0
-    // IL_01b5: callvirt     instance void HeroController/HeroInPosition::Invoke(bool)
+    // ldloc.1      // V_1
+    // ldfld        class HeroController/HeroInPosition HeroController::heroInPosition
+    // ldc.i4.0
+    // callvirt     instance void HeroController/HeroInPosition::Invoke(bool)
+    // Since game version 1.5.12620 without the ldfld, and with HeroController::SendHeroInPosition(bool)
     private static readonly Func<Instruction, bool>[] HeroInPositionInstructions = [
+#if GAME_12620
+        i => i.MatchLdcI4(out _),
+        i => i.MatchCallvirt(typeof(HeroController), "SendHeroInPosition")
+#else
         i => i.MatchLdfld(typeof(HeroController), "heroInPosition"),
         i => i.MatchLdcI4(out _),
         i => i.MatchCallvirt(typeof(HeroController.HeroInPosition), "Invoke")
+#endif
     ];
 
     /// <summary>
@@ -85,18 +92,27 @@ public static class CustomHooks {
     /// </summary>
     public static void Initialize() {
         IL.HeroController.Start += HeroControllerOnStart;
+#if GAME_12620
+        IL.HeroController.DoEnterSceneDreamGate += HeroControllerOnEnterSceneDreamGate;
+#else
         IL.HeroController.EnterSceneDreamGate += HeroControllerOnEnterSceneDreamGate;
+#endif
         
-        var type = typeof(HeroController).GetNestedType("<EnterScene>d__469", BindingFlags);
-        _heroControllerEnterSceneIlHook = new ILHook(type.GetMethod("MoveNext", BindingFlags), HeroControllerOnEnterScene);
-        
-        type = typeof(HeroController).GetNestedType("<Respawn>d__473", BindingFlags);
-        _heroControllerRespawnIlHook = new ILHook(type.GetMethod("MoveNext", BindingFlags), HeroControllerOnRespawn);
+        _heroControllerEnterSceneIlHook = new ILHook(GetCoroutine("EnterScene"), HeroControllerOnEnterScene);
+        _heroControllerRespawnIlHook = new ILHook(GetCoroutine("Respawn"), HeroControllerOnRespawn);
         
         IL.HutongGames.PlayMaker.Actions.ApplyMusicCue.OnEnter += ApplyMusicCueOnEnter;
         IL.HutongGames.PlayMaker.Actions.TransitionToAudioSnapshot.OnEnter += TransitionToAudioSnapshotOnEnter;
 
         On.HeroController.Start += HeroControllerOnStart;
+
+        return;
+
+        // The number at the end of the name of the type is different in each version of the game
+        static MethodInfo GetCoroutine(string name) => typeof(HeroController)
+            .GetNestedTypes(BindingFlags)
+            .Single(type => type.Name.StartsWith($"<{name}>d__"))
+            .GetMethod("MoveNext", BindingFlags);
     }
 
     /// <summary>

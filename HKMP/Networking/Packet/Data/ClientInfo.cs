@@ -26,6 +26,11 @@ internal class ClientInfo : IPacketData {
     public string ModVersion { get; set; }
 
     /// <summary>
+    /// The version of Hollow Knight that the client uses.
+    /// </summary>
+    public string GameVersion { get; set; }
+
+    /// <summary>
     /// The PIN from the join code or invite that the client used, or 0 if there was none.
     /// </summary>
     public uint JoinPin { get; set; }
@@ -57,6 +62,8 @@ internal class ClientInfo : IPacketData {
             packet.Write(AddonData[i].Identifier);
             packet.Write(AddonData[i].Version);
         }
+
+        packet.Write(GameVersion ?? "");
     }
 
     /// <inheritdoc />
@@ -80,6 +87,9 @@ internal class ClientInfo : IPacketData {
 
             AddonData.Add(new AddonData(id, version));
         }
+
+        // Another version of the mod might not send this, and has to get the answer that its version is wrong
+        GameVersion = ModVersion == Version.String ? packet.ReadString(32) : "";
     }
 }
 

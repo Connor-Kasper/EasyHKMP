@@ -7,5 +7,14 @@ internal static class Version {
     /// <summary>
     /// The version as a string.
     /// </summary>
-    public const string String = "3.0.0-easy2";
+    public const string String = "3.0.0-easy3";
+
+    /// <summary>
+    /// The version of Hollow Knight that this build is for.
+    /// </summary>
+#if GAME_12620
+    public const string Game = "1.5.12620";
+#else
+    public const string Game = "1.5.78";
+#endif
 }

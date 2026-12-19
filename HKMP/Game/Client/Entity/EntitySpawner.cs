@@ -301,6 +301,30 @@ internal static class EntitySpawner {
         return SpawnFromCreateObject(action);
     }
 
+    /// <summary>
+    /// In Godhome, the Vengefly King makes all objects for its summons when the fight starts, and later takes them out of
+    /// a list one after another. If we take over the fight, our king needs this list as well.
+    /// </summary>
+    /// <param name="fsm">The FSM of the host object of the king.</param>
+    /// <param name="summon">The host object of the summon.</param>
+    public static void StoreVengeflySummon(PlayMakerFSM fsm, GameObject summon) {
+        var action = fsm.GetFirstAction<PreSpawnGameObjects>("Set GG");
+        if (action == null || action.storeArray.IsNone) {
+            return;
+        }
+
+        var length = action.spawnAmount.Value * action.spawnAmountMultiplier.Value;
+        if (action.storeArray.Length != length) {
+            action.storeArray.Resize(length);
+        }
+
+        // The summons arrive in the same order in which they were made
+        var index = Array.FindIndex(action.storeArray.Values, stored => (GameObject) stored == null);
+        if (index != -1) {
+            action.storeArray.Values[index] = summon;
+        }
+    }
+
     private static GameObject SpawnVengeflyObjectFromSummon(GameObject spawningObject) {
         var enemySpawner = spawningObject.GetComponent<EnemySpawner>();
         if (enemySpawner == null) {

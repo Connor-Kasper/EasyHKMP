@@ -1,4 +1,8 @@
-﻿using TMPro;
+﻿#if GAME_12620
+using TMProOld;
+#else
+using TMPro;
+#endif
 using UnityEngine;
 using Logger = Hkmp.Logging.Logger;
 
@@ -7,7 +11,7 @@ namespace Hkmp.Ui.Resources;
 /// <summary>
 /// The font manager that stores fonts that are used in-game.
 /// </summary>
-internal static class FontManager {
+internal static class UiFonts {
     /// <summary>
     /// The font used for UI.
     /// </summary>

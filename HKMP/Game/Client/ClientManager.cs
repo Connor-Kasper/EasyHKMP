@@ -94,6 +94,11 @@ internal class ClientManager : IClientManager {
     private readonly RoomManager _roomManager;
 
     /// <summary>
+    /// Keeps players together in a pantheon.
+    /// </summary>
+    private readonly PantheonSync _pantheonSync;
+
+    /// <summary>
     /// The game patcher instance.
     /// </summary>
     private readonly GamePatcher _gamePatcher;
@@ -266,6 +271,12 @@ internal class ClientManager : IClientManager {
         _roomManager.ItemSync.AreItemsOn = () => _shareSaves && _serverSettings.AreItemsShared;
         _roomManager.ItemSync.IsEssenceOn = () => _shareSaves && _serverSettings.IsEssenceShared;
 
+        _pantheonSync = new PantheonSync(
+            netClient,
+            () => _fullSynchronisation && !OwnBosses.IsOn,
+            id => _playerData.TryGetValue(id, out var player) ? player.Username : ""
+        );
+
         _pauseManager = new PauseManager(netClient);
         _gamePatcher = new GamePatcher(netClient);
         _fsmPatcher = new FsmPatcher();
@@ -346,6 +357,7 @@ internal class ClientManager : IClientManager {
 
         if (_fullSynchronisation) {
             _entityManager.RegisterHooks();
+            _pantheonSync.RegisterHooks();
         } else {
             OwnBosses.RegisterHooks();
         }
@@ -382,6 +394,7 @@ internal class ClientManager : IClientManager {
 
         if (_fullSynchronisation) {
             _entityManager.DeregisterHooks();
+            _pantheonSync.DeregisterHooks();
         } else {
             OwnBosses.DeregisterHooks();
         }
@@ -486,6 +499,10 @@ internal class ClientManager : IClientManager {
                 ClientUpdatePacketId.SceneHostTransfer,
                 OnSceneHostTransfer
             );
+            _packetManager.RegisterClientUpdatePacketHandler<PantheonProgress>(
+                ClientUpdatePacketId.PantheonProgress,
+                _pantheonSync.OnProgress
+            );
         }
 
         if (_shareSaves) {
@@ -519,6 +536,7 @@ internal class ClientManager : IClientManager {
             _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.EntityUpdate);
             _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.ReliableEntityUpdate);
             _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.SceneHostTransfer);
+            _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.PantheonProgress);
         }
 
         if (_shareSaves) {
@@ -809,6 +827,7 @@ internal class ClientManager : IClientManager {
         Logger.Info($"Received PlayerDisconnect data for ID: {id}, timed out: {playerDisconnect.TimedOut}");
 
         _roomManager.OnPlayerDisconnect(id);
+        _pantheonSync.OnPlayerDisconnect(id);
 
         // Instruct the player manager to recycle the player object
         _playerManager.RecyclePlayer(id);
@@ -843,6 +862,11 @@ internal class ClientManager : IClientManager {
     private void OnPlayerAlreadyInScene(ClientPlayerAlreadyInScene alreadyInScene) {
         Logger.Info("Received AlreadyInScene packet");
 
+        // After a fast change of scenes, this can still be about the scene before it. Another one follows for this scene
+        if (!EntityManager.IsForCurrentScene(alreadyInScene.Scene, "who and what is in a scene")) {
+            return;
+        }
+
         foreach (var playerEnterScene in alreadyInScene.PlayerEnterSceneList) {
             Logger.Info($"Updating already in scene player with ID: {playerEnterScene.Id}");
             OnPlayerEnterScene(playerEnterScene);
@@ -862,7 +886,7 @@ internal class ClientManager : IClientManager {
             foreach (var entitySpawn in alreadyInScene.EntitySpawnList) {
                 Logger.Info(
                     $"Updating already in scene spawned entity with ID: {entitySpawn.Id}, types: {entitySpawn.SpawningType}, {entitySpawn.SpawnedType}");
-                _entityManager.SpawnEntity(entitySpawn.Id, entitySpawn.SpawningType, entitySpawn.SpawnedType);
+                _entityManager.SpawnEntity(entitySpawn);
             }
 
             foreach (var entityUpdate in alreadyInScene.EntityUpdateList) {
@@ -874,6 +898,8 @@ internal class ClientManager : IClientManager {
                 Logger.Info($"Updating already in scene reliable entity data with ID: {entityUpdate.Id}");
                 _entityManager.HandleReliableEntityUpdate(entityUpdate, true);
             }
+
+            _entityManager.OnSceneInitialized();
 
             // Whether there were players in the scene or not, we have now determined whether
             // we are the scene host
@@ -1003,7 +1029,7 @@ internal class ClientManager : IClientManager {
             return;
         }
 
-        _entityManager.SpawnEntity(entitySpawn.Id, entitySpawn.SpawningType, entitySpawn.SpawnedType);
+        _entityManager.SpawnEntity(entitySpawn);
     }
 
     /// <summary>

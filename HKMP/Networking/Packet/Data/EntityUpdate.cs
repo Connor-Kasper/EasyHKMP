@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Hkmp.Game.Client.Entity.Component;
 using Hkmp.Logging;
 using Hkmp.Math;
+using Hkmp.Util;
 
 namespace Hkmp.Networking.Packet.Data;
 
@@ -20,6 +21,11 @@ internal abstract class BaseEntityUpdate : IPacketData {
     /// The ID of the entity.
     /// </summary>
     public ushort Id { get; set; }
+
+    /// <summary>
+    /// The tag of the scene that the entity belongs to, see <see cref="SceneTag"/>.
+    /// </summary>
+    public ushort Scene { get; set; }
 
     /// <inheritdoc />
     public abstract void WriteData(IPacket packet);
@@ -73,6 +79,7 @@ internal class EntityUpdate : BaseEntityUpdate {
     /// <inheritdoc />
     public override void WriteData(IPacket packet) {
         packet.Write(Id);
+        packet.Write(Scene);
 
         // Construct the byte flag representing update types
         byte updateTypeFlag = 0;
@@ -110,6 +117,7 @@ internal class EntityUpdate : BaseEntityUpdate {
     /// <inheritdoc />
     public override void ReadData(IPacket packet) {
         Id = packet.ReadUShort();
+        Scene = packet.ReadUShort();
 
         // Read the byte flag representing update types and reconstruct it
         var updateTypeFlag = packet.ReadByte();
@@ -429,6 +437,7 @@ internal class ReliableEntityUpdate : BaseEntityUpdate {
     /// <inheritdoc />
     public override void WriteData(IPacket packet) {
         packet.Write(Id);
+        packet.Write(Scene);
 
         // Construct the byte flag representing update types
         byte updateTypeFlag = 0;
@@ -480,6 +489,7 @@ internal class ReliableEntityUpdate : BaseEntityUpdate {
     /// <inheritdoc />
     public override void ReadData(IPacket packet) {
         Id = packet.ReadUShort();
+        Scene = packet.ReadUShort();
 
         // Read the byte flag representing update types and reconstruct it
         var updateTypeFlag = packet.ReadByte();

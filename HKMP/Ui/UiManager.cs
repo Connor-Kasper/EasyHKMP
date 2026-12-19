@@ -15,6 +15,11 @@ using Modding.Menu.Config;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+#if GAME_12620
+using GameLanguage = TeamCherry.Localization.Language;
+#else
+using GameLanguage = Language.Language;
+#endif
 using Logger = Hkmp.Logging.Logger;
 using Object = UnityEngine.Object;
 
@@ -504,7 +509,7 @@ internal class UiManager : IUiManager {
                     _connectGroup.SetActive(false);
                 };
                 c.AddMenuButton("BackButton", new MenuButtonConfig {
-                    Label = Language.Language.Get("NAV_BACK", "MainMenu"),
+                    Label = GameLanguage.Get("NAV_BACK", "MainMenu"),
                     CancelAction = returnAction,
                     SubmitAction = returnAction,
                     Proceed = true

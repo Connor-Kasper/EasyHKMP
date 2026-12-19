@@ -21,10 +21,10 @@ internal class SaveChanges {
     public void ApplyPlayerDataSaveChange(string name) {
         Logger.Debug($"ApplyPlayerData for name: {name}");
 
-        // If we receive the dash from a save update, we need to also set the 'canDash' boolean to ensure that
-        // the input for dashing is accepted
-        if (name == "hasDash") {
-            PlayerData.instance.SetBool("canDash", true);
+        // If we receive an ability from a save update, we need to also set the boolean that says whether we can use it, such
+        // as 'canDash', to ensure that the input for dashing is accepted
+        if (DerivedData.AllowedNames.TryGetValue(name, out var allowedName)) {
+            PlayerData.instance.SetBool(allowedName, PlayerData.instance.GetBoolInternal(name));
             return;
         }
 

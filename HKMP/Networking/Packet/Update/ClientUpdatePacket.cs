@@ -49,6 +49,8 @@ internal class ClientUpdatePacket : UpdatePacket<ClientUpdatePacketId> {
                 return new PacketDataCollection<SaveUpdate>();
             case ClientUpdatePacketId.RoomEvent:
                 return new PacketDataCollection<RoomEvent>();
+            case ClientUpdatePacketId.PantheonProgress:
+                return new PacketDataCollection<PantheonProgress>();
             default:
                 return new EmptyData();
         }

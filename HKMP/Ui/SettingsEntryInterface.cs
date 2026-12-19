@@ -107,7 +107,7 @@ internal class SettingsEntryInterface {
                 currentValue.ToString(),
                 "",
                 TextureManager.InputFieldBg,
-                FontManager.UIFontRegular,
+                UiFonts.UIFontRegular,
                 UiManager.NormalFontSize,
                 0,
                 InputField.CharacterValidation.Integer

@@ -15,8 +15,9 @@ For Windows with the Steam version of Hollow Knight. You don't need Lumafly.
    If Windows shows a blue warning, click **More info**, then **Run anyway**. It appears because the installer is new and
    not signed. You can read what it does in [`install.ps1`](installer/install.ps1).
 
-The installer backs up your saves, helps you switch to the game version that the mod needs (1.5.78.11833), and installs the
-[Modding API](https://github.com/hk-modding/api) and the mod. Everyone who plays needs the same version of Easy HKMP.
+The installer backs up your saves, and installs the [Modding API](https://github.com/hk-modding/api) and the mod. It works
+with the current version of Hollow Knight (1.5.12620) and with 1.5.78.11833. Everyone who plays together needs the same
+version of Easy HKMP and the same version of Hollow Knight. After switching to another version of the game, or if Steam updates it and the mod is gone, run the installer again.
 
 ### Updates
 
@@ -38,23 +39,13 @@ The host chooses two things when hosting:
 | Saves: Host's world | Everyone plays in the host's save, which also stores each friend's character and position. Friends' own saves are not changed. |
 | Saves: Own files | Everyone plays on their own save. |
 | Enemies: Shared | Everyone fights the same enemies and bosses. One kill counts for everyone. |
-| Enemies: Shared, own bosses | Everyone fights the same enemies, but beats the bosses, arenas and the Colosseum themselves. |
-| Enemies: Own | Everyone beats the enemies and bosses themselves. Friends' attacks don't hurt yours. |
-
-**Game Rules** in the multiplayer menu has the other settings, such as PvP, who is on the map, and **Shared Geo**: everyone
-uses the same Geo, and each piece can only be picked up once. When someone dies, the shared Geo goes in their shade until
-someone defeats it, or you can choose that no Geo is lost. Shared Geo needs the host's world.
-
-**Shared Items** is also in Game Rules and is off at first: when one player finds a charm, ability, key, mask shard or other
-item, everyone gets it, even friends who are offline at the time. Using a key or egg only costs the player who uses it. It
-needs the host's world too. **Shared Essence** does the same for Essence. With it off, everyone can collect the Essence of
-dream bosses and dream warriors themselves, also when a friend defeated them.
+| Enemies: Everyone has their own | Everyone beats the enemies and bosses themselves. Friends' attacks don't hurt yours. |
 
 In the host's world, progress is written when the host rests at a bench or quits to the menu.
 
 ## Status
 
-This is an early version. Rooms, saves, the choices above and the start of several boss fights were tested with two
+This is an early version. Rooms, saves, the four combinations above and the start of several boss fights were tested with two
 copies of the game on one PC. Joining over Steam from another PC has not been tested yet, and most boss fights were not
 played to the end. With shared enemies, helpers from charms such as Grimmchild may only do damage for the player who
 entered the room first.
@@ -64,7 +55,8 @@ entered the room first.
 [FORK_CHANGES.md](FORK_CHANGES.md) lists what differs from HKMP, and whose work it builds on. Like HKMP, this version is
 licensed under LGPL-2.1 (see [LICENSE](LICENSE)).
 
-To build it, follow the HKMP instructions below, then run `python installer/package.py` to make the zip.
+To build it, follow the HKMP instructions below. To make the zip with the builds for both versions of the game, run
+`python installer/package.py REFERENCES_1.5.78 REFERENCES_1.5.12620`, each a folder with the assemblies of that version.
 
 ---
 
@@ -232,6 +224,9 @@ And the following assemblies are needed from **the Hollow Knight game/Unity**:
 - `UnityEngine.TextRenderingModule.dll`
 - `UnityEngine.UI.dll`
 - `UnityEngine.UIModule.dll`
+
+For Hollow Knight 1.5.12620 also `MMHOOK_TeamCherry.TK2D.dll` (modding API), `TeamCherry.TK2D.dll`,
+`TeamCherry.Localization.dll` and `Unity.TextMeshPro.dll`.
 
 All the files above can be found in the following directory based on your operating system (and might vary depending on installation):
 - **Windows**: `C:\Program Files (x86)\Steam\steamapps\common\Hollow Knight\hollow_knight_Data\Managed`.

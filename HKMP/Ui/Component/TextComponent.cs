@@ -51,7 +51,7 @@ internal class TextComponent : Component, ITextComponent {
         // Create the unity text object and set the corresponding details
         _textObject = GameObject.AddComponent<Text>();
         _textObject.text = text;
-        _textObject.font = FontManager.UIFontRegular;
+        _textObject.font = UiFonts.UIFontRegular;
         _textObject.fontSize = fontSize;
         _textObject.fontStyle = fontStyle;
         _textObject.alignment = alignment;

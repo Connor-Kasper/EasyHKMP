@@ -28,7 +28,7 @@ internal class PortInputComponent : InputComponent {
         defaultValue,
         placeholderText,
         TextureManager.InputFieldBg,
-        FontManager.UIFontRegular,
+        UiFonts.UIFontRegular,
         UiManager.NormalFontSize,
         characterLimit: 5
     ) {

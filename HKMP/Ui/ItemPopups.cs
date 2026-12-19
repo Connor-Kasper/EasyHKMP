@@ -173,7 +173,7 @@ internal class ItemPopups {
 
         private Text AddText(Vector2 position, Vector2 size, int fontSize) {
             var text = AddChild<Text>(position, size);
-            text.font = FontManager.UIFontRegular;
+            text.font = UiFonts.UIFontRegular;
             text.fontSize = fontSize;
             text.alignment = TextAnchor.MiddleLeft;
             text.horizontalOverflow = HorizontalWrapMode.Overflow;
@@ -199,8 +199,8 @@ internal class ItemPopups {
             _glow.enabled = icon && _glow.sprite;
 
             // The font of the menus does not have the letters of all languages
-            var isInMenuFont = title.All(letter => letter == ' ' || FontManager.MenuFont.HasCharacter(letter));
-            _title.font = isInMenuFont ? FontManager.MenuFont : FontManager.UIFontRegular;
+            var isInMenuFont = title.All(letter => letter == ' ' || UiFonts.MenuFont.HasCharacter(letter));
+            _title.font = isInMenuFont ? UiFonts.MenuFont : UiFonts.UIFontRegular;
             _title.text = title;
             _text.text = text;
 

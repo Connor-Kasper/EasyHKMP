@@ -62,6 +62,7 @@ internal class ClientConnectionManager : ConnectionManager {
         // Set the client info data in the connection packet
         connectionPacket.SetSendingPacketData(ServerConnectionPacketId.ClientInfo, new ClientInfo {
             ModVersion = Version.String,
+            GameVersion = Version.Game,
             JoinPin = joinPin,
             Username = username,
             AuthKey = authKey,

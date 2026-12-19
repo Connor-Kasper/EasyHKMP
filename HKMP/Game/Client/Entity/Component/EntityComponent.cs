@@ -29,6 +29,11 @@ internal abstract class EntityComponent {
     /// </summary>
     public bool IsControlled { get; set; }
 
+    /// <summary>
+    /// The tag of the scene that the entity belongs to.
+    /// </summary>
+    public ushort Scene { private get; set; }
+
     protected EntityComponent(
         NetClient netClient,
         ushort entityId,
@@ -47,7 +52,7 @@ internal abstract class EntityComponent {
     /// </summary>
     /// <param name="data">The data to send.</param>
     protected void SendData(EntityNetworkData data) {
-        _netClient.UpdateManager.AddEntityData(_entityId, data);
+        _netClient.UpdateManager.AddEntityData(_entityId, Scene, data);
     }
 
     /// <summary>

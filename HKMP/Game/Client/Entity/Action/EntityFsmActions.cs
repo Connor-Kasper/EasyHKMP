@@ -388,8 +388,24 @@ internal static class EntityFsmActions {
 
             if (actionInState.Fsm == fsm && actionInState.StateName != stateName) {
                 Logger.Debug("EntityFsmActions: state changed, cancelling action in state");
-                actionInState.ExitState();
                 ActionsInState.RemoveAt(i);
+                actionInState.ExitState();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Stop all actions that are still running for the given FSM, because its object is gone or is not used anymore. The
+    /// FSM will not leave its state, so without this they would go on in all following scenes.
+    /// </summary>
+    /// <param name="fsm">The FSM to stop the actions of.</param>
+    public static void StopActionsInState(HutongGames.PlayMaker.Fsm fsm) {
+        for (var i = ActionsInState.Count - 1; i >= 0; i--) {
+            var actionInState = ActionsInState[i];
+            if (actionInState.Fsm == fsm) {
+                Logger.Debug($"Stopping action in state: {fsm.Name}, {actionInState.StateName}");
+                ActionsInState.RemoveAt(i);
+                actionInState.ExitState();
             }
         }
     }
@@ -1144,6 +1160,10 @@ internal static class EntityFsmActions {
         }
 
         void Action() {
+            if (particleSystem == null) {
+                return;
+            }
+
 #pragma warning disable CS0618
             particleSystem.emissionRate = action.emissionRate.Value;
 #pragma warning restore CS0618
@@ -1186,6 +1206,10 @@ internal static class EntityFsmActions {
         }
 
         void Action() {
+            if (particleSystem == null) {
+                return;
+            }
+
 #pragma warning disable CS0618
             particleSystem.startSpeed = action.emissionSpeed.Value;
 #pragma warning restore CS0618
@@ -2791,7 +2815,9 @@ internal static class EntityFsmActions {
         }
         
         var exitAction = () => {
-            audioSource.Stop();
+            if (audioSource != null) {
+                audioSource.Stop();
+            }
         };
 
         new ActionInState {

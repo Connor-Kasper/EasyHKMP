@@ -48,6 +48,8 @@ internal class ServerUpdatePacket : UpdatePacket<ServerUpdatePacketId> {
                 return new ServerPlayerSettingUpdate();
             case ServerUpdatePacketId.RoomEvent:
                 return new PacketDataCollection<RoomEvent>();
+            case ServerUpdatePacketId.PantheonProgress:
+                return new PacketDataCollection<PantheonProgress>();
             default:
                 return new EmptyData();
         }

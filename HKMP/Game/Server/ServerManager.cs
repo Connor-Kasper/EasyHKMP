@@ -384,6 +384,10 @@ internal abstract class ServerManager : IServerManager {
                 ServerUpdatePacketId.ReliableEntityUpdate,
                 OnReliableEntityUpdate
             );
+            _packetManager.RegisterServerUpdatePacketHandler<PantheonProgress>(
+                ServerUpdatePacketId.PantheonProgress,
+                OnPantheonProgress
+            );
         }
 
         if (ShareSaves) {
@@ -415,6 +419,7 @@ internal abstract class ServerManager : IServerManager {
             _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.EntitySpawn);
             _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.EntityUpdate);
             _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.ReliableEntityUpdate);
+            _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.PantheonProgress);
         }
 
         if (ShareSaves) {
@@ -575,6 +580,12 @@ internal abstract class ServerManager : IServerManager {
 
         Logger.Info($"Received EnterScene data from ({id}, {playerData.Username}), new scene: {newSceneName}");
 
+        // The leave scene data may arrive later, and is not sent for some scenes. If the player is still the scene host of
+        // the old scene, the status would otherwise be mixed up with the new scene
+        if (playerData.CurrentScene.Length > 0 && playerData.CurrentScene != newSceneName) {
+            OnClientLeaveScene(id, new ServerPlayerLeaveScene { SceneName = playerData.CurrentScene });
+        }
+
         // Store it in their PlayerData object
         // The position goes first, so the old position can't be stored as a location in the new scene
         playerData.Position = playerEnterScene.Position;
@@ -604,6 +615,7 @@ internal abstract class ServerManager : IServerManager {
     /// <param name="playerData">The ServerPlayerData corresponding to the player.</param>
     private void OnClientEnterScene(ServerPlayerData playerData) {
         var enterSceneList = new List<ClientPlayerEnterScene>();
+        var sceneTag = SceneTag.Get(playerData.CurrentScene);
         var alreadyPlayersInScene = false;
 
         // Edge case where the scene of the player is empty (uninitialized) and we don't want to match with other
@@ -611,6 +623,7 @@ internal abstract class ServerManager : IServerManager {
         // could be null and result in NREs further down the line
         if (string.IsNullOrEmpty(playerData.CurrentScene)) {
             _netServer.GetUpdateManagerForClient(playerData.Id)?.AddPlayerAlreadyInSceneData(
+                sceneTag,
                 enterSceneList
             );
         }
@@ -676,6 +689,7 @@ internal abstract class ServerManager : IServerManager {
 
                     var entitySpawn = new EntitySpawn {
                         Id = entityKey.EntityId,
+                        Scene = sceneTag,
                         SpawningType = entityData.SpawningType,
                         SpawnedType = entityData.SpawnedType
                     };
@@ -686,7 +700,8 @@ internal abstract class ServerManager : IServerManager {
                 Logger.Info($"Sending that entity '{entityKey.EntityId}' is already in scene to '{playerData.Id}'");
 
                 var entityUpdate = new EntityUpdate {
-                    Id = entityKey.EntityId
+                    Id = entityKey.EntityId,
+                    Scene = sceneTag
                 };
 
                 if (entityData.Position != null) {
@@ -707,7 +722,8 @@ internal abstract class ServerManager : IServerManager {
                 }
 
                 var reliableEntityUpdate = new ReliableEntityUpdate {
-                    Id = entityKey.EntityId
+                    Id = entityKey.EntityId,
+                    Scene = sceneTag
                 };
 
                 if (entityData.IsActive.HasValue) {
@@ -738,7 +754,11 @@ internal abstract class ServerManager : IServerManager {
             }
         }
 
+        // Entities need to spawn in the order in which they were made, because they can be spawned by each other
+        entitySpawnList.Sort((first, second) => first.Id.CompareTo(second.Id));
+
         _netServer.GetUpdateManagerForClient(playerData.Id)?.AddPlayerAlreadyInSceneData(
+            sceneTag,
             enterSceneList,
             entitySpawnList,
             entityUpdateList,
@@ -755,6 +775,12 @@ internal abstract class ServerManager : IServerManager {
     private void OnClientLeaveScene(ushort id, ServerPlayerLeaveScene playerLeaveScene) {
         if (!_playerData.TryGetValue(id, out var playerData)) {
             Logger.Warn($"Received LeaveScene data from {id}, but player is not in mapping");
+            return;
+        }
+
+        // This was already handled when the player entered their current scene
+        if (playerData.CurrentScene.Length > 0 && playerData.CurrentScene != playerLeaveScene.SceneName) {
+            Logger.Info($"Received LeaveScene data from {id} for '{playerLeaveScene.SceneName}', but player is in another scene");
             return;
         }
 
@@ -905,7 +931,13 @@ internal abstract class ServerManager : IServerManager {
         if (!playerData.IsSceneHost) {
             return;
         }
-        
+
+        // Data that arrives late can be about an entity with the same ID in the scene that the player was in before
+        if (entitySpawn.Scene != SceneTag.Get(playerData.CurrentScene)) {
+            Logger.Info($"Ignoring {entitySpawn.GetType().Name} of entity {entitySpawn.Id} from {id}, because it is not for scene '{playerData.CurrentScene}'");
+            return;
+        }
+
         // Create the key for the entity data
         var serverEntityKey = new ServerEntityKey(
             playerData.CurrentScene,
@@ -931,6 +963,7 @@ internal abstract class ServerManager : IServerManager {
             otherId => {
                 _netServer.GetUpdateManagerForClient(otherId)?.SetEntitySpawn(
                     entitySpawn.Id,
+                    entitySpawn.Scene,
                     entitySpawn.SpawningType,
                     entitySpawn.SpawnedType
                 );
@@ -957,7 +990,13 @@ internal abstract class ServerManager : IServerManager {
         if (!playerData.IsSceneHost || playerData.CurrentScene.Length == 0) {
             return;
         }
-        
+
+        // Data that arrives late can be about an entity with the same ID in the scene that the player was in before
+        if (entityUpdate.Scene != SceneTag.Get(playerData.CurrentScene)) {
+            Logger.Info($"Ignoring {entityUpdate.GetType().Name} of entity {entityUpdate.Id} from {id}, because it is not for scene '{playerData.CurrentScene}'");
+            return;
+        }
+
         // Create the key for the entity data
         var serverEntityKey = new ServerEntityKey(
             playerData.CurrentScene,
@@ -978,6 +1017,7 @@ internal abstract class ServerManager : IServerManager {
                 otherId => {
                     _netServer.GetUpdateManagerForClient(otherId)?.UpdateEntityPosition(
                         entityUpdate.Id,
+                        entityUpdate.Scene,
                         entityUpdate.Position
                     );
                 }
@@ -993,6 +1033,7 @@ internal abstract class ServerManager : IServerManager {
                 otherId => {
                     _netServer.GetUpdateManagerForClient(otherId)?.UpdateEntityScale(
                         entityUpdate.Id,
+                        entityUpdate.Scene,
                         entityUpdate.Scale
                     );
                 }
@@ -1008,6 +1049,7 @@ internal abstract class ServerManager : IServerManager {
                 otherId => {
                     _netServer.GetUpdateManagerForClient(otherId)?.UpdateEntityAnimation(
                         entityUpdate.Id,
+                        entityUpdate.Scene,
                         entityUpdate.AnimationId,
                         entityUpdate.AnimationWrapMode
                     );
@@ -1038,6 +1080,12 @@ internal abstract class ServerManager : IServerManager {
             return;
         }
 
+        // Data that arrives late can be about an entity with the same ID in the scene that the player was in before
+        if (entityUpdate.Scene != SceneTag.Get(playerData.CurrentScene)) {
+            Logger.Info($"Ignoring {entityUpdate.GetType().Name} of entity {entityUpdate.Id} from {id}, because it is not for scene '{playerData.CurrentScene}'");
+            return;
+        }
+
         // Everyone can send data, for example when flipping a platform, but only the scene host decides about the rest
         if (!playerData.IsSceneHost) {
             entityUpdate.UpdateTypes.Remove(EntityUpdateType.Active);
@@ -1064,6 +1112,7 @@ internal abstract class ServerManager : IServerManager {
                 otherId => {
                     _netServer.GetUpdateManagerForClient(otherId)?.UpdateEntityIsActive(
                         entityUpdate.Id,
+                        entityUpdate.Scene,
                         entityUpdate.IsActive
                     );
                 }
@@ -1079,6 +1128,7 @@ internal abstract class ServerManager : IServerManager {
                 otherId => {
                     _netServer.GetUpdateManagerForClient(otherId)?.AddEntityData(
                         entityUpdate.Id,
+                        entityUpdate.Scene,
                         entityUpdate.GenericData
                     );
                 }
@@ -1123,6 +1173,7 @@ internal abstract class ServerManager : IServerManager {
                     otherId => {
                         _netServer.GetUpdateManagerForClient(otherId)?.AddEntityHostFsmData(
                             entityUpdate.Id,
+                            entityUpdate.Scene,
                             fsmIndex,
                             data
                         );
@@ -1446,7 +1497,7 @@ internal abstract class ServerManager : IServerManager {
     /// result.</param>
     private void HandleInvalidLoginAddons(ServerInfo serverInfo) {
         serverInfo.ConnectionResult = ServerConnectionResult.InvalidAddons;
-        serverInfo.AddonData.AddRange(AddonManager.GetNetworkedAddonData());
+        serverInfo.AddonData = AddonManager.GetNetworkedAddonData();
     }
 
     /// <summary>
@@ -1495,6 +1546,20 @@ internal abstract class ServerManager : IServerManager {
                           "Ask them to update in their multiplayer menu."
                         : $"Different mod versions. Host: {Version.String}, you: {clientInfo.ModVersion}.\n" +
                           "Install the same one.";
+            return;
+        }
+
+        // Some rooms have other objects in another version of the game, so enemies would be mixed up. The first player
+        // decides, because a server without the game has no version itself
+        var gameVersion = _playerData.Values.FirstOrDefault(player => player.Id != netServerClient.Id)?.GameVersion;
+        if (gameVersion != null && clientInfo.GameVersion != gameVersion) {
+            Logger.Info($"  Client has different game version: {clientInfo.GameVersion}, rejected connection");
+
+            serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
+            serverInfo.ConnectionRejectedMessage =
+                $"They play Hollow Knight {gameVersion}, you have {clientInfo.GameVersion}.\n" +
+                "In Steam: Hollow Knight > Properties > Game Versions & Betas,\n" +
+                $"pick \"{(gameVersion == "1.5.78" ? "1.5.78.11833" : "Default Public Version")}\". Then install EasyHKMP again.";
             return;
         }
 
@@ -1659,7 +1724,9 @@ internal abstract class ServerManager : IServerManager {
             clientInfo.Username,
             clientInfo.AuthKey,
             _authorizedList
-        );
+        ) {
+            GameVersion = clientInfo.GameVersion
+        };
         _playerData[netServerClient.Id] = playerData;
         
         try {
@@ -1824,6 +1891,35 @@ internal abstract class ServerManager : IServerManager {
                 playerData.CurrentScene,
                 otherId => _netServer.GetUpdateManagerForClient(otherId)?.AddRoomEvent(roomEvent)
             );
+        }
+    }
+
+    /// <summary>
+    /// Callback method for when a player is in another room of a pantheon, or no longer in one.
+    /// </summary>
+    /// <param name="id">The ID of the player.</param>
+    /// <param name="progress">The <see cref="PantheonProgress"/> packet data.</param>
+    private void OnPantheonProgress(ushort id, PantheonProgress progress) {
+        if (!_playerData.TryGetValue(id, out var playerData)) {
+            Logger.Debug($"Could not process pantheon progress from unknown player ID: {id}");
+            return;
+        }
+
+        if (!progress.IsValid || progress.Number <= playerData.PantheonProgress.Number) {
+            Logger.Debug($"Ignoring invalid or old pantheon progress from ({id}, {playerData.Username})");
+            return;
+        }
+
+        progress.Id = id;
+        playerData.PantheonProgress = progress;
+
+        foreach (var other in _playerData.Values.Where(other => other.Id != id)) {
+            _netServer.GetUpdateManagerForClient(other.Id)?.AddPantheonProgress(progress);
+
+            // The player may have joined after the others told where they are
+            if (progress.IsInPantheon && other.PantheonProgress.IsInPantheon) {
+                _netServer.GetUpdateManagerForClient(id)?.AddPantheonProgress(other.PantheonProgress);
+            }
         }
     }
 

@@ -10,6 +10,11 @@ namespace Hkmp.Game.Client.Entity.Component;
 /// This component manages the <see cref="HealthManager"/> component of the entity.
 internal class HealthManagerComponent : EntityComponent {
     /// <summary>
+    /// The health that is sent for an enemy that died. The game never goes this low.
+    /// </summary>
+    private const int DeadHealth = -1000;
+
+    /// <summary>
     /// Host-client pair of health manager components of the entity.
     /// </summary>
     private readonly HostClientPair<HealthManager> _healthManager;
@@ -33,6 +38,11 @@ internal class HealthManagerComponent : EntityComponent {
     /// The last health that was sent or received, or null if it was not sent yet.
     /// </summary>
     private int? _lastHealth;
+
+    /// <summary>
+    /// Event for when we hear while entering the room that the enemy already died there.
+    /// </summary>
+    public event System.Action DiedEarlierEvent;
 
     public HealthManagerComponent(
         NetClient netClient,
@@ -103,6 +113,19 @@ internal class HealthManagerComponent : EntityComponent {
         data.Packet.Write(ignoreEvasion);
 
         SendData(data);
+
+        // The server does not keep the death for players that enter later, but it does keep the health. The object is often
+        // gone before its last health is sent. Some bosses only go to their next phase instead of dying
+        if (self.GetIsDead() && _lastHealth != DeadHealth) {
+            _lastHealth = DeadHealth;
+
+            var healthData = new EntityNetworkData {
+                Type = EntityComponentType.Health
+            };
+            healthData.Packet.Write(DeadHealth);
+
+            SendData(healthData);
+        }
     }
 
     /// <summary>
@@ -121,7 +144,7 @@ internal class HealthManagerComponent : EntityComponent {
         }
 
         var newHealth = _healthManager.Host.hp;
-        if (newHealth != _lastHealth) {
+        if (newHealth != _lastHealth && !_healthManager.Host.GetIsDead()) {
             _lastHealth = newHealth;
 
             var healthData = new EntityNetworkData {
@@ -196,6 +219,10 @@ internal class HealthManagerComponent : EntityComponent {
 
             if (_healthManager.Client != null) {
                 _healthManager.Client.hp = newHealth;
+            }
+
+            if (alreadyInSceneUpdate && newHealth == DeadHealth) {
+                DiedEarlierEvent?.Invoke();
             }
         } else if (data.Type == EntityComponentType.Invincibility) {
             var newInvincible = data.Packet.ReadBool();

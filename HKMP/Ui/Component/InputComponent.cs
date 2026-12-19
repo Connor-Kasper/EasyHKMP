@@ -69,7 +69,7 @@ internal class InputComponent : Component, IInputComponent {
         defaultValue,
         placeholderText,
         TextureManager.InputFieldBg,
-        FontManager.UIFontRegular,
+        UiFonts.UIFontRegular,
         UiManager.NormalFontSize,
         characterLimit,
         characterValidation,

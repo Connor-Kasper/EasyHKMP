@@ -34,6 +34,10 @@ internal class EntityProcessor {
     /// </summary>
     public GameObject GameObject { get; init; }
     /// <summary>
+    /// The tag of the scene that the created entities belong to.
+    /// </summary>
+    public ushort Scene { get; init; }
+    /// <summary>
     /// Whether the local client is the scene host.
     /// </summary>
     public bool IsSceneHost { get; init; }
@@ -148,6 +152,7 @@ internal class EntityProcessor {
             entity = new Entity(
                 _netClient,
                 id,
+                Scene,
                 foundEntry.Type,
                 gameObject,
                 types: componentTypes
@@ -174,6 +179,7 @@ internal class EntityProcessor {
             entity = new Entity(
                 _netClient,
                 id,
+                Scene,
                 foundEntry.Type,
                 gameObject,
                 clientObject,

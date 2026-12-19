@@ -85,9 +85,18 @@ internal static class EntityRegistry {
                 }
             }
 
+            // If the entry has a scene name defined, the scene of the object needs to start with it
+            if (entry.SceneName != null && gameObject.scene.name?.StartsWith(entry.SceneName) != true) {
+                continue;
+            }
+
             // Specifically check for entries that don't have a defined FSM whether they contain the
             // correct component(s)
-            if (entry.Type == EntityType.DreamPlatform) {
+            if (entry.Type == EntityType.CameraLockArea) {
+                if (!gameObject.GetComponent<CameraLockArea>()) {
+                    continue;
+                }
+            } else if (entry.Type == EntityType.DreamPlatform) {
                 if (!gameObject.GetComponent<DreamPlatform>()) {
                     continue;
                 }
@@ -162,6 +171,13 @@ internal class EntityRegistryEntry {
     /// </summary>
     [JsonProperty("parent_name")]
     public string ParentName { get; set; }
+
+    /// <summary>
+    /// The start of the name of the scene that the object is in. Can be empty if it is not relevant. For example, only in
+    /// Godhome do all objects with a certain name belong to a fight, instead of to something that one player does.
+    /// </summary>
+    [JsonProperty("scene_name")]
+    public string SceneName { get; set; }
 
     /// <summary>
     /// Array of additional entity component that should be initialized for the entity.

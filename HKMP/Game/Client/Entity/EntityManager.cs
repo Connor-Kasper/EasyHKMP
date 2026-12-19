@@ -36,9 +36,24 @@ internal class EntityManager {
     public bool IsSceneHostDetermined { get; private set; }
 
     /// <summary>
-    /// Whether the client user is the scene host.
+    /// Whether the client user is the scene host. This is false until it is determined for this scene.
     /// </summary>
     public bool IsSceneHost { get; private set; }
+
+    /// <summary>
+    /// The tag of the scene that we are in. Updates for entities of another scene arrived too late and are not for us.
+    /// </summary>
+    private ushort _scene;
+
+    /// <summary>
+    /// Whether we were told to take over as scene host before we knew that another player was the scene host.
+    /// </summary>
+    private bool _isTakingOver;
+
+    /// <summary>
+    /// Actions that tell the server about entities that spawned before the scene host was determined.
+    /// </summary>
+    private readonly List<System.Action> _earlySpawns = new();
 
     /// <summary>
     /// Queue of entity updates that have not been applied yet because of a missing entity.
@@ -101,6 +116,8 @@ internal class EntityManager {
     /// Register the hooks for entity-related operations.
     /// </summary>
     public void RegisterHooks() {
+        ResetSceneHost(UnityEngine.SceneManagement.SceneManager.GetActiveScene().name);
+
         FsmActionHooks.RegisterHooks();
         MusicComponent.RegisterHooks();
         
@@ -156,6 +173,13 @@ internal class EntityManager {
         ForEachEntity(entity => entity.InitializeHost());
         
         IsSceneHostDetermined = true;
+
+        foreach (var earlySpawn in _earlySpawns) {
+            earlySpawn.Invoke();
+        }
+
+        _earlySpawns.Clear();
+        _isTakingOver = false;
         
         CheckReceivedUpdates();
     }
@@ -167,6 +191,7 @@ internal class EntityManager {
         Logger.Info("We are scene client, taking control of all registered entities");
 
         IsSceneHost = false;
+        _earlySpawns.Clear();
 
         ForEachEntity(entity => entity.InitializeClient());
         
@@ -179,11 +204,61 @@ internal class EntityManager {
     /// Updates the entity manager if we become the scene host.
     /// </summary>
     public void BecomeSceneHost() {
+        // The state of the entities in this scene did not arrive yet
+        if (!IsSceneHostDetermined) {
+            Logger.Info("Becoming scene host after the scene is initialized");
+            _isTakingOver = true;
+            return;
+        }
+
+        if (IsSceneHost) {
+            Logger.Info("We are scene host already");
+            return;
+        }
+
         Logger.Info("Becoming scene host");
 
         IsSceneHost = true;
 
         ForEachEntity(entity => entity.MakeHost());
+    }
+
+    /// <summary>
+    /// Called when everything that the server knew about the scene that we entered is applied.
+    /// </summary>
+    public void OnSceneInitialized() {
+        if (_isTakingOver) {
+            _isTakingOver = false;
+            BecomeSceneHost();
+        }
+    }
+
+    /// <summary>
+    /// Whether something that was received is about the scene that we are in.
+    /// </summary>
+    /// <param name="scene">The tag of the scene that it is about.</param>
+    /// <param name="description">What was received, for the log.</param>
+    public static bool IsForCurrentScene(ushort scene, string description) {
+        var currentScene = SceneUtil.GetCurrentSceneName();
+        if (scene == SceneTag.Get(currentScene)) {
+            return true;
+        }
+
+        Logger.Info($"Ignoring {description}, because it is not for this scene ({currentScene})");
+        return false;
+    }
+
+    /// <summary>
+    /// Forget who the scene host is, because we are in another scene.
+    /// </summary>
+    /// <param name="sceneName">The name of the scene that we are in now.</param>
+    private void ResetSceneHost(string sceneName) {
+        _scene = SceneTag.Get(sceneName);
+        _isTakingOver = false;
+        _earlySpawns.Clear();
+
+        IsSceneHostDetermined = false;
+        IsSceneHost = false;
     }
 
     /// <summary>
@@ -202,10 +277,16 @@ internal class EntityManager {
     /// <summary>
     /// Spawn an entity with the given ID and type, that was spawned from the given entity type.
     /// </summary>
-    /// <param name="id">The ID of the entity.</param>
-    /// <param name="spawningType">The type of the entity that spawned the new entity.</param>
-    /// <param name="spawnedType">The type of the spawned entity.</param>
-    public void SpawnEntity(ushort id, EntityType spawningType, EntityType spawnedType) {
+    /// <param name="entitySpawn">The ID, scene and types of the entity.</param>
+    public void SpawnEntity(EntitySpawn entitySpawn) {
+        var id = entitySpawn.Id;
+        var spawningType = entitySpawn.SpawningType;
+        var spawnedType = entitySpawn.SpawnedType;
+
+        if (!IsForCurrentScene(entitySpawn.Scene, $"spawn of entity ({id}, {spawnedType})")) {
+            return;
+        }
+
         Logger.Info($"Trying to spawn entity with ID {id} with types: {spawningType}, {spawnedType}");
 
         // If an entity with the new ID already exists, we return
@@ -234,6 +315,7 @@ internal class EntityManager {
 
         var processor = new EntityProcessor {
             GameObject = spawnedObject,
+            Scene = _scene,
             IsSceneHost = IsSceneHost,
             IsSceneHostDetermined = IsSceneHostDetermined,
             LateLoad = true,
@@ -243,6 +325,11 @@ internal class EntityManager {
         if (!processor.Success) {
             Logger.Warn($"Could not process game object of spawned entity: {spawnedObject.name}");
             return;
+        }
+
+        if (spawningType == EntityType.VengeflyKing && spawnedType == EntityType.VengeflySummon &&
+            BossSceneController.IsBossScene) {
+            EntitySpawner.StoreVengeflySummon(spawningEntity.GetHostFsms()[0], processor.Entities[0].Object.Host);
         }
 
         // Updates for this entity may have arrived before it existed
@@ -255,7 +342,7 @@ internal class EntityManager {
     /// <param name="entityUpdate">The entity update to handle.</param>
     /// <param name="alreadyInSceneUpdate">Whether this is the update from the already in scene packet.</param>
     public bool HandleEntityUpdate(EntityUpdate entityUpdate, bool alreadyInSceneUpdate = false) {
-        if (IsSceneHost) {
+        if (IsSceneHost || entityUpdate.Scene != _scene) {
             return true;
         }
 
@@ -298,6 +385,11 @@ internal class EntityManager {
     /// <param name="entityUpdate">The reliable entity update to handle.</param>
     /// <param name="alreadyInSceneUpdate">Whether this is the update from the already in scene packet.</param>
     public bool HandleReliableEntityUpdate(ReliableEntityUpdate entityUpdate, bool alreadyInSceneUpdate = false) {
+        // The same ID is another entity in another scene
+        if (!IsForCurrentScene(entityUpdate.Scene, $"update of entity ({entityUpdate.Id})")) {
+            return true;
+        }
+
         if (!_entities.TryGetValue(entityUpdate.Id, out var entity) || !IsSceneHostDetermined) {
             if (IsSceneHostDetermined) {
                 Logger.Debug($"Could not find entity ({entityUpdate.Id}) to apply update for; storing update for now");
@@ -348,6 +440,7 @@ internal class EntityManager {
 
         var processor = new EntityProcessor {
             GameObject = details.GameObject,
+            Scene = _scene,
             IsSceneHost = IsSceneHost,
             IsSceneHostDetermined = IsSceneHostDetermined,
             LateLoad = true
@@ -357,7 +450,7 @@ internal class EntityManager {
             return false;
         }
 
-        if (!IsSceneHost) {
+        if (IsSceneHostDetermined && !IsSceneHost) {
             Logger.Warn("Game object was spawned while not scene host, this shouldn't happen");
             return false;
         }
@@ -385,15 +478,26 @@ internal class EntityManager {
             return false;
         }
 
-        Logger.Info(
-            $"Notifying server of entity ({spawningObjectName}, {spawningType}) spawning entity ({details.GameObject.name}, {topLevelEntity.Type}) with ID {topLevelEntity.Id}");
-        _netClient.UpdateManager.SetEntitySpawn(
-            topLevelEntity.Id, 
-            spawningType, 
-            topLevelEntity.Type
-        );
+        var spawnedObjectName = details.GameObject.name;
+
+        if (IsSceneHostDetermined) {
+            NotifyServer();
+        } else {
+            _earlySpawns.Add(NotifyServer);
+        }
 
         return true;
+
+        void NotifyServer() {
+            Logger.Info(
+                $"Notifying server of entity ({spawningObjectName}, {spawningType}) spawning entity ({spawnedObjectName}, {topLevelEntity.Type}) with ID {topLevelEntity.Id}");
+            _netClient.UpdateManager.SetEntitySpawn(
+                topLevelEntity.Id,
+                topLevelEntity.Scene,
+                spawningType,
+                topLevelEntity.Type
+            );
+        }
     }
 
     /// <summary>
@@ -426,12 +530,11 @@ internal class EntityManager {
         Logger.Info("Scene changed, clearing registered entities");
             
         ClearEntities();
+        ResetSceneHost(newScene.name);
 
         if (!_netClient.IsConnected) {
             return;
         }
-
-        IsSceneHostDetermined = false;
 
         FindEntitiesInScene(newScene, false);
         
@@ -574,6 +677,7 @@ internal class EntityManager {
         foreach (var obj in objectsToCheck) {
             new EntityProcessor {
                 GameObject = obj,
+                Scene = _scene,
                 IsSceneHost = IsSceneHost,
                 IsSceneHostDetermined = IsSceneHostDetermined,
                 LateLoad = lateLoad

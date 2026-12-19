@@ -9,6 +9,11 @@ using Hkmp.Util;
 using HutongGames.PlayMaker;
 using Modding;
 using UnityEngine;
+#if GAME_12620
+using GameLanguage = TeamCherry.Localization.Language;
+#else
+using GameLanguage = Language.Language;
+#endif
 using Logger = Hkmp.Logging.Logger;
 using Object = UnityEngine.Object;
 using PlayMakerFsm = HutongGames.PlayMaker.Fsm;
@@ -94,16 +99,6 @@ internal class ItemSync {
         ["trinket3"] = "INV_NAME_TRINKET3",
         ["trinket4"] = "INV_NAME_TRINKET4",
         [SharedItemTable.Essence] = "INV_NAME_DREAMCORE"
-    };
-
-    /// <summary>
-    /// What the game also stores when the player gets a movement ability.
-    /// </summary>
-    private static readonly Dictionary<string, string> AllowedNames = new() {
-        ["hasDash"] = "canDash",
-        ["hasWalljump"] = "canWallJump",
-        ["hasSuperDash"] = "canSuperDash",
-        ["hasShadowDash"] = "canShadowDash"
     };
 
     /// <summary>
@@ -582,7 +577,8 @@ internal class ItemSync {
         var pd = PlayerData.instance;
 
         if (SharedItemTable.Levels.ContainsKey(name)) {
-            if (pd.GetIntInternal(name) >= value) {
+            // The game can already say that charm 36 would be Void Heart, because it is in the world, without the charm itself
+            if (pd.GetIntInternal(name) >= value && (name != SharedItemTable.RoyalCharmState || pd.gotCharm_36)) {
                 return false;
             }
 
@@ -615,7 +611,7 @@ internal class ItemSync {
 
         pd.SetBoolInternal(name, true);
 
-        if (AllowedNames.TryGetValue(name, out var allowedName)) {
+        if (DerivedData.AllowedNames.TryGetValue(name, out var allowedName)) {
             pd.SetBoolInternal(allowedName, true);
         } else if (name.StartsWith("gotCharm_")) {
             AddCharm(int.Parse(name.Substring("gotCharm_".Length)));
@@ -628,6 +624,7 @@ internal class ItemSync {
             }
 
             AddCharm(36);
+            DerivedData.UpdateVoidHeart();
         } else if (name is "hasCyclone" or "hasDashSlash" or "hasUpwardSlash") {
             pd.hasNailArt = true;
             pd.hasAllNailArts = pd.hasCyclone && pd.hasDashSlash && pd.hasUpwardSlash;
@@ -778,7 +775,7 @@ internal class ItemSync {
             key += value;
         }
 
-        return Language.Language.Get(key, "UI");
+        return GameLanguage.Get(key, "UI");
     }
 
     private static void Show(string finder, Message message) {

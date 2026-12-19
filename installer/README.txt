@@ -9,7 +9,9 @@ INSTALL
 
 To update later, use the Update button under Start Multiplayer when it appears.
 
-Everyone who plays needs this same version of the mod.
+Everyone who plays together needs this same version of the mod, and the same
+version of Hollow Knight. After switching to another version of the game, or if
+Steam updates it and the mod is gone, run Install again.
 If you use Lumafly, don't update or reinstall HKMP there. That puts the old version back.
 
 PLAY
@@ -19,8 +21,7 @@ Host: Start Multiplayer > Host a game > My Steam friends, then choose a save.
 Join: Start Multiplayer > Join a Steam friend, or Join with a code.
 
 REMOVE
-Delete hollow_knight_Data\Managed\Mods\HKMP in the game folder. To play the newest version
-of Hollow Knight again, choose "Default Public Version" under Game Versions & Betas in Steam.
+Delete hollow_knight_Data\Managed\Mods\HKMP in the game folder.
 
 More help, source code and licences: https://github.com/Connor-Kasper/EasyHKMP
 This is a modified version of HKMP by Extremelyd1 and contributors (LGPL-2.1), not an official release.

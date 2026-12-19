@@ -40,7 +40,7 @@ internal static class PanelStyle {
     public static void CreateHeader(ComponentGroup group, Vector2 topCenter, float width, string text) {
         new TextComponent(
             group, new Vector2(topCenter.x, topCenter.y - 42f), new Vector2(width, 36f), text, UiManager.HeaderFontSize
-        ).SetFont(FontManager.MenuFont);
+        ).SetFont(UiFonts.MenuFont);
 
         CreateLine(group, new Vector2(topCenter.x, topCenter.y - HeaderHeight), width);
     }

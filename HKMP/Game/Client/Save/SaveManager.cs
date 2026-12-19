@@ -88,6 +88,12 @@ internal class SaveManager {
     public bool IsHostingServer { get; set; }
 
     /// <summary>
+    /// Whether the save file of the host still has to be checked for the cost of Void Heart, see
+    /// <see cref="DerivedData.UpdateVoidHeart" />.
+    /// </summary>
+    private bool _isHostUnchecked;
+
+    /// <summary>
     /// Whether every player has their own enemies and bosses, while the rest of the world is shared.
     /// </summary>
     public bool HasOwnEnemies { get; set; }
@@ -325,6 +331,7 @@ internal class SaveManager {
     /// </summary>
     private void OnConnect() {
         ResetLastPlayerData();
+        _isHostUnchecked = IsHostingServer;
     }
 
     /// <summary>
@@ -373,6 +380,12 @@ internal class SaveManager {
 
         if (gm.gameState == GameState.MAIN_MENU) {
             return;
+        }
+
+        // In a pantheon, the charms can be taken away for a while
+        if (_isHostUnchecked && gm.gameState == GameState.PLAYING && !BossSequenceController.IsInSequence) {
+            _isHostUnchecked = false;
+            DerivedData.UpdateVoidHeart();
         }
 
         foreach (var field in _playerDataSimpleSyncFields) {
@@ -985,6 +998,9 @@ internal class SaveManager {
 
             UpdateSaveWithData(index, value, false);
         }
+
+        // What this changes is sent to the server once the player is in the game
+        DerivedData.Update();
     }
 
     /// <summary>

@@ -14,6 +14,13 @@
         <PathMap Condition="'$(Configuration)' == 'Release'">$(MSBuildProjectDirectory)=source</PathMap>
     </PropertyGroup>
 
+    <!-- Hollow Knight 1.5.12620 keeps tk2d, TextMeshPro and the translations in their own files. GAME_12620 is defined when
+       building for that version, which is the case when the references come from it. -->
+    <PropertyGroup Condition="Exists('$(References)\TeamCherry.TK2D.dll')">
+        <IsNewGame>true</IsNewGame>
+        <DefineConstants>$(DefineConstants);GAME_12620</DefineConstants>
+    </PropertyGroup>
+
     <ItemGroup>
         <InternalsVisibleTo Include="HkmpServer" />
     </ItemGroup>
@@ -54,7 +61,7 @@
             <HintPath>$(References)\Mono.Cecil.dll</HintPath>
             <Private>False</Private>
         </Reference>
-        <Reference Include="Newtonsoft.Json, Version=11.0.0.0, Culture=neutral, PublicKeyToken=null">
+        <Reference Include="Newtonsoft.Json">
             <HintPath>$(References)\Newtonsoft.Json.dll</HintPath>
             <Private>False</Private>
         </Reference>
@@ -72,10 +79,6 @@
         </Reference>
         <Reference Include="UnityEngine.CoreModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
             <HintPath>$(References)\UnityEngine.CoreModule.dll</HintPath>
-            <Private>False</Private>
-        </Reference>
-        <Reference Include="UnityEngine.ImageConversionModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
-            <HintPath>$(References)\UnityEngine.ImageConversionModule.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <!-- Contains Steamworks.NET in Hollow Knight 1.5.78 -->
@@ -117,6 +120,25 @@
             <Private>False</Private>
         </Reference>
         <PackageReference Include="BouncyCastle.Cryptography" Version="2.5.1" />
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(IsNewGame)' == 'true'">
+        <Reference Include="TeamCherry.TK2D">
+            <HintPath>$(References)\TeamCherry.TK2D.dll</HintPath>
+            <Private>False</Private>
+        </Reference>
+        <Reference Include="MMHOOK_TeamCherry.TK2D">
+            <HintPath>$(References)\MMHOOK_TeamCherry.TK2D.dll</HintPath>
+            <Private>False</Private>
+        </Reference>
+        <Reference Include="TeamCherry.Localization">
+            <HintPath>$(References)\TeamCherry.Localization.dll</HintPath>
+            <Private>False</Private>
+        </Reference>
+        <Reference Include="com.rlabrecque.steamworks.net">
+            <HintPath>$(References)\com.rlabrecque.steamworks.net.dll</HintPath>
+            <Private>False</Private>
+        </Reference>
     </ItemGroup>
 
     <!-- Create an item group for the source and destination files of the copy target. This way we can specify

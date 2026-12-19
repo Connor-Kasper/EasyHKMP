@@ -148,7 +148,7 @@ internal class SharedItems {
         }
 
         foreach (var pair in SharedItemTable.Levels) {
-            var highest = saves.Values.Select(save => GetNumber(save, pair.Key)).Concat([0]).Max();
+            var highest = saves.Values.Where(save => IsReal(save, pair.Key)).Select(save => GetNumber(save, pair.Key)).Concat([0]).Max();
             for (var level = pair.Value; level <= highest; level++) {
                 AddEntry(GetLevelSource(pair.Key, level), "", new Dictionary<string, int> { [pair.Key] = level });
             }
@@ -192,10 +192,17 @@ internal class SharedItems {
     };
 
     /// <summary>
+    /// Whether the stored level of something means that the player has it. The game says that charm 36 would be Void Heart for
+    /// everyone in a world where someone got it, also for players without the charm.
+    /// </summary>
+    private static bool IsReal(Dictionary<ushort, byte[]> save, string name) =>
+        name != SharedItemTable.RoyalCharmState || GetNumber(save, "gotCharm_36") == 1;
+
+    /// <summary>
     /// Whether a player has something, or had it and gave it away.
     /// </summary>
     private static bool HasValue(Dictionary<ushort, byte[]> save, string name, int value) =>
-        GetNumber(save, name) >= value ||
+        GetNumber(save, name) >= value && IsReal(save, name) ||
         SharedItemTable.GivenAway.TryGetValue(name, out var givenName) && GetNumber(save, givenName) == 1;
 
     /// <summary>
@@ -411,7 +418,7 @@ internal class SharedItems {
             }
         } else if (SharedItemTable.Levels.TryGetValue(name, out var firstLevel)) {
             var level = ToNumber(value);
-            if (level >= firstLevel && level <= 4) {
+            if (level >= firstLevel && level <= 4 && IsReal(GetSave(player), name)) {
                 Share(player, GetLevelSource(name, level), new Dictionary<string, int> { [name] = level });
             }
         }

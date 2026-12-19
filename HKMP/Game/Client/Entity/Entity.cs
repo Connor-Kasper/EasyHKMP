@@ -41,6 +41,11 @@ internal class Entity {
     public ushort Id { get; }
 
     /// <summary>
+    /// The tag of the scene that the entity belongs to, which is sent with every update.
+    /// </summary>
+    public ushort Scene { get; }
+
+    /// <summary>
     /// The type of the entity.
     /// </summary>
     public EntityType Type { get; }
@@ -121,6 +126,7 @@ internal class Entity {
     public Entity(
         NetClient netClient,
         ushort id,
+        ushort scene,
         EntityType type,
         GameObject hostObject,
         GameObject clientObject = null,
@@ -128,6 +134,7 @@ internal class Entity {
     ) {
         _netClient = netClient;
         Id = id;
+        Scene = scene;
 
         Type = type;
 
@@ -228,6 +235,10 @@ internal class Entity {
 
         _components = new Dictionary<EntityComponentType, EntityComponent>();
         HandleComponents(types);
+        foreach (var component in _components.Values) {
+            component.Scene = scene;
+        }
+
         
         HandleEnemyDeathEffects();
 
@@ -544,14 +555,32 @@ internal class Entity {
         
         Logger.Debug($"Entity ({Id}, {Type}) is contained in the boss scene controller, registering on death");
         
-        clientHealthManager.OnDeath += () => {
+        // Somebody who arrives while the boss dies can hear it both as it happens and as something that happened before
+        var isCounted = false;
+
+        clientHealthManager.OnDeath += OnBossDeath;
+
+        // If the boss died before we arrived, it will not die here
+        if (_components.TryGetValue(EntityComponentType.Death, out var component)) {
+            ((HealthManagerComponent) component).DiedEarlierEvent += OnBossDeath;
+        }
+
+        return;
+
+        void OnBossDeath() {
+            if (isCounted) {
+                return;
+            }
+
+            isCounted = true;
+
             Logger.Debug("OnDeath triggered for health manager in boss scene controller");
-            
+
             var bossesLeft = ReflectionHelper.GetField<BossSceneController, int>(bossSceneController, "bossesLeft");
             ReflectionHelper.SetField(bossSceneController, "bossesLeft", bossesLeft - 1);
             
             ReflectionHelper.CallMethod(bossSceneController, "CheckBossesDead");
-        };
+        }
     }
 
     /// <summary>
@@ -584,7 +613,7 @@ internal class Entity {
         // Only if the GetNetworkDataFromAction method returns true do we add the entity data
         // for sending
         if (EntityFsmActions.GetNetworkDataFromAction(networkData, self)) {
-            _netClient.UpdateManager.AddEntityData(Id, networkData);
+            _netClient.UpdateManager.AddEntityData(Id, Scene, networkData);
         }
     }
 
@@ -593,6 +622,11 @@ internal class Entity {
     /// </summary>
     [SuppressMessage("ReSharper", "CompareOfFloatsByEqualityOperator")]
     private void OnUpdate() {
+        // If the enemy dies or disappears in the middle of a state, we never hear that it left that state
+        if (_isControlled && (Object.Client == null || !Object.Client.activeInHierarchy)) {
+            StopActionsInState();
+        }
+
         if (Object.Host == null) {
             if (_lastIsActive) {
                 // If the host object was active, but now it null (or destroyed in Unity), we can send
@@ -612,6 +646,7 @@ internal class Entity {
 
                 _netClient.UpdateManager.UpdateEntityIsActive(
                     Id,
+                    Scene,
                     false
                 );
             }
@@ -644,6 +679,7 @@ internal class Entity {
 
             _netClient.UpdateManager.UpdateEntityPosition(
                 Id,
+                Scene,
                 new Vector2(newPosition.x, newPosition.y)
             );
         }
@@ -683,7 +719,7 @@ internal class Entity {
                 }
             }
 
-            _netClient.UpdateManager.UpdateEntityScale(Id, scaleData);
+            _netClient.UpdateManager.UpdateEntityScale(Id, Scene, scaleData);
             
             _lastScale = newScale;
         }
@@ -696,6 +732,7 @@ internal class Entity {
 
             _netClient.UpdateManager.UpdateEntityIsActive(
                 Id,
+                Scene,
                 newActive
             );
         }
@@ -797,7 +834,7 @@ internal class Entity {
             );
 
             if (data.Types.Count > 0) {
-                _netClient.UpdateManager.AddEntityHostFsmData(Id, fsmIndex, data);
+                _netClient.UpdateManager.AddEntityHostFsmData(Id, Scene, fsmIndex, data);
             }
         }
     }
@@ -849,6 +886,7 @@ internal class Entity {
         Logger.Info($"Entity '{Object.Host.name}' sends animation: {clip.name}, {animationId}, {clip.wrapMode}");
         _netClient.UpdateManager.UpdateEntityAnimation(
             Id,
+            Scene,
             animationId,
             (byte)clip.wrapMode
         );
@@ -903,7 +941,7 @@ internal class Entity {
             }
 
             _lastIsActive = false;
-            _netClient.UpdateManager.UpdateEntityIsActive(Id, false);
+            _netClient.UpdateManager.UpdateEntityIsActive(Id, Scene, false);
 
             SetNotControlled();
             _isSceneHostDetermined = true;
@@ -921,7 +959,7 @@ internal class Entity {
         Logger.Info(
             $"Initializing entity '{Object.Host.name}' with active: {_originalIsActive}, sending active: {_lastIsActive}");
 
-        _netClient.UpdateManager.UpdateEntityIsActive(Id, _lastIsActive);
+        _netClient.UpdateManager.UpdateEntityIsActive(Id, Scene, _lastIsActive);
 
         _isControlled = false;
         _isSceneHostDetermined = true;
@@ -962,6 +1000,9 @@ internal class Entity {
     /// </summary>
     public void MakeHost() {
         Logger.Info($"Making entity ({Id}, {Type}) a host entity");
+
+        // From now on the FSMs of the host object do this
+        StopActionsInState();
 
         // If the client object is null, we don't have to care about doing anything for the host object anymore
         if (Object.Client == null) {
@@ -1032,6 +1073,13 @@ internal class Entity {
         var velocity = interpolation != null ? interpolation.Velocity : Vector3.zero;
 
         var clientActive = Object.Client.activeSelf;
+
+        // Camera areas can be in a group that is only activated later in the fight
+        var parent = Object.Host.transform.parent;
+        if (Type == EntityType.CameraLockArea && !clientActive && parent && !parent.gameObject.activeInHierarchy) {
+            clientActive = _originalIsActive;
+        }
+
         Object.Client.SetActive(false);
         Object.Host.SetActive(clientActive);
 
@@ -1499,9 +1547,21 @@ internal class Entity {
         MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdate;
         On.tk2dSpriteAnimator.Play_tk2dSpriteAnimationClip_float_float -= OnAnimationPlayed;
         On.ObjectPool.Recycle_GameObject -= ObjectPoolOnRecycleGameObject;
+        ActivateGameObject.DoActivateGameObject -= OnDoActivateGameObject;
+
+        StopActionsInState();
 
         foreach (var component in _components.Values.Distinct()) {
             component.Destroy();
+        }
+    }
+
+    /// <summary>
+    /// Stop everything that the FSMs of the client object do for as long as they are in their current state.
+    /// </summary>
+    private void StopActionsInState() {
+        foreach (var fsm in _fsms.Client) {
+            EntityFsmActions.StopActionsInState(fsm.Fsm);
         }
     }
 
@@ -1511,5 +1571,13 @@ internal class Entity {
     /// <returns>A list containing the client FSM instances.</returns>
     public List<PlayMakerFSM> GetClientFsms() {
         return _fsms.Client;
+    }
+
+    /// <summary>
+    /// Get the list of host FSMs.
+    /// </summary>
+    /// <returns>A list containing the host FSM instances.</returns>
+    public List<PlayMakerFSM> GetHostFsms() {
+        return _fsms.Host;
     }
 }

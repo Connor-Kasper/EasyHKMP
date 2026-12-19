@@ -257,11 +257,15 @@ internal class ModMenu {
             OnServerSettingsChanged(_serverManager.InternalServerSettings);
         };
         _clientManager.TeamChangedEvent += team => {
-            _teamHorizontalOption?.SetOptionTo((int) team);
+            if (_teamHorizontalOption) {
+                _teamHorizontalOption.SetOptionTo((int) team);
+            }
         };
         _clientManager.SkinChangedEvent += skinId => {
             _skinIndex = Mathf.Max(0, _skinIds.IndexOf(skinId));
-            _skinHorizontalOption?.SetOptionTo(_skinIndex);
+            if (_skinHorizontalOption) {
+                _skinHorizontalOption.SetOptionTo(_skinIndex);
+            }
         };
         _clientManager.ServerSettingsChangedEvent += newSettings => {
             if (newSettings.TeamsEnabled != _teamHorizontalOptionEnabled) {
@@ -382,7 +386,7 @@ internal class ModMenu {
                     },
                     out _teamHorizontalOption
                 );
-                ModifyTeamHorizontalOption(false);
+                ModifyTeamHorizontalOption(_teamHorizontalOptionEnabled);
 
                 // Only show the skins that are installed, by the name of their folder
                 _skinIds = [0];
@@ -405,7 +409,7 @@ internal class ModMenu {
                     },
                     out _skinHorizontalOption
                 );
-                ModifySkinHorizontalOption(false);
+                ModifySkinHorizontalOption(_skinHorizontalOptionEnabled);
                 
                 MenuUtils.AddModMenuContent(
                     [
@@ -1079,11 +1083,16 @@ internal class ModMenu {
             description = "You can pick a team once you are in a game with teams on";
         }
         
+        _teamHorizontalOptionEnabled = allowTeams;
+
+        // Returning to the main menu can destroy the menu. It is made again with the stored value
+        if (!_teamHorizontalOption) {
+            return;
+        }
+
         _teamHorizontalOption.menuSetting.customApplySetting = applySetting;
 
         _teamHorizontalOption.gameObject.transform.Find("Description").GetComponent<Text>().text = description;
-
-        _teamHorizontalOptionEnabled = allowTeams;
     }
     
     /// <summary>
@@ -1112,11 +1121,16 @@ internal class ModMenu {
             description = "You can pick a skin once you are in a game with skins on";
         }
         
+        _skinHorizontalOptionEnabled = allowSkins;
+
+        // Returning to the main menu can destroy the menu. It is made again with the stored value
+        if (!_skinHorizontalOption) {
+            return;
+        }
+
         _skinHorizontalOption.menuSetting.customApplySetting = applySetting;
 
         _skinHorizontalOption.gameObject.transform.Find("Description").GetComponent<Text>().text = description;
-
-        _skinHorizontalOptionEnabled = allowSkins;
     }
 
     /// <summary>

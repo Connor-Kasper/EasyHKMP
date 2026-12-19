@@ -45,8 +45,12 @@ internal class GreatSlash : ParryableEffect {
         greatSlash.SetActive(true);
 
         // Set the newly instantiate collider to state Init, to reset it
-        // in case the local player was already performing it
-        greatSlash.LocateMyFSM("Control Collider").SetState("Init");
+        // in case the local player was already performing it. If it is in that state already, setting it again would skip the
+        // delay of the collider, which is then there for so long that it can hit an enemy twice
+        var controlColliderFsm = greatSlash.LocateMyFSM("Control Collider");
+        if (controlColliderFsm.ActiveStateName != "Init") {
+            controlColliderFsm.SetState("Init");
+        }
 
         var damage = ServerSettings.GreatSlashDamage;
         if (ServerSettings.IsPvpEnabled && ShouldDoDamage) {
@@ -75,7 +79,7 @@ internal class GreatSlash : ParryableEffect {
 
         // Get the animator, figure out the duration of the animation and destroy the object accordingly afterwards
         var greatSlashAnimator = greatSlash.GetComponent<tk2dSpriteAnimator>();
-        var greatSlashAnimationDuration = greatSlashAnimator.DefaultClip.frames.Length / greatSlashAnimator.ClipFps;
+        var greatSlashAnimationDuration = greatSlashAnimator.DefaultClip.Duration;
         Object.Destroy(greatSlash, greatSlashAnimationDuration);
     }
 

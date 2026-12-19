@@ -39,8 +39,7 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     private const int ConnectionTimeout = 5000;
 
     /// <summary>
-    /// The number of sequence numbers to store in the received queue to construct ack fields with and
-    /// to check against resent data.
+    /// The number of sequence numbers to store in the received queue to construct ack fields with.
     /// </summary>
     private const int ReceiveQueueSize = AckSize;
 
@@ -63,6 +62,12 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     /// Fixed-size queue containing sequence numbers that have been received.
     /// </summary>
     private readonly ConcurrentFixedSizeQueue<ushort> _receivedQueue;
+
+    /// <summary>
+    /// The sequence numbers of which the reliable data was handled, either from the packet itself or from a packet that
+    /// sent it again.
+    /// </summary>
+    private readonly SequenceHistory _handledSequences = new();
 
     /// <summary>
     /// Object to lock asynchronous accesses.
@@ -140,6 +145,22 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     }
 
     /// <summary>
+    /// Forget everything about the previous connection. The other side of a new connection starts with its first sequence
+    /// number again, so its data would otherwise look as if it was received already.
+    /// </summary>
+    public void Reset() {
+        lock (Lock) {
+            _localSequence = 0;
+            _remoteSequence = 0;
+            _receivedQueue.Clear();
+            _handledSequences.Clear();
+            _udpCongestionManager.Reset();
+
+            CurrentUpdatePacket = new TOutgoing();
+        }
+    }
+
+    /// <summary>
     /// Start the update manager. This will start the send and heartbeat timers, which will respectively trigger
     /// sending update packets and trigger on connection timing out.
     /// </summary>
@@ -185,8 +206,8 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
         var sequence = packet.Sequence;
         _receivedQueue.Enqueue(sequence);
 
-        // Instruct the packet to drop all resent data that was received already
-        packet.DropDuplicateResendData(_receivedQueue.GetCopy());
+        // Instruct the packet to drop all reliable data that was received already
+        packet.DropDuplicateData(_handledSequences);
 
         // Update the latest remote sequence number if applicable
         if (IsSequenceGreaterThan(sequence, _remoteSequence)) {

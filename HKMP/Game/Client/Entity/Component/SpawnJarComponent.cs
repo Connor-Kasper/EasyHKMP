@@ -6,7 +6,7 @@ using Hkmp.Networking.Packet.Data;
 using Hkmp.Util;
 using Modding;
 using MonoMod.Cil;
-using MonoMod.RuntimeDetour.HookGen;
+using MonoMod.RuntimeDetour;
 using UnityEngine;
 using Logger = Hkmp.Logging.Logger;
 using Random = UnityEngine.Random;
@@ -26,6 +26,8 @@ internal class SpawnJarComponent : EntityComponent {
     /// </summary>
     private bool _firstSpawn;
 
+    private readonly ILHook _behaviourHook;
+
     public SpawnJarComponent(
         NetClient netClient,
         ushort entityId,
@@ -39,7 +41,7 @@ internal class SpawnJarComponent : EntityComponent {
 
         // We can't simply hook the Behaviour method itself because it returns a state machine for the IEnumerator
         // Instead we get the state machine target with MonoMod and get the hook that way
-        HookEndpointManager.Modify(
+        _behaviourHook = new ILHook(
             MonoMod.Utils.Extensions.GetStateMachineTarget(
                 ReflectionHelper.GetMethodInfo(
                     typeof(SpawnJarControl),
@@ -167,14 +169,6 @@ internal class SpawnJarComponent : EntityComponent {
     public override void Destroy() {
         On.SpawnJarControl.OnEnable -= SpawnJarControlOnEnable;
         
-        HookEndpointManager.Unmodify(
-            MonoMod.Utils.Extensions.GetStateMachineTarget(
-                ReflectionHelper.GetMethodInfo(
-                    typeof(SpawnJarControl),
-                    "Behaviour"
-                )
-            ),
-            SpawnJarControlOnBehaviour
-        );
+        _behaviourHook.Dispose();
     }
 }

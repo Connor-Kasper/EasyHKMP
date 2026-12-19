@@ -12,10 +12,23 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $AppId = '367520'
-$GameVersion = '1.5.78.11833'
-$ApiUrl = 'https://github.com/hk-modding/api/releases/download/1.5.78.11833-77/moddingapi.v77.windows.zip'
-$ApiZipHash = 'BC9F0DB3D0916B05CD5A2420BB602FB1B239CE3FF6C289FD84BFFB682FB8F1D6'
-$ApiGameHash = '5944411BD93830369390A4B51766EE68C4AB26195B299E25A07B5E7D0E00086D'
+# The versions of the game that the mod works with. The newest one is what Steam installs by itself.
+$Versions = @(
+    @{
+        Game = '1.5.12620'
+        Folder = 'HKMP-1.5.12620'
+        ApiUrl = 'https://github.com/hk-modding/api/releases/download/1.5.12620-78/moddingapi.v78.windows.zip'
+        ApiZipHash = '2215288BDFF23F2CD5DF4DF1AF81DA09238C67BEF4318EA61BC132523D19B4F0'
+        ApiGameHash = '635F88F09EA9E9EB509E902D5362EE49BED4B4584191F1ADC357F42F2AD402F0'
+    },
+    @{
+        Game = '1.5.78.11833'
+        Folder = 'HKMP'
+        ApiUrl = 'https://github.com/hk-modding/api/releases/download/1.5.78.11833-77/moddingapi.v77.windows.zip'
+        ApiZipHash = 'BC9F0DB3D0916B05CD5A2420BB602FB1B239CE3FF6C289FD84BFFB682FB8F1D6'
+        ApiGameHash = '5944411BD93830369390A4B51766EE68C4AB26195B299E25A07B5E7D0E00086D'
+    }
+)
 
 function Get-Sha256([string] $Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
 
@@ -39,19 +52,32 @@ function Find-Manifest {
     }
 }
 
-# Whether Steam has finished installing the version that the mod needs
-function Test-GameVersion([string] $Manifest) {
-    $text = Get-Content -LiteralPath $Manifest -Raw -Encoding UTF8
-    $mounted = [regex]::Match($text, '"MountedConfig"\s*\{[^}]*"BetaKey"\s+"([^"]*)"').Groups[1].Value
-    return $mounted -eq $GameVersion -and $text -match '"StateFlags"\s+"4"'
+# Whether Steam is done with installing or updating the game
+function Test-SteamReady([string] $Manifest) {
+    return -not $Manifest -or (Get-Content -LiteralPath $Manifest -Raw -Encoding UTF8) -match '"StateFlags"\s+"4"'
+}
+
+# Returns the entry of $Versions for the installed game, or nothing if the mod does not work with it. The game's main file
+# contains its version as text, with or without the Modding API.
+function Find-Version([string] $GameDll) {
+    try { $bytes = [IO.File]::ReadAllBytes($GameDll) } catch { return }
+
+    # One character per byte, so that the text is found at any position
+    $text = [Text.Encoding]::GetEncoding(28591).GetString($bytes)
+    foreach ($version in $Versions) {
+        # Preceded by its length, so that a longer version with the same start does not count
+        $stored = [char] ($version.Game.Length * 2 + 1) + (($version.Game.ToCharArray() | ForEach-Object { "$_`0" }) -join '')
+        if ($text.IndexOf($stored, [StringComparison]::Ordinal) -ge 0) { return $version }
+    }
 }
 
 function Install-Everything {
     Write-Host 'Easy HKMP installer' -ForegroundColor Green
 
-    $source = Join-Path $PSScriptRoot 'HKMP'
-    if (-not (Test-Path -LiteralPath (Join-Path $source 'HKMP.dll'))) {
-        throw 'The mod files are missing. Extract the whole zip, then run Install again.'
+    foreach ($entry in $Versions) {
+        if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot "$($entry.Folder)\HKMP.dll"))) {
+            throw 'The mod files are missing. Extract the whole zip, then run Install again.'
+        }
     }
 
     Write-Step 'Looking for Hollow Knight'
@@ -64,20 +90,34 @@ function Install-Everything {
     }
     Write-Host "Found: $GamePath"
 
-    if ($manifest -and -not (Test-GameVersion $manifest)) {
-        Write-Step "Hollow Knight has to be version $GameVersion"
-        Write-Host 'Steam now opens the settings of Hollow Knight. There:'
-        Write-Host '  1. Click "Game Versions & Betas" (or "Betas").'
-        Write-Host "  2. Choose $GameVersion."
-        Write-Host '  3. Wait until Steam has downloaded it. This window then continues by itself.'
-        Start-Process "steam://gameproperties/$AppId"
-        while (-not (Test-GameVersion $manifest)) { Start-Sleep -Seconds 2 }
-        Write-Host 'The version is right.'
-    }
-
     $managed = Join-Path $GamePath 'hollow_knight_Data\Managed'
     $gameDll = Join-Path $managed 'Assembly-CSharp.dll'
+
+    if (-not (Test-SteamReady $manifest)) {
+        Write-Step 'Steam is updating Hollow Knight. This window then continues by itself.'
+        while (-not (Test-SteamReady $manifest)) { Start-Sleep -Seconds 2 }
+    }
+
     if (-not (Test-Path -LiteralPath $gameDll)) { throw "This does not look like the Hollow Knight folder: $GamePath" }
+
+    $version = Find-Version $gameDll
+    if (-not $version) {
+        $oldest = $Versions[-1].Game
+        if (-not $manifest) { throw "The mod needs Hollow Knight $(($Versions | ForEach-Object { $_.Game }) -join ' or ')." }
+
+        Write-Step 'The mod does not work with this version of Hollow Knight yet'
+        Write-Host 'Steam now opens the settings of Hollow Knight. There:'
+        Write-Host '  1. Click "Game Versions & Betas" (or "Betas").'
+        Write-Host "  2. Choose $oldest."
+        Write-Host '  3. Wait until Steam has downloaded it. This window then continues by itself.'
+        Start-Process "steam://gameproperties/$AppId"
+        while (-not $version) {
+            Start-Sleep -Seconds 2
+            if (Test-SteamReady $manifest) { $version = Find-Version $gameDll }
+        }
+    }
+    Write-Host "Version: $($version.Game)"
+    $source = Join-Path $PSScriptRoot $version.Folder
 
     $exe = Join-Path $GamePath 'hollow_knight.exe'
     $isRunning = { Get-Process hollow_knight -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path -eq $exe } }
@@ -95,7 +135,7 @@ function Install-Everything {
     }
 
     Write-Step 'Installing the Modding API'
-    if ((Get-Sha256 $gameDll) -eq $ApiGameHash) {
+    if ((Get-Sha256 $gameDll) -eq $version.ApiGameHash) {
         Write-Host 'Already installed.'
     } else {
         $temp = Join-Path ([IO.Path]::GetTempPath()) ('EasyHKMP-' + [guid]::NewGuid())
@@ -104,8 +144,8 @@ function Install-Everything {
             $zip = Join-Path $temp 'api.zip'
             Write-Host 'Downloading from github.com/hk-modding/api ...'
             [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-            Invoke-WebRequest -Uri $ApiUrl -OutFile $zip -UseBasicParsing
-            if ((Get-Sha256 $zip) -ne $ApiZipHash) { throw 'The download of the Modding API is damaged. Try again.' }
+            Invoke-WebRequest -Uri $version.ApiUrl -OutFile $zip -UseBasicParsing
+            if ((Get-Sha256 $zip) -ne $version.ApiZipHash) { throw 'The download of the Modding API is damaged. Try again.' }
 
             $files = Join-Path $temp 'files'
             Expand-Archive -LiteralPath $zip -DestinationPath $files

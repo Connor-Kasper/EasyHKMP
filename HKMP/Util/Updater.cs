@@ -36,9 +36,13 @@ internal static class Updater {
     private const string AssetName = "EasyHKMP.zip";
 
     /// <summary>
-    /// The folder in the zip file with the files of the mod.
+    /// The folder in the zip file with the files of the mod for this version of the game.
     /// </summary>
+#if GAME_12620
+    private const string ModFolder = "files/HKMP-1.5.12620/";
+#else
     private const string ModFolder = "files/HKMP/";
+#endif
 
     private const string OldExtension = ".old";
     private const string NewExtension = ".new";

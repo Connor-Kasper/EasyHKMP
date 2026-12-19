@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Hkmp.Logging;
 using Hkmp.Networking.Packet.Data;
 
@@ -204,43 +205,89 @@ internal abstract class UpdatePacket<TPacketId> : BasePacket<TPacketId> where TP
     }
     
     /// <summary>
-    /// Set the reliable packet data contained in the lost packet as resend data in this one.
+    /// Set the reliable packet data contained in the lost packet as resend data in this one. Data that the lost packet itself
+    /// sent again keeps its original sequence number, so the receiver can see whether it has it already.
     /// </summary>
     /// <param name="lostPacket">The update packet instance that was lost.</param>
     public void SetLostReliableData(UpdatePacket<TPacketId> lostPacket) {
-        // Retrieve the lost packet data
-        var lostPacketData = lostPacket.GetPacketData();
-
-        // Finally, put the packet data dictionary in the resend dictionary keyed by its sequence number
-        ResendPacketData[lostPacket.Sequence] = CopyReliableDataDict(
-            lostPacketData,
-            t => NormalPacketData.ContainsKey(t)
+        SetLostReliableData(
+            lostPacket.Sequence,
+            lostPacket.NormalPacketData,
+            lostPacket.AddonPacketData,
+            NormalPacketData.ContainsKey,
+            HasNewerAddonData
         );
 
-        // Retrieve the lost addon data
-        var lostAddonData = lostPacket.GetAddonPacketData();
-        // Create a new dictionary of addon data in which we store all reliable data from the lost packet
-        // for all addons in the dictionary
-        var toResendAddonData = new Dictionary<byte, AddonPacketData>();
+        var emptyPacketData = new Dictionary<TPacketId, IPacketData>();
+        var emptyAddonData = new Dictionary<byte, AddonPacketData>();
 
-        foreach (var idLostDataPair in lostAddonData) {
-            var addonId = idLostDataPair.Key;
-            var addonPacketData = idLostDataPair.Value;
+        foreach (var sequence in lostPacket.ResendPacketData.Keys.Union(lostPacket.ResendAddonPacketData.Keys)) {
+            lostPacket.ResendPacketData.TryGetValue(sequence, out var packetData);
+            lostPacket.ResendAddonPacketData.TryGetValue(sequence, out var addonData);
 
-            // Construct a new AddonPacketData instance that holds the reliable data only
-            var newAddonPacketData = addonPacketData.GetEmptyCopy();
-            newAddonPacketData.PacketData = CopyReliableDataDict(
-                addonPacketData.PacketData,
-                rawPacketId =>
-                    AddonPacketData.TryGetValue(addonId, out var existingAddonData)
-                    && existingAddonData.PacketData.ContainsKey(rawPacketId));
+            SetLostReliableData(
+                sequence,
+                packetData ?? emptyPacketData,
+                addonData ?? emptyAddonData,
+                packetId => NormalPacketData.ContainsKey(packetId) || lostPacket.NormalPacketData.ContainsKey(packetId),
+                (addonId, packetId) =>
+                    HasNewerAddonData(addonId, packetId) || lostPacket.HasNewerAddonData(addonId, packetId)
+            );
+        }
+    }
 
-            toResendAddonData[addonId] = newAddonPacketData;
+    /// <summary>
+    /// Set the reliable data out of the given data as resend data in this packet.
+    /// </summary>
+    /// <param name="sequence">The sequence number of the packet that the data was in originally.</param>
+    /// <param name="packetData">The normal packet data.</param>
+    /// <param name="addonData">The packet data of addons.</param>
+    /// <param name="hasNewerData">Function that checks whether there is newer data for a packet ID.</param>
+    /// <param name="hasNewerAddonData">Function that checks whether there is newer data for an addon ID and packet ID.
+    /// </param>
+    private void SetLostReliableData(
+        ushort sequence,
+        Dictionary<TPacketId, IPacketData> packetData,
+        Dictionary<byte, AddonPacketData> addonData,
+        Func<TPacketId, bool> hasNewerData,
+        Func<byte, byte, bool> hasNewerAddonData
+    ) {
+        var reliablePacketData = CopyReliableDataDict(packetData, hasNewerData);
+        if (reliablePacketData.Count > 0) {
+            ResendPacketData[sequence] = reliablePacketData;
         }
 
-        // Put the addon data dictionary in the resend dictionary keyed by its sequence number
-        ResendAddonPacketData[lostPacket.Sequence] = toResendAddonData;
+        // Create a new dictionary of addon data in which we store all reliable data for all addons in the dictionary
+        var reliableAddonData = new Dictionary<byte, AddonPacketData>();
+
+        foreach (var idDataPair in addonData) {
+            var addonId = idDataPair.Key;
+            var reliableData = CopyReliableDataDict(
+                idDataPair.Value.PacketData,
+                packetId => hasNewerAddonData(addonId, packetId)
+            );
+            if (reliableData.Count == 0) {
+                continue;
+            }
+
+            // Construct a new AddonPacketData instance that holds the reliable data only
+            var newAddonPacketData = idDataPair.Value.GetEmptyCopy();
+            newAddonPacketData.PacketData = reliableData;
+
+            reliableAddonData[addonId] = newAddonPacketData;
+        }
+
+        if (reliableAddonData.Count > 0) {
+            ResendAddonPacketData[sequence] = reliableAddonData;
+        }
     }
+
+    /// <summary>
+    /// Whether this packet itself has data for the given addon and packet ID.
+    /// </summary>
+    private bool HasNewerAddonData(byte addonId, byte packetId) =>
+        AddonPacketData.TryGetValue(addonId, out var addonPacketData) &&
+        addonPacketData.PacketData.ContainsKey(packetId);
     
     /// <summary>
     /// Copy all reliable data in the given dictionary of lost packet data into a new dictionary.
@@ -297,7 +344,8 @@ internal abstract class UpdatePacket<TPacketId> : BasePacket<TPacketId> where TP
                     // If not, we simply discard the resent data, since it is older
                     if (existingPacketData is RawPacketDataCollection existingPacketDataCollection
                         && packetData is RawPacketDataCollection packetDataCollection) {
-                        existingPacketDataCollection.DataInstances.AddRange(packetDataCollection.DataInstances);
+                        // The resent data is older, so it has to be handled before the existing data
+                        existingPacketDataCollection.DataInstances.InsertRange(0, packetDataCollection.DataInstances);
                     }
                 } else {
                     // If no data exists for this ID, we can simply set the resent data for that key
@@ -306,13 +354,16 @@ internal abstract class UpdatePacket<TPacketId> : BasePacket<TPacketId> where TP
             }
         }
         
-        // Iteratively add the resent packet data, but make sure to merge it with existing data
-        foreach (var resentPacketData in ResendPacketData.Values) {
+        // How many packets ago the packet with the given sequence number was sent, also if the numbers wrapped around
+        ushort GetAge(ushort sequence) => (ushort) (Sequence - sequence);
+
+        // Iteratively add the resent packet data from new to old, but make sure to merge it with existing data
+        foreach (var resentPacketData in ResendPacketData.OrderBy(pair => GetAge(pair.Key)).Select(pair => pair.Value)) {
             AddResendData(resentPacketData, CachedAllPacketData);
         }
         
         // Iteratively add the resent addon data, but make sure to merge it with existing data
-        foreach (var resentAddonData in ResendAddonPacketData.Values) {
+        foreach (var resentAddonData in ResendAddonPacketData.OrderBy(pair => GetAge(pair.Key)).Select(pair => pair.Value)) {
             foreach (var addonIdDataPair in resentAddonData) {
                 var addonId = addonIdDataPair.Key;
                 var addonPacketData = addonIdDataPair.Value;
@@ -329,27 +380,37 @@ internal abstract class UpdatePacket<TPacketId> : BasePacket<TPacketId> where TP
     }
     
     /// <summary>
-    /// Drops resend data that is duplicate, i.e. that we already received in an earlier packet.
+    /// Drops reliable data that is duplicate, i.e. that we already received in an earlier packet. What remains is remembered
+    /// as handled.
     /// </summary>
-    /// <param name="receivedSequenceNumbers">A queue containing sequence numbers that were already
-    /// received.</param>
-    public void DropDuplicateResendData(Queue<ushort> receivedSequenceNumbers) {
-        // For each key in the resend dictionary, we check whether it is contained in the
-        // queue of sequence numbers that we already received. If so, we remove it from the dictionary
-        // because it is duplicate data that we already handled
-        foreach (var resendSequence in new List<ushort>(ResendPacketData.Keys)) {
-            if (receivedSequenceNumbers.Contains(resendSequence)) {
-                // Logger.Info("Dropping resent data due to duplication");
-                ResendPacketData.Remove(resendSequence);
+    /// <param name="handledSequences">The sequence numbers of which the reliable data was already handled.</param>
+    public void DropDuplicateData(SequenceHistory handledSequences) {
+        // If this packet was only late, its reliable data may have been sent again and arrived earlier
+        if (!handledSequences.Add(Sequence)) {
+            RemoveReliableData(NormalPacketData);
+            foreach (var addonPacketData in AddonPacketData.Values) {
+                RemoveReliableData(addonPacketData.PacketData);
             }
         }
 
-        // Do the same for addon data
-        foreach (var resendSequence in new List<ushort>(ResendAddonPacketData.Keys)) {
-            if (receivedSequenceNumbers.Contains(resendSequence)) {
+        // Normal and addon data of the same packet are always sent again together
+        foreach (var resendSequence in ResendPacketData.Keys.Union(ResendAddonPacketData.Keys).ToList()) {
+            if (!handledSequences.Add(resendSequence)) {
                 // Logger.Info("Dropping resent data due to duplication");
+                ResendPacketData.Remove(resendSequence);
                 ResendAddonPacketData.Remove(resendSequence);
             }
+        }
+    }
+
+    /// <summary>
+    /// Remove all data that is reliable from the given dictionary.
+    /// </summary>
+    /// <param name="packetData">The dictionary of packet data.</param>
+    /// <typeparam name="TKey">The key parameter of the dictionary.</typeparam>
+    private static void RemoveReliableData<TKey>(Dictionary<TKey, IPacketData> packetData) {
+        foreach (var key in packetData.Where(pair => pair.Value.IsReliable).Select(pair => pair.Key).ToList()) {
+            packetData.Remove(key);
         }
     }
 }

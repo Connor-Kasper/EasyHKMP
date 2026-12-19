@@ -39,7 +39,7 @@ internal class HiddenInputComponent : InputComponent {
         defaultValue,
         placeholderText,
         TextureManager.InputFieldBg,
-        FontManager.UIFontRegular,
+        UiFonts.UIFontRegular,
         fontSize,
         characterValidation
     ) {

@@ -35,7 +35,7 @@ internal class GameManager {
     public GameManager(ModSettings modSettings) {
         ThreadUtil.Instantiate();
 
-        FontManager.LoadFonts();
+        UiFonts.LoadFonts();
         TextureManager.LoadTextures();
 
         var packetManager = new PacketManager();

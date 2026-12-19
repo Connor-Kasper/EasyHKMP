@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Hkmp.Api.Server;
 using Hkmp.Game.Server.Auth;
 using Hkmp.Math;
+using Hkmp.Networking.Packet.Data;
 
 namespace Hkmp.Game.Server;
 
@@ -71,6 +72,16 @@ internal class ServerPlayerData : IServerPlayer {
     /// Whether this player is the host of their current scene.
     /// </summary>
     public bool IsSceneHost { get; set; }
+
+    /// <summary>
+    /// The version of Hollow Knight that this player uses.
+    /// </summary>
+    public string GameVersion { get; set; }
+
+    /// <summary>
+    /// Where this player is in a pantheon.
+    /// </summary>
+    public PantheonProgress PantheonProgress { get; set; } = new();
 
     /// <summary>
     /// Reference of the authorized list for checking whether this player is authorized.

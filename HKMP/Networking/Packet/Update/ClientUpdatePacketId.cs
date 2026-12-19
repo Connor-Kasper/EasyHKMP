@@ -103,4 +103,9 @@ internal enum ClientUpdatePacketId {
     /// Something happened in the room of the player.
     /// </summary>
     RoomEvent = 19,
+
+    /// <summary>
+    /// Where a player is in a pantheon.
+    /// </summary>
+    PantheonProgress = 20,
 }

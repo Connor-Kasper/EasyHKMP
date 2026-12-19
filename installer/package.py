@@ -1,36 +1,47 @@
-"""Makes EasyHKMP.zip from a Release build: python installer/package.py"""
+"""Builds the mod for both versions of the game and makes EasyHKMP.zip.
+
+python installer/package.py REFERENCES_1.5.78 REFERENCES_1.5.12620, each a folder with the files of the game's Managed folder
+"""
 import pathlib
+import subprocess
 import sys
 import zipfile
 
 root = pathlib.Path(__file__).resolve().parent.parent
-build = root / "HKMP" / "bin" / "Release" / "net472"
+if len(sys.argv) != 3:
+    sys.exit(__doc__)
+
+# The folder of 1.5.78 keeps its name, because the updater of 3.0.0-easy2 looks for it
+builds = {"HKMP": ("1.5.78", sys.argv[1]), "HKMP-1.5.12620": ("1.5.12620", sys.argv[2])}
 files = {
     "Install.bat": root / "installer" / "Install.bat",
     "README.txt": root / "installer" / "README.txt",
     "files/install.ps1": root / "installer" / "install.ps1",
-    "files/HKMP/HKMP.dll": build / "HKMP.dll",
-    "files/HKMP/BouncyCastle.Cryptography.dll": build / "BouncyCastle.Cryptography.dll",
-    "files/HKMP/LICENSE.txt": root / "LICENSE",
-    "files/HKMP/FORK_CHANGES.md": root / "FORK_CHANGES.md",
-    "files/HKMP/BouncyCastle-LICENSE.md": root / "installer" / "BouncyCastle-LICENSE.md",
 }
+for folder, (version, references) in builds.items():
+    references = pathlib.Path(references).resolve()
+    if (references / "TeamCherry.TK2D.dll").exists() != (version == "1.5.12620"):
+        sys.exit(f"Not packaged: {references} is not from version {version}.")
 
-# BouncyCastle comes from NuGet with its own date, so only the date of the mod itself says something
-sources = [
-    path for path in (root / "HKMP").rglob("*")
-    if path.suffix in (".cs", ".csproj", ".props", ".json", ".png", ".dat")
-    and not {"bin", "obj"} & set(path.relative_to(root).parts)
-]
-newest = max(sources, key=lambda path: path.stat().st_mtime)
-dll = files["files/HKMP/HKMP.dll"]
+    build = root / "HKMP" / "bin" / version
+    result = subprocess.run([
+        "dotnet", "build", root / "HKMP" / "HKMP.csproj", "-c", "Release", "-v", "q", "-nologo", "--no-incremental",
+        f"-p:References={references}", f"-p:OutputDirectory={build}"
+    ])
+    if result.returncode != 0:
+        sys.exit(f"Not packaged: the build for {version} failed.")
+
+    files |= {
+        f"files/{folder}/HKMP.dll": build / "HKMP.dll",
+        f"files/{folder}/BouncyCastle.Cryptography.dll": build / "BouncyCastle.Cryptography.dll",
+        f"files/{folder}/LICENSE.txt": root / "LICENSE",
+        f"files/{folder}/FORK_CHANGES.md": root / "FORK_CHANGES.md",
+        f"files/{folder}/BouncyCastle-LICENSE.md": root / "installer" / "BouncyCastle-LICENSE.md",
+    }
 
 for path in files.values():
     if not path.exists():
-        sys.exit(f"Not packaged: {path} is missing. Make a Release build first.")
-if dll.stat().st_mtime < newest.stat().st_mtime:
-    sys.exit(f"Not packaged: HKMP.dll is older than {newest.relative_to(root)}. Make a Release build first.")
-
+        sys.exit(f"Not packaged: {path} is missing.")
 with zipfile.ZipFile(root / "installer" / "EasyHKMP.zip", "w", zipfile.ZIP_DEFLATED) as package:
     for name, path in files.items():
         package.write(path, name)

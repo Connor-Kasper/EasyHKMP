@@ -183,12 +183,14 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// <summary>
     /// Add player already in scene data to the current packet.
     /// </summary>
+    /// <param name="scene">The tag of the scene that the player entered.</param>
     /// <param name="playerEnterSceneList">An enumerable of ClientPlayerEnterScene instances to add.</param>
     /// <param name="entitySpawnList">An enumerable of EntitySpawn instances to add.</param> 
     /// <param name="entityUpdateList">An enumerable of EntityUpdate instances to add.</param>
     /// <param name="reliableEntityUpdateList">An enumerable of ReliableEntityUpdate instances to add.</param>
     /// <param name="sceneHost">Whether the player is the scene host.</param>
     public void AddPlayerAlreadyInSceneData(
+        ushort scene,
         IEnumerable<ClientPlayerEnterScene> playerEnterSceneList,
         IEnumerable<EntitySpawn> entitySpawnList = null,
         IEnumerable<EntityUpdate> entityUpdateList = null,
@@ -197,6 +199,7 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     ) {
         lock (Lock) {
             var alreadyInScene = new ClientPlayerAlreadyInScene {
+                Scene = scene,
                 SceneHost = sceneHost
             };
             alreadyInScene.PlayerEnterSceneList.AddRange(playerEnterSceneList);
@@ -307,9 +310,10 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// Set entity spawn data for an entity that spawned.
     /// </summary>
     /// <param name="id">The ID of the entity.</param>
+    /// <param name="scene">The tag of the scene that the entity belongs to.</param>
     /// <param name="spawningType">The type of the entity that spawned the new entity.</param>
     /// <param name="spawnedType">The type of the entity that was spawned.</param>
-    public void SetEntitySpawn(ushort id, EntityType spawningType, EntityType spawnedType) {
+    public void SetEntitySpawn(ushort id, ushort scene, EntityType spawningType, EntityType spawnedType) {
         lock (Lock) {
             PacketDataCollection<EntitySpawn> entitySpawnCollection;
 
@@ -322,6 +326,7 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
             
             entitySpawnCollection.DataInstances.Add(new EntitySpawn {
                 Id = id,
+                Scene = scene,
                 SpawningType = spawningType,
                 SpawnedType = spawnedType
             });
@@ -332,10 +337,11 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// Find or create an entity update instance in the current packet.
     /// </summary>
     /// <param name="entityId">The ID of the entity.</param>
+    /// <param name="scene">The tag of the scene that the entity belongs to.</param>
     /// <typeparam name="T">The type of the entity update. Either <see cref="EntityUpdate"/> or
     /// <see cref="ReliableEntityUpdate"/>.</typeparam>
     /// <returns>An instance of the entity update in the packet.</returns>
-    private T FindOrCreateEntityUpdate<T>(ushort entityId) where T : BaseEntityUpdate, new() {
+    private T FindOrCreateEntityUpdate<T>(ushort entityId, ushort scene) where T : BaseEntityUpdate, new() {
         var entityUpdate = default(T);
         PacketDataCollection<T> entityUpdateCollection;
         
@@ -352,7 +358,7 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
             entityUpdateCollection = (PacketDataCollection<T>) packetData;
             foreach (var existingPacketData in entityUpdateCollection.DataInstances) {
                 var existingEntityUpdate = (T) existingPacketData;
-                if (existingEntityUpdate.Id == entityId) {
+                if (existingEntityUpdate.Id == entityId && existingEntityUpdate.Scene == scene) {
                     entityUpdate = existingEntityUpdate;
                     break;
                 }
@@ -367,11 +373,13 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
         if (entityUpdate == null) {
             if (typeof(T) == typeof(EntityUpdate)) {
                 entityUpdate = (T) (object) new EntityUpdate {
-                    Id = entityId
+                    Id = entityId,
+                    Scene = scene
                 };
             } else {
                 entityUpdate = (T) (object) new ReliableEntityUpdate {
-                    Id = entityId
+                    Id = entityId,
+                    Scene = scene
                 };
             }
 
@@ -386,10 +394,11 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// Update an entity's position in the packet.
     /// </summary>
     /// <param name="entityId">The ID of the entity.</param>
+    /// <param name="scene">The tag of the scene that the entity belongs to.</param>
     /// <param name="position">The position of the entity.</param>
-    public void UpdateEntityPosition(ushort entityId, Vector2 position) {
+    public void UpdateEntityPosition(ushort entityId, ushort scene, Vector2 position) {
         lock (Lock) {
-            var entityUpdate = FindOrCreateEntityUpdate<EntityUpdate>(entityId);
+            var entityUpdate = FindOrCreateEntityUpdate<EntityUpdate>(entityId, scene);
 
             entityUpdate.UpdateTypes.Add(EntityUpdateType.Position);
             entityUpdate.Position = position;
@@ -400,10 +409,11 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// Update an entity's scale in the packet.
     /// </summary>
     /// <param name="entityId">The ID of the entity.</param>
+    /// <param name="scene">The tag of the scene that the entity belongs to.</param>
     /// <param name="scale">The scale data of the entity.</param>
-    public void UpdateEntityScale(ushort entityId, EntityUpdate.ScaleData scale) {
+    public void UpdateEntityScale(ushort entityId, ushort scene, EntityUpdate.ScaleData scale) {
         lock (Lock) {
-            var entityUpdate = FindOrCreateEntityUpdate<EntityUpdate>(entityId);
+            var entityUpdate = FindOrCreateEntityUpdate<EntityUpdate>(entityId, scene);
 
             entityUpdate.UpdateTypes.Add(EntityUpdateType.Scale);
             entityUpdate.Scale = scale;
@@ -414,11 +424,12 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// Update an entity's animation in the packet.
     /// </summary>
     /// <param name="entityId">The ID of the entity.</param>
+    /// <param name="scene">The tag of the scene that the entity belongs to.</param>
     /// <param name="animationId">The animation ID of the entity.</param>
     /// <param name="animationWrapMode">The wrap mode of the animation of the entity.</param>
-    public void UpdateEntityAnimation(ushort entityId, byte animationId, byte animationWrapMode) {
+    public void UpdateEntityAnimation(ushort entityId, ushort scene, byte animationId, byte animationWrapMode) {
         lock (Lock) {
-            var entityUpdate = FindOrCreateEntityUpdate<EntityUpdate>(entityId);
+            var entityUpdate = FindOrCreateEntityUpdate<EntityUpdate>(entityId, scene);
 
             entityUpdate.UpdateTypes.Add(EntityUpdateType.Animation);
             entityUpdate.AnimationId = animationId;
@@ -430,10 +441,11 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// Update whether an entity is active or not.
     /// </summary>
     /// <param name="entityId">The ID of the entity.</param>
+    /// <param name="scene">The tag of the scene that the entity belongs to.</param>
     /// <param name="isActive">Whether the entity is active or not.</param>
-    public void UpdateEntityIsActive(ushort entityId, bool isActive) {
+    public void UpdateEntityIsActive(ushort entityId, ushort scene, bool isActive) {
         lock (Lock) {
-            var entityUpdate = FindOrCreateEntityUpdate<ReliableEntityUpdate>(entityId);
+            var entityUpdate = FindOrCreateEntityUpdate<ReliableEntityUpdate>(entityId, scene);
 
             entityUpdate.UpdateTypes.Add(EntityUpdateType.Active);
             entityUpdate.IsActive = isActive;
@@ -444,10 +456,11 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// Add data to an entity's update in the current packet.
     /// </summary>
     /// <param name="entityId">The ID of the entity.</param>
+    /// <param name="scene">The tag of the scene that the entity belongs to.</param>
     /// <param name="data">The list of entity network data to add.</param>
-    public void AddEntityData(ushort entityId, List<EntityNetworkData> data) {
+    public void AddEntityData(ushort entityId, ushort scene, List<EntityNetworkData> data) {
         lock (Lock) {
-            var entityUpdate = FindOrCreateEntityUpdate<ReliableEntityUpdate>(entityId);
+            var entityUpdate = FindOrCreateEntityUpdate<ReliableEntityUpdate>(entityId, scene);
 
             entityUpdate.UpdateTypes.Add(EntityUpdateType.Data);
             entityUpdate.GenericData.AddRange(data);
@@ -458,11 +471,12 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// Add host entity FSM data to the current packet.
     /// </summary>
     /// <param name="entityId">The ID of the entity.</param>
+    /// <param name="scene">The tag of the scene that the entity belongs to.</param>
     /// <param name="fsmIndex">The index of the FSM of the entity.</param>
     /// <param name="data">The host FSM data to add.</param>
-    public void AddEntityHostFsmData(ushort entityId, byte fsmIndex, EntityHostFsmData data) {
+    public void AddEntityHostFsmData(ushort entityId, ushort scene, byte fsmIndex, EntityHostFsmData data) {
         lock (Lock) {
-            var entityUpdate = FindOrCreateEntityUpdate<ReliableEntityUpdate>(entityId);
+            var entityUpdate = FindOrCreateEntityUpdate<ReliableEntityUpdate>(entityId, scene);
 
             entityUpdate.UpdateTypes.Add(EntityUpdateType.HostFsm);
 
@@ -628,6 +642,25 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
             }
 
             collection.DataInstances.Add(roomEvent);
+        }
+    }
+
+    /// <summary>
+    /// Add where a player is in a pantheon to the current packet.
+    /// </summary>
+    /// <param name="progress">The progress of the player.</param>
+    public void AddPantheonProgress(PantheonProgress progress) {
+        lock (Lock) {
+            PacketDataCollection<PantheonProgress> collection;
+
+            if (CurrentUpdatePacket.TryGetSendingPacketData(ClientUpdatePacketId.PantheonProgress, out var packetData)) {
+                collection = (PacketDataCollection<PantheonProgress>) packetData;
+            } else {
+                collection = new PacketDataCollection<PantheonProgress>();
+                CurrentUpdatePacket.SetSendingPacketData(ClientUpdatePacketId.PantheonProgress, collection);
+            }
+
+            collection.DataInstances.Add(progress);
         }
     }
 

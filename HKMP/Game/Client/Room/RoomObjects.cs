@@ -317,7 +317,7 @@ internal class RoomObjects {
 
                 break;
             case JellyEgg egg:
-                if (egg.circleCollider.enabled) {
+                if (Get<CircleCollider2D>(egg, "circleCollider").enabled) {
                     Call(egg, "Burst");
                 }
 
