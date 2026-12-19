@@ -39,12 +39,12 @@ internal class SkinDownload {
     /// <summary>
     /// When each piece that is on its way was asked for, and its place in the order of the requests.
     /// </summary>
-    private readonly Dictionary<ushort, (long Time, int Number)> _open = new();
+    private readonly Dictionary<int, (long Time, int Number)> _open = new();
 
     /// <summary>
     /// The lost pieces that have to be asked for again.
     /// </summary>
-    private readonly Queue<ushort> _lost = new();
+    private readonly Queue<int> _lost = new();
 
     /// <summary>
     /// Which pieces arrived, or null if the size is not known yet.
@@ -101,8 +101,8 @@ internal class SkinDownload {
     /// </summary>
     /// <param name="time">The current time in milliseconds.</param>
     /// <returns>The indices of the pieces, which can be none.</returns>
-    public List<ushort> GetRequests(long time) {
-        var requests = new List<ushort>();
+    public List<int> GetRequests(long time) {
+        var requests = new List<int>();
 
         if (_received == null) {
             if (time - _lastFirstRequest >= FirstTimeout) {
@@ -116,11 +116,11 @@ internal class SkinDownload {
         SetLost(request => time - request.Time > Timeout);
 
         while (_open.Count < Window && requests.Count < SkinRequest.MaxIndices) {
-            ushort index;
+            int index;
             if (_lost.Count > 0) {
                 index = _lost.Dequeue();
             } else if (_next < _received.Length) {
-                index = (ushort) _next++;
+                index = _next++;
             } else {
                 break;
             }
@@ -176,8 +176,8 @@ internal class SkinDownload {
     /// Get a piece that arrived, for sending it on to someone else.
     /// </summary>
     /// <returns>The piece, or null if it did not arrive yet.</returns>
-    public SkinChunk GetChunk(ushort index) =>
-        _received != null && index < _received.Length && _received[index] ? GetChunk(Data, Tag, index) : null;
+    public SkinChunk GetChunk(int index) =>
+        _received != null && index >= 0 && index < _received.Length && _received[index] ? GetChunk(Data, Tag, index) : null;
 
     /// <summary>
     /// Get a piece of a whole skin.
@@ -186,7 +186,7 @@ internal class SkinDownload {
     /// <param name="tag">The start of the hash.</param>
     /// <param name="index">The index of the piece.</param>
     /// <returns>The piece, or null if there is no piece with the index.</returns>
-    public static SkinChunk GetChunk(byte[] data, ulong tag, ushort index) {
+    public static SkinChunk GetChunk(byte[] data, ulong tag, int index) {
         var length = GetChunkLength(data.Length, index);
         if (length <= 0) {
             return null;
@@ -200,7 +200,8 @@ internal class SkinDownload {
     /// <summary>
     /// Get the number of bytes of a piece, which is zero or negative if a skin of the given size does not have the piece.
     /// </summary>
-    private static int GetChunkLength(int size, ushort index) => System.Math.Min(ChunkSize, size - index * ChunkSize);
+    private static int GetChunkLength(int size, int index) =>
+        index < 0 ? 0 : (int) System.Math.Min(ChunkSize, size - (long) index * ChunkSize);
 
     /// <summary>
     /// Ask again for the pieces whose request matches the given condition.

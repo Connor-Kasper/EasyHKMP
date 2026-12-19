@@ -82,6 +82,22 @@ internal class SaveManager {
     private readonly List<FieldInfo> _playerDataCompoundSyncFields;
 
     /// <summary>
+    /// The time in seconds between looking for changes of PlayerData. There are so many values that doing it with
+    /// every frame would take longer than anything else that the mod does.
+    /// </summary>
+    private const float CheckInterval = 0.05f;
+
+    /// <summary>
+    /// The time from which to look for changes again.
+    /// </summary>
+    private float _nextCheckTime;
+
+    /// <summary>
+    /// The number of the frame in which we last looked for changes.
+    /// </summary>
+    private int _lastCheckFrame;
+
+    /// <summary>
     /// PlayerData instance that contains the last values of the currently used PlayerData for comparison checking.
     /// </summary>
     private PlayerData _lastPlayerData;
@@ -185,9 +201,8 @@ internal class SaveManager {
     public void RegisterHooks() {
         UnityEngine.SceneManagement.SceneManager.activeSceneChanged += OnSceneChanged;
 
-        MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdatePlayerData;
+        MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
         MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdatePersistents;
-        MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdateCompounds;
 
         _receivedBools.Clear();
         _receivedGeoRocks.Clear();
@@ -205,14 +220,33 @@ internal class SaveManager {
     public void DeregisterHooks() {
         UnityEngine.SceneManagement.SceneManager.activeSceneChanged -= OnSceneChanged;
 
-        MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdatePlayerData;
+        MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdate;
         MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdatePersistents;
-        MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdateCompounds;
 
         On.SceneData.SaveMyState_PersistentBoolData -= OnSaveBool;
         On.SceneData.SaveMyState_GeoRockData -= OnSaveGeoRock;
         On.HealthManager.Die -= OnEnemyDie;
         On.GameManager.ResetSemiPersistentItems -= OnResetItems;
+    }
+
+    /// <summary>
+    /// Look for changes of PlayerData every few frames.
+    /// </summary>
+    private void OnUpdate() {
+        if (Time.unscaledTime >= _nextCheckTime) {
+            CheckChanges();
+        }
+    }
+
+    /// <summary>
+    /// Send the changes of PlayerData since the last time.
+    /// </summary>
+    private void CheckChanges() {
+        _nextCheckTime = Time.unscaledTime + CheckInterval;
+        _lastCheckFrame = Time.frameCount;
+
+        OnUpdatePlayerData();
+        OnUpdateCompounds();
     }
 
     /// <summary>
@@ -954,11 +988,16 @@ internal class SaveManager {
             return;
         }
 
+        // Our own changes since the last time would be overwritten without being sent
+        if (_lastCheckFrame != Time.frameCount) {
+            CheckChanges();
+        }
+
         UpdateSaveWithData(index, value, true);
     }
 
     /// <summary>
-    /// Send the changes of PlayerData now instead of with the next frame.
+    /// Send the changes of PlayerData now instead of a few frames later.
     /// </summary>
     public void SendPlayerData() => OnUpdatePlayerData();
 

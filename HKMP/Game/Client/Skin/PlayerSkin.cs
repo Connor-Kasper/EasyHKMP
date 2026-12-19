@@ -22,6 +22,16 @@ internal class PlayerSkin {
     public bool IsLoading { get; set; }
 
     /// <summary>
+    /// The drawings of the textures of a built-in skin. They can continue after the skin is loaded.
+    /// </summary>
+    public SkinDrawing[] Drawings { get; set; } = [];
+
+    /// <summary>
+    /// Whether the memory was freed.
+    /// </summary>
+    public bool IsDestroyed { get; private set; }
+
+    /// <summary>
     /// The time at which the skin was used last.
     /// </summary>
     public float LastUse { get; set; }
@@ -30,6 +40,11 @@ internal class PlayerSkin {
     /// Free the memory of the textures.
     /// </summary>
     public void Destroy() {
+        IsDestroyed = true;
+        foreach (var drawing in Drawings) {
+            drawing.Destroy();
+        }
+
         Object.Destroy(KnightTexture);
         Object.Destroy(SprintTexture);
     }

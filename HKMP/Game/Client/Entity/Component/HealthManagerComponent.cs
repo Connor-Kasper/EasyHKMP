@@ -155,29 +155,21 @@ internal class HealthManagerComponent : EntityComponent {
             SendData(healthData);
         }
 
+        var newInvincible = _healthManager.Host.IsInvincible;
+        var newInvincibleFromDir = _healthManager.Host.InvincibleFromDirection;
+        if (newInvincible == _lastInvincible && newInvincibleFromDir == _lastInvincibleFromDirection) {
+            return;
+        }
+
+        _lastInvincible = newInvincible;
+        _lastInvincibleFromDirection = newInvincibleFromDir;
+
         var data = new EntityNetworkData {
             Type = EntityComponentType.Invincibility
         };
-
-        var shouldSend = false;
-        
-        var newInvincible = _healthManager.Host.IsInvincible;
-        if (newInvincible != _lastInvincible) {
-            _lastInvincible = newInvincible;
-            shouldSend = true;
-        }
         data.Packet.Write(newInvincible);
-
-        var newInvincibleFromDir = _healthManager.Host.InvincibleFromDirection;
-        if (newInvincibleFromDir != _lastInvincibleFromDirection) {
-            _lastInvincibleFromDirection = newInvincibleFromDir;
-            shouldSend = true;
-        }
         data.Packet.Write((byte) newInvincibleFromDir);
-
-        if (shouldSend) {
-            SendData(data);
-        }
+        SendData(data);
     }
     
     /// <inheritdoc />

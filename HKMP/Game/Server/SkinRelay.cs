@@ -19,7 +19,7 @@ internal class SkinRelay {
     /// <summary>
     /// The largest number of bytes of all skins together. If there are more, players don't see the other skins.
     /// </summary>
-    private const long MaxTotalSize = 128 * 1024 * 1024;
+    private const long MaxTotalSize = 192 * 1024 * 1024;
 
     /// <summary>
     /// A skin that the server has or is getting.
@@ -109,7 +109,8 @@ internal class SkinRelay {
         (ushort Id, SkinRequest Request)? ownRequest;
         lock (_lock) {
             if (!_skins.TryGetValue(request.Hash, out var skin)) {
-                if (_skins.Values.Sum(other => (long) (other.Download.Data?.Length ?? 0)) > MaxTotalSize) {
+                // A skin whose size is not known yet can be as large as allowed. Whoever needs this one asks again later
+                if (_skins.Values.Sum(other => (long) (other.Download.Data?.Length ?? SkinPackage.MaxSize)) > MaxTotalSize) {
                     return;
                 }
 

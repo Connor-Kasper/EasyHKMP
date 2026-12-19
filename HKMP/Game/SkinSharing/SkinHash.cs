@@ -6,7 +6,7 @@ namespace Hkmp.Game.SkinSharing;
 
 /// <summary>
 /// The hash of the files of a skin, which is the same for every player. The ID of a skin is not, because every game numbers
-/// its own skins. Kept as lower case hexadecimal text, or null for the default skin or one that can't be shared.
+/// its own skins. Kept as lower case hexadecimal text, or null for the default skin or one that can't be read.
 /// </summary>
 internal static class SkinHash {
     /// <summary>
@@ -35,6 +35,22 @@ internal static class SkinHash {
 
         return true;
     }
+
+    /// <summary>
+    /// The start of the hash of a skin that can't be sent. Others only see it if they have the same files.
+    /// </summary>
+    private const string NotSentStart = "00000000";
+
+    /// <summary>
+    /// Get the hash for a skin that can't be sent.
+    /// </summary>
+    /// <param name="hash">The hash of its files.</param>
+    public static string ToNotSent(string hash) => NotSentStart + hash.Substring(NotSentStart.Length);
+
+    /// <summary>
+    /// Whether the skin with the given hash can be sent to other players.
+    /// </summary>
+    public static bool CanBeSent(string hash) => !hash.StartsWith(NotSentStart, StringComparison.Ordinal);
 
     /// <summary>
     /// The start of a hash as a number, with which messages tell skins apart.

@@ -179,11 +179,19 @@ internal class SkinPreviews {
     private IEnumerator LoadPreviews() {
         while (GetNext() is { } files) {
             if (files.IsBuiltIn) {
-                _previews[files] = new Preview {
-                    Sheet = _originalSheet ? BuiltInSkins.Create(_originalSheet, _frames.Length, files) : null,
-                    LastUse = Time.realtimeSinceStartup
-                };
-                RemoveOld();
+                Texture2D sheet = null;
+                if (_originalSheet) {
+                    yield return BuiltInSkins.Create(_originalSheet, _frames.Length, files, texture => sheet = texture);
+                }
+
+                // It can be closed in the meantime
+                if (_shownSkins.Count > 0 && !_previews.ContainsKey(files)) {
+                    _previews[files] = new Preview { Sheet = sheet, LastUse = Time.realtimeSinceStartup };
+                    RemoveOld();
+                } else {
+                    Object.Destroy(sheet);
+                }
+
                 yield return null;
                 continue;
             }
@@ -204,6 +212,11 @@ internal class SkinPreviews {
                     LastUse = Time.realtimeSinceStartup
                 };
                 RemoveOld();
+
+                // The player looks at this one, so they can choose it next
+                if (ownTexture && _shownSkins[0] == files && _skinManager.Preload(files, ownTexture)) {
+                    ownTexture = null;
+                }
             }
 
             Object.Destroy(ownTexture);

@@ -741,16 +741,19 @@ internal class Entity {
             var fsm = _fsms.Host[fsmIndex];
             var snapshot = _fsmSnapshots[fsmIndex];
 
-            var data = new EntityHostFsmData();
+            // Only created for a change, because this is done for every enemy with every frame
+            EntityHostFsmData data = null;
 
             var lastStateName = snapshot.CurrentState;
-            if (fsm.ActiveStateName != lastStateName) {
-                snapshot.CurrentState = fsm.ActiveStateName;
+            var stateName = fsm.ActiveStateName;
+            if (stateName != lastStateName) {
+                snapshot.CurrentState = stateName;
 
+                data = new EntityHostFsmData();
                 data.Types.Add(EntityHostFsmData.Type.State);
                 data.CurrentState = (byte) Array.IndexOf(fsm.FsmStates, fsm.Fsm.ActiveState);
                 
-                Logger.Debug($"Entity ({Id}, {Type}) host changed states: {lastStateName}, {fsm.ActiveStateName}");
+                Logger.Debug($"Entity ({Id}, {Type}) host changed states: {lastStateName}, {stateName}");
             }
 
             // Define a method that allows generalization of checking for changes in all FSM variables
@@ -759,7 +762,7 @@ internal class Entity {
                 TBase[] snapshotArray,
                 Func<TVar, TBase> fsmVarValue,
                 EntityHostFsmData.Type type,
-                Dictionary<byte, TData> dataDict
+                Func<EntityHostFsmData, Dictionary<byte, TData>> getDataDict
             ) {
                 for (byte i = 0; i < fsmVars.Length; i++) {
                     var fsmVar = fsmVars[i];
@@ -771,11 +774,13 @@ internal class Entity {
                     }
 
                     var value = fsmVarValue.Invoke(fsmVar);
-                    if (!value.Equals(snapshotVar)) {
+                    if (value != null && !EqualityComparer<TBase>.Default.Equals(value, snapshotVar)) {
                         // Update the value in the snapshot since it changed
                         snapshotArray[i] = value;
 
+                        data ??= new EntityHostFsmData();
                         data.Types.Add(type);
+                        var dataDict = getDataDict.Invoke(data);
                         // Some funky casting here to make sure we can use this method with Vector2 and Vector3
                         // Since there is a mismatch between our Hkmp.Math.Vector2 and Unity's Vector2
                         // But our types have explicit converters, so casting is possible
@@ -795,45 +800,45 @@ internal class Entity {
                 snapshot.Floats,
                 fsmFloat => fsmFloat.Value,
                 EntityHostFsmData.Type.Floats,
-                data.Floats
+                hostData => hostData.Floats
             );
             CondAddData(
                 fsm.FsmVariables.IntVariables, 
                 snapshot.Ints,
                 fsmInt => fsmInt.Value,
                 EntityHostFsmData.Type.Ints,
-                data.Ints
+                hostData => hostData.Ints
             );
             CondAddData(
                 fsm.FsmVariables.BoolVariables, 
                 snapshot.Bools,
                 fsmBool => fsmBool.Value,
                 EntityHostFsmData.Type.Bools,
-                data.Bools
+                hostData => hostData.Bools
             );
             CondAddData(
                 fsm.FsmVariables.StringVariables, 
                 snapshot.Strings,
                 fsmString => fsmString.Value,
                 EntityHostFsmData.Type.Strings,
-                data.Strings
+                hostData => hostData.Strings
             );
             CondAddData(
                 fsm.FsmVariables.Vector2Variables, 
                 snapshot.Vector2s,
                 fsmVec2 => fsmVec2.Value,
                 EntityHostFsmData.Type.Vector2s,
-                data.Vec2s
+                hostData => hostData.Vec2s
             );
             CondAddData(
                 fsm.FsmVariables.Vector3Variables, 
                 snapshot.Vector3s,
                 fsmVec3 => fsmVec3.Value,
                 EntityHostFsmData.Type.Vector3s,
-                data.Vec3s
+                hostData => hostData.Vec3s
             );
 
-            if (data.Types.Count > 0) {
+            if (data != null) {
                 _netClient.UpdateManager.AddEntityHostFsmData(Id, Scene, fsmIndex, data);
             }
         }

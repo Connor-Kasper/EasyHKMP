@@ -12,7 +12,7 @@ internal class SkinPackage {
     /// <summary>
     /// The largest size in bytes. Skins are usually 3 to 6 MB.
     /// </summary>
-    public const int MaxSize = 16 * 1024 * 1024;
+    public const int MaxSize = 64 * 1024 * 1024;
 
     /// <summary>
     /// The size of the length at the start.

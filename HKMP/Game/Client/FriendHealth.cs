@@ -27,6 +27,11 @@ internal enum HealthDisplay {
 /// Shows the masks of the other players above their heads and in a list, and tells them how many we have.
 /// </summary>
 internal class FriendHealth {
+    /// <summary>
+    /// The time in seconds between updates of what is shown.
+    /// </summary>
+    private const float ShowInterval = 0.1f;
+
     private readonly NetClient _netClient;
     private readonly ServerSettings _serverSettings;
     private readonly ModSettings _modSettings;
@@ -51,6 +56,11 @@ internal class FriendHealth {
     /// The number of the last message. It goes on if the rule is turned off in between.
     /// </summary>
     private int _number;
+
+    /// <summary>
+    /// The time from which what is shown is updated again.
+    /// </summary>
+    private float _nextShowTime;
 
     public FriendHealth(
         NetClient netClient,
@@ -105,6 +115,7 @@ internal class FriendHealth {
     public void OnHealth(PlayerHealth health) {
         if (!_others.TryGetValue(health.Id, out var known) || known.Number < health.Number) {
             _others[health.Id] = health;
+            _nextShowTime = 0f;
         }
     }
 
@@ -135,6 +146,12 @@ internal class FriendHealth {
 
         SendOwnHealth();
 
+        if (Time.unscaledTime < _nextShowTime) {
+            return;
+        }
+
+        _nextShowTime = Time.unscaledTime + ShowInterval;
+
         var display = _modSettings.HealthDisplay;
         UpdateRows(display is HealthDisplay.AboveHeads or HealthDisplay.Both);
 
@@ -153,7 +170,17 @@ internal class FriendHealth {
     /// </summary>
     private void SendOwnHealth() {
         var data = PlayerData.instance;
-        if (!HeroController.SilentInstance || data == null) {
+        if (data == null) {
+            return;
+        }
+
+        // The rest takes longer, and the number of masks in total hardly ever changes
+        if (_own != null && Time.unscaledTime < _nextShowTime &&
+            _own.Health == ToByte(data.health) && _own.Lifeblood == ToByte(data.healthBlue)) {
+            return;
+        }
+
+        if (!HeroController.SilentInstance) {
             return;
         }
 

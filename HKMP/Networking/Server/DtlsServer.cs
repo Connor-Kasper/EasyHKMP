@@ -340,7 +340,7 @@ internal class DtlsServer {
             int numReceived;
 
             try {
-                numReceived = dtlsTransport.Receive(buffer, 0, dtlsTransport.GetReceiveLimit(), 5);
+                numReceived = dtlsTransport.Receive(buffer, 0, buffer.Length, UdpDatagramTransport.MaxReceiveWait);
             } catch (TlsFatalAlert alert) {
                 Logger.Debug($"DtlsServerClient receive call TLS fatal alert: {alert.Message}");
                 continue;

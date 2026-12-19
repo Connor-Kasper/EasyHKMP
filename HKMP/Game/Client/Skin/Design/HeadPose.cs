@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -13,6 +14,11 @@ internal class HeadPose {
     /// The radius in pixels that is removed from white shapes to find the head, which is more than half of a horn.
     /// </summary>
     private const int HornRadius = 8;
+
+    /// <summary>
+    /// The radius in pixels of the upper corners of the head.
+    /// </summary>
+    private const float CornerRadius = 10f;
 
     /// <summary>
     /// The normal size of the head, as the radius in pixels of a circle with the same area.
@@ -83,6 +89,68 @@ internal class HeadPose {
     /// The number of pixels. The arrays can be longer.
     /// </summary>
     private int _size;
+
+    /// <summary>
+    /// The poses that were found, or null for pictures without a head. To find one takes longer than to draw a skin on it, and
+    /// it is the same for all skins.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, HeadPose> Known = new();
+
+    /// <summary>
+    /// The arrays of a known pose, with one bit of each byte for each array.
+    /// </summary>
+    private byte[] _packed;
+
+    /// <summary>
+    /// Find the head, or remember where it was. The pose can be used until this is called again on the same thread.
+    /// </summary>
+    /// <param name="frame">The picture.</param>
+    /// <param name="key">A text that only this picture has.</param>
+    /// <returns>The pose, or null if there is no head in this picture.</returns>
+    public static HeadPose Find(SkinFrame frame, string key) {
+        if (!Known.TryGetValue(key, out var known)) {
+            var pose = Find(frame);
+            Known[key] = pose?.Pack();
+            return pose;
+        }
+
+        Scratch.Reset();
+        return known?.Unpack();
+    }
+
+    /// <summary>
+    /// Get a copy that needs little memory.
+    /// </summary>
+    private HeadPose Pack() {
+        var packed = new byte[(_size + 1) / 2];
+        for (var i = 0; i < _size; i++) {
+            var value = (Head[i] ? 1 : 0) | (Horns[i] ? 2 : 0) | (Eyes[i] ? 4 : 0);
+            packed[i / 2] |= (byte) (i % 2 == 0 ? value : value << 4);
+        }
+
+        var pose = (HeadPose) MemberwiseClone();
+        pose.Head = pose.Horns = pose.Eyes = null;
+        pose._packed = packed;
+        return pose;
+    }
+
+    /// <summary>
+    /// Get a copy that can be used for drawing.
+    /// </summary>
+    private HeadPose Unpack() {
+        var pose = (HeadPose) MemberwiseClone();
+        pose.Head = Scratch.GetFlags(_size);
+        pose.Horns = Scratch.GetFlags(_size);
+        pose.Eyes = Scratch.GetFlags(_size);
+        for (var i = 0; i < _size; i++) {
+            var value = i % 2 == 0 ? _packed[i / 2] : _packed[i / 2] >> 4;
+            pose.Head[i] = (value & 1) != 0;
+            pose.Horns[i] = (value & 2) != 0;
+            pose.Eyes[i] = (value & 4) != 0;
+        }
+
+        return pose;
+    }
 
     /// <summary>
     /// Find the head. The pose can be used until this is called again on the same thread.
@@ -249,6 +317,8 @@ internal class HeadPose {
         pose.FindHorns(white, pixels, width, height);
         pose.FindEyes(pixels, width, height);
         pose.FindTurn(width);
+        pose.AddRest(white, width, height);
+        pose.RoundTop(width, height);
         pose.AddBlurredHorns(pixels, width, height);
         return pose;
     }
@@ -276,6 +346,58 @@ internal class HeadPose {
 
         Head = FillConvex(GetLargest(all, width, height), width, height);
         Measure(width);
+    }
+
+    /// <summary>
+    /// Add the small parts of the head that the line of a horn separates from the rest of it. The middle and the size stay the
+    /// same, so nothing else moves.
+    /// </summary>
+    private void AddRest(bool[] white, int width, int height) {
+        var toHead = GetDistance(Head, width, height, false);
+        var rest = Scratch.GetFlags(_size);
+        for (var i = 0; i < _size; i++) {
+            rest[i] = white[i] && !Head[i] && !Horns[i];
+        }
+
+        var all = Scratch.GetFlags(_size);
+        Array.Copy(Head, all, _size);
+        var isFound = false;
+        foreach (var part in GetParts(rest, width, height)) {
+            if (part.Count <= 200 && part.Min(i => toHead[i]) < 4.5f && part.Max(i => toHead[i]) < 9f) {
+                isFound = true;
+                foreach (var i in part) {
+                    all[i] = true;
+                }
+            }
+        }
+
+        if (!isFound) {
+            return;
+        }
+
+        Head = FillConvex(all, width, height);
+        for (var i = 0; i < _size; i++) {
+            Horns[i] &= !Head[i];
+        }
+    }
+
+    /// <summary>
+    /// Round the upper corners of the head. What sticks out there is the base of a horn.
+    /// </summary>
+    private void RoundTop(int width, int height) {
+        var depth = GetDistance(Head, width, height, true);
+        var inner = Scratch.GetFlags(_size);
+        for (var i = 0; i < _size; i++) {
+            inner[i] = depth[i] > CornerRadius;
+        }
+
+        var toInner = GetDistance(inner, width, height, false);
+        for (var i = 0; i < _size; i++) {
+            if (Head[i] && toInner[i] > CornerRadius + 0.5f && !Eyes[i] && GetUp(i, width) > 0.35f) {
+                Head[i] = false;
+                Horns[i] = true;
+            }
+        }
     }
 
     private static bool IsNextTo(bool[] shape, int i, int width, int height) {

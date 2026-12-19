@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using UnityEngine;
 using Logger = Hkmp.Logging.Logger;
@@ -37,6 +38,16 @@ internal static class SkinLoader {
     private const string IdFileName = "id.txt";
 
     /// <summary>
+    /// The largest size in bytes of an image in a zip file. The images of skins are much smaller.
+    /// </summary>
+    private const int MaxImageSize = 128 * 1024 * 1024;
+
+    /// <summary>
+    /// The most skins that are taken from one zip file.
+    /// </summary>
+    private const int MaxSkinsPerArchive = 100;
+
+    /// <summary>
     /// The full path of the HKMP mod folder.
     /// </summary>
     public static string ModFolderPath { get; } = Path.Combine(GetModsFolder(), ModFolderName);
@@ -57,6 +68,7 @@ internal static class SkinLoader {
 
         try {
             Directory.CreateDirectory(SkinFolderPath);
+            ImportArchives(problems);
 
             foreach (var path in Directory.GetDirectories(SkinFolderPath)) {
                 AddSkins(path, skins, problems);
@@ -90,6 +102,126 @@ internal static class SkinLoader {
         Directory.CreateDirectory(SkinFolderPath);
         Application.OpenURL(new Uri(SkinFolderPath).AbsoluteUri);
     }
+
+    /// <summary>
+    /// Unpack the zip files in the Skins folder, so players can put a download in there as it is.
+    /// </summary>
+    private static void ImportArchives(List<string> problems) {
+        foreach (var path in Directory.GetFiles(SkinFolderPath)) {
+            var fileName = Path.GetFileName(path);
+            var extension = Path.GetExtension(path).ToLowerInvariant();
+            var folder = Path.Combine(SkinFolderPath, Path.GetFileNameWithoutExtension(path).Trim().TrimEnd('.'));
+
+            // It was already unpacked
+            if (Directory.Exists(folder)) {
+                continue;
+            }
+
+            if (extension is ".rar" or ".7z") {
+                problems.Add($"Unpack '{fileName}' first, only zip files are unpacked here");
+            } else if (extension == ".zip") {
+                try {
+                    if (ImportArchive(path, folder)) {
+                        Logger.Info($"Unpacked the skins in '{fileName}'");
+                    } else {
+                        problems.Add($"'{fileName}' has no Knight.png, so it can't be used");
+                    }
+                } catch (Exception e) {
+                    Logger.Warn($"Could not unpack '{fileName}':\n{e}");
+                    problems.Add($"'{fileName}' can't be unpacked");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Copy the images of the skins in a zip file to a new folder. All other files are ignored.
+    /// </summary>
+    /// <returns>Whether there was a skin.</returns>
+    private static bool ImportArchive(string path, string folder) {
+        using var archive = new ZipArchive(File.OpenRead(path), ZipArchiveMode.Read);
+        var images = archive.Entries
+            .Select(entry => (Entry: entry, Path: entry.FullName.Replace('\\', '/')))
+            .Select(image => (
+                image.Entry,
+                Folder: image.Path.Substring(0, image.Path.LastIndexOf('/') + 1).TrimEnd('/'),
+                Name: image.Path.Substring(image.Path.LastIndexOf('/') + 1)
+            ))
+            .ToList();
+
+        var knights = images.Where(image => IsNamed(image.Name, KnightTextureFileName)).Take(MaxSkinsPerArchive).ToList();
+        if (knights.Count == 0) {
+            return false;
+        }
+
+        // The folder only gets its name once it is complete
+        var newFolder = folder + ".new";
+        if (Directory.Exists(newFolder)) {
+            Directory.Delete(newFolder, true);
+        }
+
+        try {
+            foreach (var knight in knights) {
+                var skinFolder = newFolder;
+                if (knights.Count > 1) {
+                    var name = GetFolderName(knight.Folder.Substring(knight.Folder.LastIndexOf('/') + 1));
+                    skinFolder = Path.Combine(newFolder, name);
+                    for (var i = 2; Directory.Exists(skinFolder); i++) {
+                        skinFolder = Path.Combine(newFolder, $"{name} {i}");
+                    }
+                }
+
+                Directory.CreateDirectory(skinFolder);
+                Extract(knight.Entry, Path.Combine(skinFolder, KnightTextureFileName));
+
+                var sprint = images
+                    .FirstOrDefault(image => image.Folder == knight.Folder && IsNamed(image.Name, SprintTextureFileName))
+                    .Entry;
+                if (sprint != null) {
+                    Extract(sprint, Path.Combine(skinFolder, SprintTextureFileName));
+                }
+            }
+
+            Directory.Move(newFolder, folder);
+        } catch {
+            Directory.Delete(newFolder, true);
+            throw;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Get a name for a folder from a name in a zip file, which can have any characters.
+    /// </summary>
+    private static string GetFolderName(string name) {
+        var characters = name.Select(character => Path.GetInvalidFileNameChars().Contains(character) ? '_' : character);
+        var result = new string(characters.ToArray()).Trim().Trim('.');
+        return result.Length == 0 ? "Skin" : result;
+    }
+
+    /// <summary>
+    /// Write a file of a zip file to the given path.
+    /// </summary>
+    private static void Extract(ZipArchiveEntry entry, string path) {
+        using var input = entry.Open();
+        using var output = File.Create(path);
+
+        // The size that the zip file states can be wrong
+        var buffer = new byte[81920];
+        var size = 0L;
+        for (int count; (count = input.Read(buffer, 0, buffer.Length)) > 0;) {
+            size += count;
+            if (size > MaxImageSize) {
+                throw new InvalidDataException($"{entry.Name} is too large");
+            }
+
+            output.Write(buffer, 0, count);
+        }
+    }
+
+    private static bool IsNamed(string fileName, string name) =>
+        string.Equals(fileName, name, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Add the skins in the given folder. Unpacking a download often leaves the skin one folder deeper, and some downloads
@@ -137,7 +269,7 @@ internal static class SkinLoader {
     /// </summary>
     /// <returns>The full path, or null if there is no such file.</returns>
     private static string FindFile(string path, string name) => Directory.GetFiles(path)
-        .FirstOrDefault(file => string.Equals(Path.GetFileName(file), name, StringComparison.OrdinalIgnoreCase));
+        .FirstOrDefault(file => IsNamed(Path.GetFileName(file), name));
 
     /// <summary>
     /// Read the IDs of the skins from their folders, and store new ones for skins that have none.

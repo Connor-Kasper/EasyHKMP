@@ -117,6 +117,21 @@ internal static class SteamNative {
 /// </summary>
 internal sealed class SteamMessageReader {
     /// <summary>
+    /// The time in milliseconds between looking for packets while they are coming in.
+    /// </summary>
+    private const int ActiveWait = 2;
+
+    /// <summary>
+    /// The same time if there was no packet for a while, for example because nobody plays over Steam.
+    /// </summary>
+    private const int IdleWait = 20;
+
+    /// <summary>
+    /// After how many milliseconds without a packet that is the case.
+    /// </summary>
+    private const int IdleTime = 1000;
+
+    /// <summary>
     /// The local channel to read packets from.
     /// </summary>
     private readonly int _channel;
@@ -125,6 +140,17 @@ internal sealed class SteamMessageReader {
     /// Scratch buffer for packets that are larger than the caller's buffer.
     /// </summary>
     private byte[] _scratch = new byte[2048];
+
+    /// <summary>
+    /// The tick count of when the last packet was there.
+    /// </summary>
+    private int _lastPacketTime = System.Environment.TickCount - IdleTime;
+
+    /// <summary>
+    /// How many milliseconds to wait before looking again.
+    /// </summary>
+    public int WaitMillis =>
+        unchecked(System.Environment.TickCount - _lastPacketTime) < IdleTime ? ActiveWait : IdleWait;
 
     public SteamMessageReader(int channel) {
         _channel = channel;
@@ -144,6 +170,8 @@ internal sealed class SteamMessageReader {
         if (!SteamNetworking.IsP2PPacketAvailable(out var size, _channel) || size == 0) {
             return false;
         }
+
+        _lastPacketTime = System.Environment.TickCount;
 
         if (size <= buffer.Length) {
             if (!SteamNetworking.ReadP2PPacket(buffer, (uint) buffer.Length, out var read, out var sender, _channel)) {

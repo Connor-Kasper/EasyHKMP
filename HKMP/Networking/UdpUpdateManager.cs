@@ -123,6 +123,12 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     private readonly Timer _heartBeatTimer;
 
     /// <summary>
+    /// The tick count of when the last packet was received. The timer only looks at it, because starting the timer again for
+    /// every packet takes more work.
+    /// </summary>
+    private volatile int _lastReceiveTime;
+
+    /// <summary>
     /// The last used send rate for the send timer. Used to check whether the interval of the timers needs to be
     /// updated.
     /// </summary>
@@ -146,7 +152,7 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     /// <summary>
     /// Whether this update manager is actually updating and sending packets.
     /// </summary>
-    private bool _isUpdating;
+    private volatile bool _isUpdating;
     
     /// <summary>
     /// The Socket instance to use to send packets.
@@ -220,10 +226,12 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     /// </summary>
     public void StartUpdates() {
         _lastSendRate = CurrentSendRate;
-        _sendTimer.Start();
-        _heartBeatTimer.Start();
-
+        _lastReceiveTime = Environment.TickCount;
         _isUpdating = true;
+
+        _sendTimer.Start();
+        _heartBeatTimer.Interval = ConnectionTimeout;
+        _heartBeatTimer.Start();
     }
 
     /// <summary>
@@ -268,9 +276,8 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
             _remoteSequence = sequence;
         }
 
-        // Reset the heart beat timer, as we have received a packet and the connection is alive
-        _heartBeatTimer.Stop();
-        _heartBeatTimer.Start();
+        // We have received a packet, so the connection is alive
+        _lastReceiveTime = Environment.TickCount;
     }
 
     /// <summary>
@@ -422,7 +429,19 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     /// Callback method for when the heart beat timer elapses. Will invoke the timeout event.
     /// </summary>
     private void OnHeartBeatTimerElapsed(object sender, ElapsedEventArgs elapsedEventArgs) {
-        // The timer has surpassed the connection timeout value, so we call the timeout event
+        if (!_isUpdating) {
+            return;
+        }
+
+        // If something was received in the meantime, look again when that would be too long ago
+        var remaining = ConnectionTimeout - unchecked(Environment.TickCount - _lastReceiveTime);
+        if (remaining > 0) {
+            _heartBeatTimer.Interval = remaining;
+            _heartBeatTimer.Start();
+            return;
+        }
+
+        // Nothing was received for the connection timeout value, so we call the timeout event
         TimeoutEvent?.Invoke();
     }
 

@@ -59,6 +59,11 @@ internal class SkinPicker {
     private static readonly Vector2 EnemyDistance = new(24f, 14f);
 
     /// <summary>
+    /// The time in seconds for which the player has to look at a skin before its files are loaded.
+    /// </summary>
+    private const float PreloadDelay = 0.4f;
+
+    /// <summary>
     /// The longest time in seconds to wait until the player lets go of the buttons of the panel, so the knight does not jump
     /// or attack because of them.
     /// </summary>
@@ -75,6 +80,16 @@ internal class SkinPicker {
     private readonly Func<bool> _areSkinsAllowed;
 
     private readonly SkinPreviews _previews;
+
+    /// <summary>
+    /// The skin that was in the middle of the wheel in the last frame.
+    /// </summary>
+    private InstalledSkin _lastSelectedSkin;
+
+    /// <summary>
+    /// The time since when it is in the middle.
+    /// </summary>
+    private float _selectTime;
     private readonly MenuInput _input = new();
     private readonly ComponentGroup _group;
     private readonly SkinPickerView _view;
@@ -706,8 +721,18 @@ internal class SkinPicker {
 
         var selectedSkin = SelectedSkin;
         var isSelectedFailed = false;
+        if (selectedSkin != _lastSelectedSkin) {
+            _lastSelectedSkin = selectedSkin;
+            _selectTime = Time.unscaledTime;
+        }
+
         if (selectedSkin != null) {
-            _previews.GetSheet(selectedSkin, out isSelectedFailed);
+            var sheet = _previews.GetSheet(selectedSkin, out isSelectedFailed);
+
+            // Loading files takes a moment, so do that while the player still looks at the skin
+            if (sheet && !selectedSkin.Files.IsBuiltIn && Time.unscaledTime - _selectTime > PreloadDelay) {
+                _skinManager.Preload(selectedSkin.Files);
+            }
         }
 
         var details = $"{GetIndex(_position) + 1} of {count}";

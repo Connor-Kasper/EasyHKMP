@@ -9,7 +9,6 @@ using Hkmp.Game.Client.Skin.Design;
 using Hkmp.Game.SkinSharing;
 using UnityEngine;
 using Logger = Hkmp.Logging.Logger;
-using Object = UnityEngine.Object;
 
 namespace Hkmp.Game.Client.Skin;
 
@@ -49,71 +48,13 @@ internal static class BuiltInSkins {
     };
 
     /// <summary>
-    /// Make a texture for a skin. Most of the work is done on other threads.
-    /// </summary>
-    /// <param name="texture">The normal texture.</param>
-    /// <param name="sprites">All pictures in the texture.</param>
-    /// <param name="files">The skin.</param>
-    /// <param name="onCreated">Called with the new texture, unless it could not be made.</param>
-    public static IEnumerator Create(
-        Texture texture,
-        IEnumerable<tk2dSpriteDefinition> sprites,
-        SkinFiles files,
-        Action<Texture2D> onCreated
-    ) {
-        // Textures of the game can't be read directly
-        var target = RenderTexture.GetTemporary(texture.width, texture.height, 0, RenderTextureFormat.ARGB32);
-        Graphics.Blit(texture, target);
-        var result = new Texture2D(texture.width, texture.height, TextureFormat.RGBA32, false) {
-            wrapMode = TextureWrapMode.Clamp,
-            filterMode = texture.filterMode
-        };
-
-        // In parts, because reading all at once holds up the game
-        const int partHeight = 512;
-        for (var y = 0; y < texture.height; y += partHeight) {
-            var activeTexture = RenderTexture.active;
-            RenderTexture.active = target;
-            result.ReadPixels(new Rect(0f, y, texture.width, Mathf.Min(partHeight, texture.height - y)), 0, y, false);
-            RenderTexture.active = activeTexture;
-            yield return null;
-        }
-
-        RenderTexture.ReleaseTemporary(target);
-
-        var pixels = result.GetRawTextureData();
-        var width = texture.width;
-        var areas = files.Design == null ? null : GetAreas(sprites, texture);
-        var task = Task.Run(() => {
-            if (files.Design == null) {
-                Recolor(pixels, files.Color!.Value);
-            } else {
-                Draw(pixels, width, areas, files.Design);
-            }
-        });
-        while (!task.IsCompleted) {
-            yield return null;
-        }
-
-        if (task.IsFaulted) {
-            Logger.Error($"Could not make a built-in skin:\n{task.Exception}");
-            Object.Destroy(result);
-            yield break;
-        }
-
-        result.LoadRawTextureData(pixels);
-        yield return null;
-        result.Apply(false, true);
-        onCreated.Invoke(result);
-    }
-
-    /// <summary>
-    /// Make a small image of a skin at once.
+    /// Make a small image of a skin. Most of the work is done on another thread.
     /// </summary>
     /// <param name="image">The image of the normal knight, with frames of the same size next to each other.</param>
     /// <param name="frameCount">The number of frames.</param>
     /// <param name="files">The skin.</param>
-    public static Texture2D Create(RenderTexture image, int frameCount, SkinFiles files) {
+    /// <param name="onCreated">Called with the image.</param>
+    public static IEnumerator Create(RenderTexture image, int frameCount, SkinFiles files, Action<Texture2D> onCreated) {
         var result = new Texture2D(image.width, image.height, TextureFormat.RGBA32, false);
         var activeTexture = RenderTexture.active;
         RenderTexture.active = image;
@@ -121,66 +62,46 @@ internal static class BuiltInSkins {
         RenderTexture.active = activeTexture;
 
         var pixels = result.GetRawTextureData();
-        if (files.Design == null) {
-            Recolor(pixels, files.Color!.Value);
-        } else {
-            var width = image.width / frameCount;
-            Draw(
-                pixels,
-                image.width,
-                Enumerable.Range(0, frameCount).Select(i => (
-                    "", new[] { i * width, 0, (i + 1) * width, 0, i * width, image.height }
-                )).ToList(),
-                files.Design
-            );
+        // These can only be read on this thread
+        int imageWidth = image.width, imageHeight = image.height;
+        var width = imageWidth / frameCount;
+        var task = Task.Run(() => {
+            for (var i = 0; i < (files.Design == null ? 1 : frameCount); i++) {
+                int[] corners = [i * width, 0, (i + 1) * width, 0, i * width, imageHeight];
+                Draw("", pixels, imageWidth, corners, files, $"preview {i} {imageWidth}x{imageHeight}");
+            }
+        });
+        while (!task.IsCompleted) {
+            yield return null;
+        }
+
+        if (task.IsFaulted) {
+            Logger.Error($"Could not draw the preview of a built-in skin:\n{task.Exception}");
         }
 
         result.LoadRawTextureData(pixels);
         result.Apply(false, true);
-        return result;
+        onCreated.Invoke(result);
     }
 
     /// <summary>
-    /// Get where the pictures are in their texture, see <see cref="SkinFrame"/>.
+    /// Draw a skin onto a picture.
     /// </summary>
-    private static List<(string Name, int[] Corners)> GetAreas(IEnumerable<tk2dSpriteDefinition> sprites, Texture texture) {
-        var areas = new List<(string Name, int[] Corners)>();
-        var known = new HashSet<string>();
-        foreach (var sprite in sprites) {
-            if (sprite.uvs is not { Length: 4 }) {
-                continue;
-            }
-
-            var corners = new int[6];
-            for (var i = 0; i < 3; i++) {
-                corners[i * 2] = Mathf.RoundToInt(sprite.uvs[i].x * texture.width);
-                corners[i * 2 + 1] = Mathf.RoundToInt(sprite.uvs[i].y * texture.height);
-            }
-
-            // Some pictures are empty and not really in the texture, and some are used more than once
-            var isInside = Enumerable.Range(0, 6).All(i =>
-                corners[i] >= 0 && corners[i] <= (i % 2 == 0 ? texture.width : texture.height)
-            );
-            var isRectangle = corners[0] == corners[2] != (corners[1] == corners[3]) &&
-                              corners[0] == corners[4] != (corners[1] == corners[5]);
-            if (isInside && isRectangle && known.Add(string.Join(",", corners))) {
-                areas.Add((sprite.name ?? "", corners));
-            }
+    /// <param name="name">The name of the sprite.</param>
+    /// <param name="pixels">The pixels of a part of the texture.</param>
+    /// <param name="width">The width of that part.</param>
+    /// <param name="corners">Where the sprite is in that part, see <see cref="SkinFrame"/>.</param>
+    /// <param name="files">The skin.</param>
+    /// <param name="key">A text that only this picture has.</param>
+    public static void Draw(string name, byte[] pixels, int width, int[] corners, SkinFiles files, string key) {
+        if (files.Design == null) {
+            Recolor(pixels, files.Color!.Value);
+            return;
         }
 
-        return areas;
-    }
-
-    /// <summary>
-    /// Draw a design onto all pictures in a texture.
-    /// </summary>
-    private static void Draw(byte[] pixels, int width, List<(string Name, int[] Corners)> areas, SkinDesign design) {
-        // The game needs the other processors
-        Parallel.ForEach(areas, new ParallelOptions { MaxDegreeOfParallelism = 2 }, area => {
-            var frame = new SkinFrame(area.Name, pixels, width, area.Corners);
-            SkinArtist.Draw(frame, HeadPose.Find(frame), design);
-            frame.Write(pixels);
-        });
+        var frame = new SkinFrame(name, pixels, width, corners);
+        SkinArtist.Draw(frame, HeadPose.Find(frame, key), files.Design);
+        frame.Write(pixels);
     }
 
     /// <summary>

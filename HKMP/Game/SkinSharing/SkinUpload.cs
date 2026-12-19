@@ -18,7 +18,7 @@ internal class SkinUpload {
     /// <summary>
     /// The indices of the pieces, in the order in which they are sent.
     /// </summary>
-    private readonly List<ushort> _waiting = [];
+    private readonly List<int> _waiting = [];
 
     /// <summary>
     /// The hash of the skin.
@@ -48,7 +48,7 @@ internal class SkinUpload {
     /// <param name="count">The largest number of pieces.</param>
     /// <param name="getChunk">Function to get a piece, or null if it is not available yet.</param>
     /// <returns>The pieces, which can be none.</returns>
-    public List<SkinChunk> Take(int count, Func<ushort, SkinChunk> getChunk) {
+    public List<SkinChunk> Take(int count, Func<int, SkinChunk> getChunk) {
         var chunks = new List<SkinChunk>();
         for (var i = 0; i < _waiting.Count && chunks.Count < count;) {
             var chunk = getChunk.Invoke(_waiting[i]);

@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using Hkmp.Game.SkinSharing;
 using Hkmp.Util;
@@ -22,6 +23,31 @@ internal class SkinManager {
     private const int MaxUnusedSkins = 2;
 
     /// <summary>
+    /// The time in seconds for which they stay loaded.
+    /// </summary>
+    private const float MaxUnusedTime = 60f;
+
+    /// <summary>
+    /// The time in seconds between checks for skins that were not used for that long.
+    /// </summary>
+    private const float UnloadInterval = 5f;
+
+    /// <summary>
+    /// The animations of a built-in skin that are drawn first, because they are seen most. The one that a player is in goes
+    /// before these.
+    /// </summary>
+    private static readonly string[] CommonClips = [
+        "Idle", "Run", "Airborne", "Land", "Turn", "Dash", "Slash", "SlashAlt", "UpSlash", "DownSlash", "Double Jump",
+        "Wall Slide", "Walljump", "Shadow Dash", "Recoil", "Stun", "Focus", "Sprint", "Fireball Antic", "Fireball1 Cast",
+        "Fireball2 Cast", "Scream", "Quake Antic", "Quake Fall", "Quake Land", "LookUp", "LookDown", "Enter", "Exit", "Sit"
+    ];
+
+    /// <summary>
+    /// The starts of the names of the sprites that are drawn after those, because the nail is used a lot.
+    /// </summary>
+    private static readonly string[] CommonSprites = ["slashes_effect", "up_slash_effect", "down_slash_effect"];
+
+    /// <summary>
     /// The skins with textures by their files.
     /// </summary>
     private readonly Dictionary<SkinFiles, PlayerSkin> _loadedSkins = new();
@@ -30,6 +56,12 @@ internal class SkinManager {
     /// The hash of the skin that each object of another player should have, or null for the default skin.
     /// </summary>
     private readonly Dictionary<GameObject, string> _playerHashes = new();
+
+    /// <summary>
+    /// What each player object looks like right now, or null for the default skin. While a skin is being loaded, that is the
+    /// one before it.
+    /// </summary>
+    private readonly Dictionary<GameObject, PlayerSkin> _shownSkins = new();
 
     /// <summary>
     /// The files of received skins by their hash, or null while they are being checked.
@@ -50,6 +82,11 @@ internal class SkinManager {
     /// Whether the hashes of the skins in the Skins folder are still being calculated.
     /// </summary>
     private bool _isHashing;
+
+    /// <summary>
+    /// Whether unused skins are looked for again after a while, because there are some.
+    /// </summary>
+    private bool _isUnloading;
 
     /// <summary>
     /// The skins in the Skins folder that were found last.
@@ -124,6 +161,7 @@ internal class SkinManager {
         }
 
         _loadedSkins.Clear();
+        _shownSkins.Clear();
 
         FindSkins();
 
@@ -150,11 +188,16 @@ internal class SkinManager {
 
             foreach (var skin in skins) {
                 var hash = ReadPackage(skin.Files, out var problem)?.Hash;
-                hashes.Add(hash);
                 if (hash == null) {
-                    Logger.Warn($"Skin '{skin.Name}' can't be shared: {problem}");
-                    hashProblems.Add($"Other players can't see '{skin.Name}': {problem}");
+                    Logger.Warn($"Skin '{skin.Name}' can't be sent: {problem}");
+                    hash = GetNotSentHash(skin.Files);
+                    hashProblems.Add(hash == null
+                        ? $"Other players can't see '{skin.Name}': {problem}"
+                        : $"Friends need '{skin.Name}' too to see it: {problem}"
+                    );
                 }
+
+                hashes.Add(hash);
             }
 
             ThreadUtil.RunActionOnMainThread(() => {
@@ -191,6 +234,21 @@ internal class SkinManager {
             );
         } catch (Exception e) {
             problem = $"it can't be read ({e.Message})";
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Get the hash of a skin that can't be sent, with which others who have the same files recognize it.
+    /// </summary>
+    /// <returns>The hash, or null if the files can't be read.</returns>
+    private static string GetNotSentHash(SkinFiles files) {
+        try {
+            var hashes = SkinPackage.GetHash(File.ReadAllBytes(files.KnightPath)) +
+                         (files.SprintPath == null ? "" : SkinPackage.GetHash(File.ReadAllBytes(files.SprintPath)));
+            return SkinHash.ToNotSent(SkinPackage.GetHash(Encoding.ASCII.GetBytes(hashes)));
+        } catch (Exception e) {
+            Logger.Warn($"Could not read the files of a skin: {e.Message}");
             return null;
         }
     }
@@ -254,6 +312,10 @@ internal class SkinManager {
     public void ForgetPlayer(GameObject playerObject) {
         if (playerObject != null) {
             _playerHashes.Remove(playerObject);
+
+            // Another player can get the object, and has the default skin until theirs is loaded
+            Apply(playerObject, (PlayerSkin) null);
+            _shownSkins.Remove(playerObject);
         }
     }
 
@@ -315,8 +377,8 @@ internal class SkinManager {
             return installedSkin.Files;
         }
 
-        // It can still turn out to be in the Skins folder
-        if (_isHashing) {
+        // It can still turn out to be in the Skins folder. If it can't be sent, that is the only way to get it
+        if (_isHashing || !SkinHash.CanBeSent(skinHash)) {
             return null;
         }
 
@@ -377,8 +439,8 @@ internal class SkinManager {
     }
 
     /// <summary>
-    /// Apply a skin to a player object. Textures that it does not have or that are not loaded yet are those of the default
-    /// skin.
+    /// Apply a skin to a player object. If it is not loaded yet, they keep what they have until then. Textures that the skin
+    /// does not have are those of the default skin.
     /// </summary>
     private void Apply(GameObject playerObject, PlayerSkin skin) {
         if (_defaultPlayerSkin == null) {
@@ -391,6 +453,16 @@ internal class SkinManager {
             return;
         }
 
+        if (skin is { IsLoading: true }) {
+            if (_shownSkins.ContainsKey(playerObject)) {
+                return;
+            }
+
+            // It can still have a texture that is no longer loaded
+            skin = null;
+        }
+
+        _shownSkins[playerObject] = skin;
         SetTexture(spriteAnimator, "Idle", skin?.KnightTexture, _defaultPlayerSkin.KnightTexture);
         SetTexture(spriteAnimator, "Sprint", skin?.SprintTexture, _defaultPlayerSkin.SprintTexture);
     }
@@ -416,15 +488,44 @@ internal class SkinManager {
     /// <summary>
     /// Get the textures of a skin, and start to load them if that did not happen yet.
     /// </summary>
-    private PlayerSkin Load(SkinFiles files) {
-        if (!_loadedSkins.TryGetValue(files, out var skin)) {
-            skin = new PlayerSkin { IsLoading = true };
+    /// <param name="files">The files of the skin.</param>
+    /// <param name="knightTexture">The knight texture if it is loaded already, or null.</param>
+    private PlayerSkin Load(SkinFiles files, Texture knightTexture = null) {
+        // The system can throw away textures that were drawn
+        if (_loadedSkins.TryGetValue(files, out var skin) && skin.KnightTexture is RenderTexture texture &&
+            !texture.IsCreated()) {
+            _loadedSkins.Remove(files);
+            foreach (var pair in _shownSkins.Where(pair => pair.Value == skin).ToList()) {
+                _shownSkins.Remove(pair.Key);
+            }
+
+            skin.Destroy();
+            skin = null;
+        }
+
+        if (skin == null) {
+            skin = new PlayerSkin { IsLoading = true, KnightTexture = knightTexture };
             _loadedSkins[files] = skin;
             MonoBehaviourUtil.Instance.StartCoroutine(LoadTextures(files, skin));
         }
 
         skin.LastUse = Time.realtimeSinceStartup;
         return skin;
+    }
+
+    /// <summary>
+    /// Load a skin that the player probably chooses next, so they have it at once.
+    /// </summary>
+    /// <param name="files">The files of the skin.</param>
+    /// <param name="knightTexture">The knight texture if it is loaded already, or null.</param>
+    /// <returns>Whether the skin was not loaded yet. Only then, the given texture is used.</returns>
+    public bool Preload(SkinFiles files, Texture knightTexture = null) {
+        if (_defaultPlayerSkin == null || _loadedSkins.ContainsKey(files)) {
+            return false;
+        }
+
+        Load(files, knightTexture);
+        return true;
     }
 
     /// <summary>
@@ -439,18 +540,11 @@ internal class SkinManager {
     /// </summary>
     private IEnumerator LoadTextures(SkinFiles files, PlayerSkin skin) {
         if (files.IsBuiltIn) {
-            // Others can come into the room before our own player has the normal skin
-            while (_defaultPlayerSkin == null) {
-                yield return null;
-            }
+            yield return DrawTextures(files, skin);
+            yield break;
+        }
 
-            yield return BuiltInSkins.Create(
-                _defaultPlayerSkin.KnightTexture, _knightSprites, files, texture => skin.KnightTexture = texture
-            );
-            yield return BuiltInSkins.Create(
-                _defaultPlayerSkin.SprintTexture, _sprintSprites, files, texture => skin.SprintTexture = texture
-            );
-        } else {
+        if (!skin.KnightTexture) {
             yield return TextureUtil.LoadFile(files.KnightPath, texture => skin.KnightTexture = texture);
         }
 
@@ -458,12 +552,107 @@ internal class SkinManager {
             yield return TextureUtil.LoadFile(files.SprintPath, texture => skin.SprintTexture = texture);
         }
 
+        OnLoaded(files, skin);
+    }
+
+    /// <summary>
+    /// Draw the textures of a built-in skin. It counts as loaded once there is enough for what the players do right now.
+    /// </summary>
+    private IEnumerator DrawTextures(SkinFiles files, PlayerSkin skin) {
+        // Others can come into the room before our own player has the normal skin
+        while (_defaultPlayerSkin == null || HeroController.instance == null) {
+            if (skin.IsDestroyed) {
+                yield break;
+            }
+
+            yield return null;
+        }
+
+        var knight = new SkinDrawing(_defaultPlayerSkin.KnightTexture, _knightSprites, files);
+        var sprint = new SkinDrawing(_defaultPlayerSkin.SprintTexture, _sprintSprites, files);
+        skin.Drawings = [knight, sprint];
+
+        var ownAnimator = HeroController.instance.GetComponent<tk2dSpriteAnimator>();
+        var idleClip = ownAnimator.GetClipByName("Idle");
+        foreach (var name in CommonSprites) {
+            knight.Prefer(name);
+        }
+
+        foreach (var name in CommonClips.Reverse()) {
+            Prefer(ownAnimator.GetClipByName(name));
+        }
+
+        // These don't change
+        var hash = Skins.FirstOrDefault(other => other.Files == files)?.Hash;
+
+        while (!skin.IsDestroyed && !(knight.IsComplete && sprint.IsComplete)) {
+            var clips = GetCurrentClips(files, hash);
+            foreach (var clip in clips) {
+                Prefer(clip);
+            }
+
+            // If nobody wears it yet, the rest can wait
+            if (skin.IsLoading || clips.Count > 0) {
+                knight.Update();
+                sprint.Update();
+            }
+
+            if (skin.IsLoading && clips.Append(idleClip).All(clip => knight.IsDrawn(clip) && sprint.IsDrawn(clip))) {
+                skin.KnightTexture = knight.Texture;
+                skin.SprintTexture = sprint.Texture;
+                OnLoaded(files, skin);
+            }
+
+            yield return null;
+        }
+
+        knight.DestroyUsedTextures();
+        sprint.DestroyUsedTextures();
+        yield break;
+
+        void Prefer(tk2dSpriteAnimationClip clip) {
+            knight.Prefer(clip);
+            sprint.Prefer(clip);
+        }
+    }
+
+    /// <summary>
+    /// Get the animations that the players with the given skin are in.
+    /// </summary>
+    /// <param name="files">The files of the skin.</param>
+    /// <param name="hash">Its hash.</param>
+    private List<tk2dSpriteAnimationClip> GetCurrentClips(SkinFiles files, string hash) {
+        var clips = new List<tk2dSpriteAnimationClip>();
+        if (LocalSkin?.Files == files && HeroController.instance != null) {
+            Add(HeroController.instance.gameObject);
+        }
+
+        foreach (var pair in _playerHashes) {
+            if (pair.Value != null && pair.Value == hash && pair.Key != null) {
+                Add(pair.Key);
+            }
+        }
+
+        return clips;
+
+        void Add(GameObject playerObject) {
+            var animator = playerObject.GetComponent<tk2dSpriteAnimator>();
+            if (animator != null && animator.CurrentClip != null) {
+                clips.Add(animator.CurrentClip);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Show a skin whose textures can be used now.
+    /// </summary>
+    private void OnLoaded(SkinFiles files, PlayerSkin skin) {
         skin.IsLoading = false;
 
         // The Skins folder can be read again in the meantime
         if (!_loadedSkins.TryGetValue(files, out var currentSkin) || currentSkin != skin) {
             skin.Destroy();
-            yield break;
+            return;
         }
 
         ApplyAll();
@@ -473,23 +662,52 @@ internal class SkinManager {
     /// <summary>
     /// Free the memory of skins that nobody uses.
     /// </summary>
-    /// <param name="count">The number of skins to keep anyway.</param>
+    /// <param name="count">The number of skins to keep for a while anyway.</param>
     private void UnloadUnused(int count) {
+        foreach (var destroyedObject in _shownSkins.Keys.Where(other => other == null).ToList()) {
+            _shownSkins.Remove(destroyedObject);
+        }
+
         var usedFiles = _playerHashes
             .Where(pair => pair.Key != null && pair.Value != null)
             .Select(pair => GetFiles(pair.Value))
             .ToList();
         usedFiles.Add(LocalSkin?.Files);
 
-        foreach (var pair in _loadedSkins
-                     .Where(pair => !pair.Value.IsLoading && !usedFiles.Contains(pair.Key))
-                     .OrderByDescending(pair => pair.Value.LastUse)
-                     .Skip(count)
-                     .ToList()
-                ) {
+        var time = Time.realtimeSinceStartup;
+        var unused = new List<KeyValuePair<SkinFiles, PlayerSkin>>();
+        foreach (var pair in _loadedSkins) {
+            if (usedFiles.Contains(pair.Key) || _shownSkins.ContainsValue(pair.Value)) {
+                pair.Value.LastUse = time;
+            } else if (!pair.Value.IsLoading) {
+                unused.Add(pair);
+            }
+        }
+
+        var numKept = 0;
+        foreach (var pair in unused.OrderByDescending(pair => pair.Value.LastUse)) {
+            if (numKept < count && time - pair.Value.LastUse < MaxUnusedTime) {
+                numKept++;
+                continue;
+            }
+
             pair.Value.Destroy();
             _loadedSkins.Remove(pair.Key);
         }
+
+        if (numKept > 0 && !_isUnloading) {
+            _isUnloading = true;
+            MonoBehaviourUtil.Instance.StartCoroutine(UnloadLater());
+        }
+    }
+
+    /// <summary>
+    /// Look again for unused skins after a moment.
+    /// </summary>
+    private IEnumerator UnloadLater() {
+        yield return new WaitForSecondsRealtime(UnloadInterval);
+        _isUnloading = false;
+        UnloadUnused(MaxUnusedSkins);
     }
 
     /// <summary>

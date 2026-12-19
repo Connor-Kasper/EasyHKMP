@@ -29,7 +29,7 @@ internal class SkinRequest : IPacketData {
     /// <summary>
     /// The indices of the pieces. Can be empty, which tells that the player still waits for earlier ones.
     /// </summary>
-    public List<ushort> Indices { get; set; } = [];
+    public List<int> Indices { get; set; } = [];
 
     /// <inheritdoc />
     public void WriteData(IPacket packet) {
@@ -38,7 +38,7 @@ internal class SkinRequest : IPacketData {
         var count = (byte) System.Math.Min(byte.MaxValue, Indices.Count);
         packet.Write(count);
         for (var i = 0; i < count; i++) {
-            packet.Write(Indices[i]);
+            SkinChunk.WriteIndex(packet, Indices[i]);
         }
     }
 
@@ -48,7 +48,7 @@ internal class SkinRequest : IPacketData {
 
         var count = packet.ReadByte();
         for (var i = 0; i < count; i++) {
-            Indices.Add(packet.ReadUShort());
+            Indices.Add(SkinChunk.ReadIndex(packet));
         }
     }
 }
@@ -60,7 +60,7 @@ internal class SkinChunk : IPacketData {
     /// <summary>
     /// The number of bytes that a full piece needs in a packet.
     /// </summary>
-    public const int PacketSize = SkinDownload.ChunkSize + 16;
+    public const int PacketSize = SkinDownload.ChunkSize + 17;
 
     /// <inheritdoc />
     public bool IsReliable => false;
@@ -81,7 +81,7 @@ internal class SkinChunk : IPacketData {
     /// <summary>
     /// The index of the piece.
     /// </summary>
-    public ushort Index { get; set; }
+    public int Index { get; set; }
 
     /// <summary>
     /// The bytes of the piece.
@@ -92,7 +92,7 @@ internal class SkinChunk : IPacketData {
     public void WriteData(IPacket packet) {
         packet.Write(Tag);
         packet.Write(Size);
-        packet.Write(Index);
+        WriteIndex(packet, Index);
 
         packet.Write((ushort) Data.Length);
         foreach (var value in Data) {
@@ -104,7 +104,7 @@ internal class SkinChunk : IPacketData {
     public void ReadData(IPacket packet) {
         Tag = packet.ReadULong();
         Size = packet.ReadInt();
-        Index = packet.ReadUShort();
+        Index = ReadIndex(packet);
 
         var length = packet.ReadUShort();
         if (length > SkinDownload.ChunkSize) {
@@ -115,5 +115,21 @@ internal class SkinChunk : IPacketData {
         for (var i = 0; i < length; i++) {
             Data[i] = packet.ReadByte();
         }
+    }
+
+    /// <summary>
+    /// Write the index of a piece, which needs three bytes because large skins have more pieces than fit in two.
+    /// </summary>
+    public static void WriteIndex(IPacket packet, int index) {
+        packet.Write((byte) (index >> 16));
+        packet.Write((ushort) (index & 0xFFFF));
+    }
+
+    /// <summary>
+    /// Read the index of a piece.
+    /// </summary>
+    public static int ReadIndex(IPacket packet) {
+        var high = packet.ReadByte();
+        return (high << 16) | packet.ReadUShort();
     }
 }

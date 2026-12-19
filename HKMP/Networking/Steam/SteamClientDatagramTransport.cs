@@ -13,11 +13,6 @@ namespace Hkmp.Networking.Steam;
 /// </summary>
 internal sealed class SteamClientDatagramTransport : ClientDatagramTransport {
     /// <summary>
-    /// The time to wait when no message is available, in milliseconds.
-    /// </summary>
-    private const int IdleWaitMillis = 1;
-
-    /// <summary>
     /// The DTLS handshake timeout over Steam. Establishing a Steam P2P session (NAT traversal, or falling back to a
     /// relay) can take several seconds, longer than the default UDP handshake timeout.
     /// </summary>
@@ -135,7 +130,7 @@ internal sealed class SteamClientDatagramTransport : ClientDatagramTransport {
             }
         }
 
-        cancellationToken.WaitHandle.WaitOne(IdleWaitMillis);
+        cancellationToken.WaitHandle.WaitOne(_reader.WaitMillis);
         return 0;
     }
 

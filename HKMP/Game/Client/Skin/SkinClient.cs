@@ -174,6 +174,10 @@ internal class SkinClient {
     /// <param name="delay">The time in milliseconds after which the others see it, unless another one is chosen.</param>
     public void Choose(InstalledSkin skin, int delay = 0) {
         _modSettings.Skin = skin?.Name;
+        if (skin != null && delay == 0 && IsActive) {
+            _skinManager.Preload(skin.Files);
+        }
+
         _sendTime = _stopwatch.ElapsedMilliseconds + delay;
     }
 

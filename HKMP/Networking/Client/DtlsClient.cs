@@ -184,7 +184,7 @@ internal class DtlsClient {
 
             int length;
             try {
-                length = DtlsTransport.Receive(buffer, 0, buffer.Length, 5);
+                length = DtlsTransport.Receive(buffer, 0, buffer.Length, UdpDatagramTransport.MaxReceiveWait);
             } catch (Exception) when (cancellationToken.IsCancellationRequested) {
                 // Disconnecting cleans up the transport, which can happen while receiving
                 break;

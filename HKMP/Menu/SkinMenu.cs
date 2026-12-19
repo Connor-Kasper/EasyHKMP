@@ -128,7 +128,7 @@ internal class SkinMenu {
                 AddButton(
                     "OpenSkinsFolder",
                     "Open Skins Folder",
-                    "Put the folder of a skin in there, with its Knight.png",
+                    "Put a skin in there, as a zip file or a folder with its Knight.png",
                     SkinLoader.OpenFolder
                 );
                 _reloadButton = AddButton("ReloadSkins", "Reload Skins", "", () => {

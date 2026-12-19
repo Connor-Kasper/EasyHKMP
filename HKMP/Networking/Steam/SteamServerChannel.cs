@@ -12,11 +12,6 @@ namespace Hkmp.Networking.Steam;
 /// </summary>
 internal sealed class SteamServerChannel : IServerChannel {
     /// <summary>
-    /// The time to wait when no message is available, in milliseconds.
-    /// </summary>
-    private const int IdleWaitMillis = 1;
-
-    /// <summary>
     /// Reader for incoming messages on the server channel.
     /// </summary>
     private readonly SteamMessageReader _reader = new(SteamP2P.ServerChannel);
@@ -93,7 +88,7 @@ internal sealed class SteamServerChannel : IServerChannel {
         }
 
         // No data, wait a little to avoid burning a CPU core; returns early when cancelled
-        cancellationToken.WaitHandle.WaitOne(IdleWaitMillis);
+        cancellationToken.WaitHandle.WaitOne(_reader.WaitMillis);
         return 0;
     }
 

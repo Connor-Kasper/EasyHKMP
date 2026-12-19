@@ -195,6 +195,7 @@ Skins can be installed by dropping a folder into the skins directory (`<steam>/H
 If this directory structure is not present yet, it should be generated once you have launched the game at least once with HKMP installed.
 This folder can be named anything, but the files should be texture sheets that Hollow Knight also normally uses.
 The folder needs at least a `Knight.png`, and can also have a `Sprint.png`. Skins that are one folder deeper are found too.
+You can also drop a zip file with a skin in there, it is unpacked when the game starts or when you press `Reload Skins`.
 
 The menu of the mod has a page for this under `Your Settings`, `Skins`. It opens the folder, reads it again after you added skins, and lets you choose a skin by name.
 The choice is used in every game from then on.
@@ -202,9 +203,9 @@ The choice is used in every game from then on.
 The skin picker opens when you enter a multiplayer world. It shows twelve built-in characters, six cloak colors and your own skins, and has four slots for presets.
 It can be turned off in the picker itself or on the same page, which can also open it later. It doesn't open near enemies or in a pantheon.
 
-Other players see your skin even if they don't have it: they receive it through the host while you play, which can take a minute for large skins.
-Until then, they see the default knight. Received skins are kept in the `SkinCache` folder next to the `Skins` folder, which holds at most 200 MB.
-Skins can be up to 16 MB and 4096 x 4096 pixels to be shared. The host can turn all of this off with the rule for skins.
+Other players see your skin even if they don't have it: they receive it through the host while you play, which can take a few minutes for large skins.
+Until then, they see the default knight. Received skins are kept in the `SkinCache` folder next to the `Skins` folder, which holds at most 400 MB.
+Skins can be up to 64 MB and 4096 x 4096 pixels to be sent. Larger ones are only seen by players who have the same skin in their own `Skins` folder. The host can turn all of this off with the rule for skins.
 
 Each skin folder also gets an `id.txt` file with the ID of the skin on your computer, which add-ons use.
 

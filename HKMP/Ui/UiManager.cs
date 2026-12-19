@@ -637,6 +637,10 @@ internal class UiManager : IUiManager {
         _connectGroup.SetActive(false);
 
         yield return UM.HideCurrentMenu();
+
+        // The game does not know our menu, so it would hide it again, and take input before the save slots are completely shown.
+        // Choosing an empty slot in that time showed the modes of a new game on top of the save slots
+        UM.menuState = MainMenuState.SAVE_PROFILES;
         yield return UM.GoToProfileMenu();
         
         var saveProfilesBackBtn = UM.saveProfileControls.gameObject.FindGameObjectInChildren("BackButton");

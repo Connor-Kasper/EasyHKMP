@@ -15,7 +15,7 @@ internal static class SkinCache {
     /// <summary>
     /// The largest size of all files together in bytes. The skins that were not used for the longest time are removed.
     /// </summary>
-    private const long MaxTotalSize = 200 * 1024 * 1024;
+    private const long MaxTotalSize = 400 * 1024 * 1024;
 
     /// <summary>
     /// The full path of the folder.

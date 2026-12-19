@@ -22,6 +22,12 @@ internal abstract class UdpDatagramTransport : DatagramTransport {
     public BlockingCollection<ReceivedData> ReceivedDataCollection { get; }
 
     /// <summary>
+    /// How long in milliseconds to wait for data at once. Data and closing end the wait, so a short time would only make the
+    /// threads that wait wake up for nothing.
+    /// </summary>
+    public const int MaxReceiveWait = 250;
+
+    /// <summary>
     /// Whether the transport is closed, after which it will not receive anything anymore.
     /// </summary>
     public bool IsClosed => _cancellationTokenSource.IsCancellationRequested;

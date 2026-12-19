@@ -21,6 +21,11 @@ internal static class SkinArtist {
     private const float OutlineWidth = 3f;
 
     /// <summary>
+    /// How far the soft edge of the head goes into its outline, in pixels.
+    /// </summary>
+    private const float HeadEdge = 2.5f;
+
+    /// <summary>
     /// The parts of the names of pictures with white effects that get the color of the slashes.
     /// </summary>
     private static readonly string[] SlashNames = [
@@ -145,6 +150,7 @@ internal static class SkinArtist {
         }
 
         var middle = System.Math.Atan2(middleY, middleX);
+        var toHead = pose == null ? null : HeadPose.GetDistance(pose.Head, width, height, false);
         for (var i = 0; i < width * height; i++) {
             if (pose != null && (pose.Head[i] || pose.Horns[i])) {
                 continue;
@@ -164,7 +170,7 @@ internal static class SkinArtist {
                 angle -= System.Math.Round(angle / (2 * System.Math.PI)) * 2 * System.Math.PI;
                 var light = (0.3f * red + 0.59f * green + 0.11f * blue) / CloakBrightness;
                 Set(pixels, p, new Paint(red, green, blue).Mix(design.Cloak(distance, (float) angle).Scale(light), part));
-            } else if (pose != null && red > 60f && System.Math.Abs(red - blue) < 30f && System.Math.Abs(red - green) < 30f) {
+            } else if (toHead != null && toHead[i] > HeadEdge && red > 60f && System.Math.Abs(red - blue) < 30f && System.Math.Abs(red - green) < 30f) {
                 Set(pixels, p, design.Nail.Scale(red / 168f));
             }
         }
@@ -234,17 +240,19 @@ internal static class SkinArtist {
         var pixels = frame.Pixels;
         int width = frame.Width, height = frame.Height;
         var toEye = HeadPose.GetDistance(pose.Eyes, width, height, false);
+        var toHead = HeadPose.GetDistance(pose.Head, width, height, false);
 
         // The head is gray in some animations
         var shade = pose.Light > 0.9f ? 1f : 0.4f / pose.Light + 0.6f;
         for (var i = 0; i < width * height; i++) {
-            if (!pose.Head[i] && !(pose.Horns[i] && design.HasHorns) || pose.Eyes[i]) {
+            var p = i * 4;
+            var isHead = pose.Head[i] || toHead[i] <= HeadEdge && !pose.Horns[i] && GetCloakPart(pixels, p) < 0.5f;
+            if (!isHead && !(pose.Horns[i] && design.HasHorns) || pose.Eyes[i]) {
                 continue;
             }
 
-            var p = i * 4;
             var up = pose.GetUp(i, width);
-            var color = pose.Head[i]
+            var color = isHead
                 ? design.HeadBottom.Mix(design.HeadTop, (up + 0.9f) / 1.8f).Scale(shade)
                 : design.HornBase.Mix(design.HornTip, (up - 0.8f) / 1.3f);
             if (toEye[i] < 2.5f) {
