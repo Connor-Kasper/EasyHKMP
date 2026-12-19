@@ -26,7 +26,7 @@ internal class PlayerManager {
     /// <summary>
     /// The name of the game object for the player object prefab.
     /// </summary>
-    private const string PlayerObjectPrefabName = "Player Prefab";
+    internal const string PlayerObjectPrefabName = "Player Prefab";
 
     /// <summary>
     /// The name (and prefix) of the game object for player containers.
@@ -512,6 +512,20 @@ internal class PlayerManager {
         }
 
         nameObject.SetActive(_serverSettings.DisplayNames);
+    }
+
+    /// <summary>
+    /// Add a text above an object that is not a player.
+    /// </summary>
+    /// <param name="gameObject">The object.</param>
+    /// <param name="text">The text.</param>
+    public void AddLabel(GameObject gameObject, string text) {
+        var nameObject = CreateUsername(gameObject);
+        nameObject.transform.position += Vector3.up * 0.75f;
+
+        var textMeshObject = nameObject.GetComponent<TextMeshPro>();
+        textMeshObject.text = text.ToUpper();
+        textMeshObject.color = new Color(0.8f, 0.8f, 0.9f);
     }
 
     /// <summary>

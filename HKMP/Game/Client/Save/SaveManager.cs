@@ -5,6 +5,7 @@ using System.Reflection;
 using GlobalEnums;
 using Hkmp.Collection;
 using Hkmp.Game.Client.Entity;
+using Hkmp.Game.Client.Room;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Serialization;
@@ -85,11 +86,48 @@ internal class SaveManager {
     /// to the server.
     /// </summary>
     public bool IsHostingServer { get; set; }
+
+    /// <summary>
+    /// Whether every player has their own enemies and bosses, while the rest of the world is shared.
+    /// </summary>
+    public bool HasOwnEnemies { get; set; }
+
+    /// <summary>
+    /// Whether every player has their own value for this, because it is about an enemy or boss that is not shared.
+    /// </summary>
+    private bool IsOwn(SaveDataMapping.VarProperties varProps) =>
+        varProps.Enemy && (HasOwnEnemies || OwnBosses.IsOn && varProps.Boss);
+
+    /// <summary>
+    /// The defeated enemies of unfinished arenas that only exist in our game.
+    /// </summary>
+    private readonly HashSet<PersistentItemKey> _ownArenaEnemies = [];
+
+    /// <summary>
+    /// Gives each player their own Geo from rocks and chests that were broken while they were somewhere else.
+    /// </summary>
+    public GeoShares GeoShares { get; }
+
+    /// <summary>
+    /// The items that became activated (opened, broken, defeated) because of another player.
+    /// </summary>
+    private readonly HashSet<PersistentItemKey> _receivedBools = [];
+
+    /// <summary>
+    /// The number of hits left for the geo rocks that were hit by another player.
+    /// </summary>
+    private readonly Dictionary<PersistentItemKey, int> _receivedGeoRocks = new();
+
+    /// <summary>
+    /// Function to check whether there are no other players on the server.
+    /// </summary>
+    public Func<bool> IsAlone { get; set; }
     
     public SaveManager(NetClient netClient, EntityManager entityManager) {
         _netClient = netClient;
         _entityManager = entityManager;
         _saveChanges = new SaveChanges();
+        GeoShares = new GeoShares(netClient);
 
         _persistentFsmData = [];
         _bsdCompHashes = new Dictionary<string, BossSequenceDoor.Completion>();
@@ -137,6 +175,15 @@ internal class SaveManager {
         MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdatePlayerData;
         MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdatePersistents;
         MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdateCompounds;
+
+        _receivedBools.Clear();
+        _receivedGeoRocks.Clear();
+        _ownArenaEnemies.Clear();
+
+        On.SceneData.SaveMyState_PersistentBoolData += OnSaveBool;
+        On.SceneData.SaveMyState_GeoRockData += OnSaveGeoRock;
+        On.HealthManager.Die += OnEnemyDie;
+        On.GameManager.ResetSemiPersistentItems += OnResetItems;
     }
 
     /// <summary>
@@ -148,7 +195,130 @@ internal class SaveManager {
         MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdatePlayerData;
         MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdatePersistents;
         MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdateCompounds;
+
+        On.SceneData.SaveMyState_PersistentBoolData -= OnSaveBool;
+        On.SceneData.SaveMyState_GeoRockData -= OnSaveGeoRock;
+        On.HealthManager.Die -= OnEnemyDie;
+        On.GameManager.ResetSemiPersistentItems -= OnResetItems;
     }
+
+    /// <summary>
+    /// Callback method for when the game stores the state of an item, for example when leaving the room. If another player
+    /// activated the item while we were in the room, our own object may not know this and would undo it.
+    /// </summary>
+    private void OnSaveBool(
+        On.SceneData.orig_SaveMyState_PersistentBoolData orig,
+        SceneData self,
+        PersistentBoolData data
+    ) {
+        if (!data.activated &&
+            _receivedBools.Contains(new PersistentItemKey { Id = data.id, SceneName = data.sceneName })) {
+            data.activated = true;
+        }
+
+        orig(self, data);
+    }
+
+    /// <summary>
+    /// Callback method for when the game stores the state of a geo rock, see <see cref="OnSaveBool"/>.
+    /// </summary>
+    private void OnSaveGeoRock(On.SceneData.orig_SaveMyState_GeoRockData orig, SceneData self, GeoRockData data) {
+        var key = new PersistentItemKey { Id = data.id, SceneName = data.sceneName };
+        if (_receivedGeoRocks.TryGetValue(key, out var hitsLeft) && data.hitsLeft > hitsLeft) {
+            data.hitsLeft = hitsLeft;
+        }
+
+        orig(self, data);
+    }
+
+    /// <summary>
+    /// Forget what other players did to the items that come back when resting at a bench.
+    /// </summary>
+    private void ForgetResetItems() {
+        _receivedBools.RemoveWhere(key =>
+            SaveDataMapping.PersistentBoolVarProperties.TryGetValue(key, out var varProps) && varProps.Reset
+        );
+    }
+
+    /// <summary>
+    /// Callback method for when an enemy dies. Enemies store in the save data that they are dead, but not in an FSM like
+    /// other objects, so this is not noticed by <see cref="OnUpdatePersistents"/>.
+    /// </summary>
+    private void OnEnemyDie(
+        On.HealthManager.orig_Die orig,
+        HealthManager self,
+        float? attackDirection,
+        AttackTypes attackType,
+        bool ignoreEvasion
+    ) {
+        // Get these first, because the enemy can be destroyed when it dies
+        var item = self.GetComponent<PersistentBoolItem>();
+        var key = item
+            ? new PersistentItemKey {
+                Id = string.IsNullOrEmpty(item.persistentBoolData?.id) ? item.name : item.persistentBoolData.id,
+                SceneName = global::GameManager.GetBaseSceneName(item.gameObject.scene.name)
+            }
+            : null;
+        var wasDead = self.GetIsDead();
+        var isOwnBoss = OwnBosses.IsOwnBoss(self.gameObject);
+
+        orig(self, attackDirection, attackType, ignoreEvasion);
+
+        // Enemies that another player simulates are copies that do not have a key in the mapping
+        if (key == null || wasDead || !self.GetIsDead() || !_netClient.IsConnected) {
+            return;
+        }
+
+        if (SaveDataMapping.PersistentBoolVarProperties.TryGetValue(key, out var varProps) && varProps.Sync &&
+            SaveDataMapping.PersistentBoolIndices.TryGetValue(key, out var index)) {
+            if (isOwnBoss && !varProps.Boss) {
+                // This would also remove the enemy from the arena of the others
+                _ownArenaEnemies.Add(key);
+                return;
+            }
+
+            Logger.Info($"Sending that enemy {key} is dead as save update");
+
+            _netClient.UpdateManager.SetSaveUpdate(index, BitConverter.GetBytes(true));
+        }
+    }
+
+    /// <summary>
+    /// Callback method for when the game brings back enemies, because the player rested at a bench or died.
+    /// </summary>
+    private void OnResetItems(On.GameManager.orig_ResetSemiPersistentItems orig, global::GameManager self) {
+        var hero = HeroController.instance;
+
+        // With shared enemies, the death of one player should not bring back the enemies that the others defeated
+        if (_netClient.IsConnected && !HasOwnEnemies && hero && hero.cState.dead && IsAlone?.Invoke() == false) {
+            Logger.Info("Player died while others are playing, not bringing back enemies");
+
+            // Arenas that are not shared start again
+            foreach (var data in SceneData.instance.persistentBoolItems) {
+                if (data.semiPersistent && _ownArenaEnemies.Contains(new PersistentItemKey { Id = data.id, SceneName = data.sceneName })) {
+                    data.activated = false;
+                }
+            }
+
+            _ownArenaEnemies.Clear();
+            return;
+        }
+
+        ForgetResetItems();
+        orig(self);
+
+        if (_netClient.IsConnected) {
+            _netClient.UpdateManager.SetSaveUpdate(SaveUpdate.BenchRest, []);
+        }
+    }
+
+    /// <summary>
+    /// Whether a change of a value that normally only the scene host sends should still be sent. This is the case for
+    /// things that only go one way, such as opening a door or breaking a wall. Otherwise, these would be lost if it did
+    /// not also happen in the game of the scene host.
+    /// </summary>
+    private bool CanSend(SaveDataMapping.VarProperties varProps, bool isUnlock) =>
+        HasOwnEnemies || IsOwn(varProps) || varProps.IgnoreSceneHost || isUnlock || _entityManager.IsSceneHost;
 
     /// <summary>
     /// Callback method for when the player connects to a server, so we can reset the player data.
@@ -227,7 +397,11 @@ internal class SaveManager {
                     }
                 );
             } else {
-                CheckSendSaveUpdate(field.Name, () => EncodeSaveDataValue(currentValue));
+                CheckSendSaveUpdate(
+                    field.Name,
+                    () => EncodeSaveDataValue(currentValue),
+                    isUnlock: currentValue is true
+                );
             }
         }
     }
@@ -267,10 +441,16 @@ internal class SaveManager {
                 PersistentItemKey = persistentItemData,
                 GetCurrentInt = () => fsmInt.Value,
                 SetCurrentInt = value => fsmInt.Value = value,
-                LastIntValue = fsmInt.Value
+                LastIntValue = fsmInt.Value,
+                KnownInt = SceneData.instance.FindMyState(new GeoRockData {
+                    id = persistentItemData.Id,
+                    sceneName = persistentItemData.SceneName
+                })?.hitsLeft,
+                Fsm = fsm
             };
 
             _persistentFsmData.Add(persistentFsmData);
+            GeoShares.OnEnterRoom(persistentFsmData);
         }
 
         foreach (var persistentBoolItem in Object.FindObjectsOfType<PersistentBoolItem>()) {
@@ -289,24 +469,31 @@ internal class SaveManager {
 
             Func<bool> getCurrentBoolFunc = null;
             Action<bool> setCurrentBoolAction = null;
+            Func<bool> setOffFunc = null;
 
             var fsm = FSMUtility.FindFSMWithPersistentBool(itemObject.GetComponents<PlayMakerFSM>());
             if (fsm) {
                 var fsmBool = fsm.FsmVariables.GetFsmBool("Activated");
                 getCurrentBoolFunc = () => fsmBool.Value;
                 setCurrentBoolAction = value => fsmBool.Value = value;
+                setOffFunc = () => SaveChanges.SetOff(fsm);
             }
 
             var vinePlatform = itemObject.GetComponent<VinePlatform>();
             if (vinePlatform) {
                 getCurrentBoolFunc = () => ReflectionHelper.GetField<VinePlatform, bool>(vinePlatform, "activated");
                 setCurrentBoolAction = value => ReflectionHelper.SetField(vinePlatform, "activated", value);
+                setOffFunc = () => RoomObjects.CutVine(vinePlatform);
             }
 
             var breakable = itemObject.GetComponent<Breakable>();
             if (breakable) {
                 getCurrentBoolFunc = () => ReflectionHelper.GetField<Breakable, bool>(breakable, "isBroken");
                 setCurrentBoolAction = value => ReflectionHelper.SetField(breakable, "isBroken", value);
+                setOffFunc = () => {
+                    breakable.Break(70f, 110f, 1f);
+                    return true;
+                };
             }
 
             var dreamPlant = itemObject.GetComponent<DreamPlant>();
@@ -329,10 +516,17 @@ internal class SaveManager {
                 PersistentItemKey = persistentItemData,
                 GetCurrentBool = getCurrentBoolFunc,
                 SetCurrentBool = setCurrentBoolAction,
-                LastBoolValue = getCurrentBoolFunc.Invoke()
+                LastBoolValue = getCurrentBoolFunc.Invoke(),
+                KnownBool = SceneData.instance.FindMyState(new PersistentBoolData {
+                    id = persistentItemData.Id,
+                    sceneName = persistentItemData.SceneName
+                })?.activated,
+                Fsm = fsm,
+                SetOff = setOffFunc
             };
 
             _persistentFsmData.Add(persistentFsmData);
+            GeoShares.OnEnterRoom(persistentFsmData);
         }
 
         foreach (var persistentIntItem in Object.FindObjectsOfType<PersistentIntItem>()) {
@@ -361,7 +555,12 @@ internal class SaveManager {
                 PersistentItemKey = persistentItemData,
                 GetCurrentInt = () => fsmInt.Value,
                 SetCurrentInt = value => fsmInt.Value = value,
-                LastIntValue = fsmInt.Value
+                LastIntValue = fsmInt.Value,
+                KnownInt = SceneData.instance.FindMyState(new PersistentIntData {
+                    id = persistentItemData.Id,
+                    sceneName = persistentItemData.SceneName
+                })?.value,
+                Fsm = fsm
             };
 
             _persistentFsmData.Add(persistentFsmData);
@@ -376,7 +575,13 @@ internal class SaveManager {
     /// <param name="encodeFunc">Function to encode the value of the variable to a byte array.</param>
     /// <param name="deltaEncodeFunc">Function to encode the delta value of the variable of the type is applicable.
     /// </param>
-    private void CheckSendSaveUpdate(string name, Func<byte[]> encodeFunc, Func<byte[]> deltaEncodeFunc = null) {
+    /// <param name="isUnlock">Whether a boolean variable changed to true.</param>
+    private void CheckSendSaveUpdate(
+        string name,
+        Func<byte[]> encodeFunc,
+        Func<byte[]> deltaEncodeFunc = null,
+        bool isUnlock = false
+    ) {
         // If we are not connected or the 'permadeathMode' is 2, meaning we have broken/lost Steel Soul
         if (!_netClient.IsConnected || PlayerData.instance.GetInt("permadeathMode") == 2) {
             return;
@@ -393,7 +598,10 @@ internal class SaveManager {
         }
         
         // If we should do the scene host check and the player is not scene host, skip sending
-        if (!varProps.IgnoreSceneHost && !_entityManager.IsSceneHost) {
+        // Each player takes the Essence of a defeated dream warrior themselves
+        var isTakenEssence = SharedItemTable.IsWarriorMark(name, out var takenValue) &&
+                             PlayerData.instance.GetIntInternal(name) >= takenValue;
+        if (!CanSend(varProps, isUnlock || isTakenEssence)) {
             Logger.Info($"Not scene host, but required, not sending save update ({name})");
             return;
         }
@@ -404,7 +612,7 @@ internal class SaveManager {
         }
 
         Func<byte[]> toUseEncodeFunc;
-        if (varProps.Additive && deltaEncodeFunc != null) {
+        if (varProps.Additive && deltaEncodeFunc != null && !IsOwn(varProps)) {
             toUseEncodeFunc = deltaEncodeFunc;
             
             Logger.Debug($"Sending \"{name}\" as save update (additive)");
@@ -438,9 +646,19 @@ internal class SaveManager {
                     continue;
                 }
 
+                var previousValue = persistentFsmData.LastIntValue;
+                var isLower = value < previousValue;
+
                 persistentFsmData.LastIntValue = value;
 
                 var itemData = persistentFsmData.PersistentItemKey;
+
+                // The object only took over the state that it already had in the shared world
+                if (value == persistentFsmData.KnownInt) {
+                    continue;
+                }
+
+                persistentFsmData.KnownInt = value;
 
                 Logger.Info($"Value for {itemData} changed to: {value}");
 
@@ -449,7 +667,7 @@ internal class SaveManager {
                 }
 
                 if (SaveDataMapping.GeoRockBools.TryGetValue(itemData, out var shouldSync) && shouldSync) {
-                    if (!_entityManager.IsSceneHost) {
+                    if (!_entityManager.IsSceneHost && !HasOwnEnemies && !isLower) {
                         Logger.Info(
                             $"Not scene host, not sending geo rock save update ({itemData.Id}, {itemData.SceneName})");
                         continue;
@@ -463,16 +681,19 @@ internal class SaveManager {
 
                     Logger.Info($"Sending geo rock ({itemData.Id}, {itemData.SceneName}) as save update");
 
+                    GeoShares.OnChangeHere(index, value);
+
+                    // The old value tells the server what the other players did not get yet
                     _netClient.UpdateManager.SetSaveUpdate(
                         index,
-                        [(byte) value]
+                        [(byte) value, (byte) previousValue]
                     );
                 } else if (
                     SaveDataMapping.PersistentIntVarProperties.TryGetValue(itemData, out var varProps) && 
                     varProps.Sync
                 ) {
                     // If we should do the scene host check and the player is not scene host, skip sending
-                    if (!varProps.IgnoreSceneHost && !_entityManager.IsSceneHost) {
+                    if (!CanSend(varProps, false)) {
                         Logger.Info(
                             $"Not scene host, not sending persistent int save update ({itemData.Id}, {itemData.SceneName})");
                         continue;
@@ -503,6 +724,13 @@ internal class SaveManager {
 
                 var itemData = persistentFsmData.PersistentItemKey;
 
+                // The object only took over the state that it already had in the shared world
+                if (value == persistentFsmData.KnownBool) {
+                    continue;
+                }
+
+                persistentFsmData.KnownBool = value;
+
                 Logger.Info($"Value for {itemData} changed to: {value}");
                 
                 if (!_netClient.IsConnected) {
@@ -517,7 +745,7 @@ internal class SaveManager {
                 }
                 
                 // If we should do the scene host check and the player is not scene host, skip sending
-                if (!varProps.IgnoreSceneHost && !_entityManager.IsSceneHost) {
+                if (!CanSend(varProps, value)) {
                     Logger.Info(
                         $"Not scene host, not sending persistent bool save update ({itemData.Id}, {itemData.SceneName})");
                     continue;
@@ -530,6 +758,10 @@ internal class SaveManager {
                 }
 
                 Logger.Info($"Sending persistent bool ({itemData.Id}, {itemData.SceneName}) as save update");
+
+                if (value && GeoShares.IsGeoChest(persistentFsmData)) {
+                    GeoShares.OnChangeHere(index, 0);
+                }
 
                 _netClient.UpdateManager.SetSaveUpdate(
                     index,
@@ -686,7 +918,48 @@ internal class SaveManager {
         var index = saveUpdate.SaveDataIndex;
         var value = saveUpdate.Value;
 
-        UpdateSaveWithData(index, value);
+        if (index == SaveUpdate.BenchRest) {
+            // Another player rested at a bench. Enemies in the current room come back when we enter it again
+            ForgetResetItems();
+            SceneData.instance.ResetSemiPersistentItems();
+            return;
+        }
+
+        UpdateSaveWithData(index, value, true);
+    }
+
+    /// <summary>
+    /// Send the changes of PlayerData now instead of with the next frame.
+    /// </summary>
+    public void SendPlayerData() => OnUpdatePlayerData();
+
+    /// <summary>
+    /// Store and send that the local player took an object. Some objects only store that a while after the player has what
+    /// was in them, and some were not in the room yet when the player entered it.
+    /// </summary>
+    public void SendTaken(ushort index, PersistentItemKey key) {
+        SetTaken(key);
+
+        if (_netClient.IsConnected) {
+            _netClient.UpdateManager.SetSaveUpdate(index, [1]);
+        }
+    }
+
+    /// <summary>
+    /// Store that an object was taken, by the local player or by another one.
+    /// </summary>
+    public void SetTaken(PersistentItemKey key) {
+        foreach (var persistentFsmData in _persistentFsmData.Where(data => data.PersistentItemKey.Equals(key))) {
+            persistentFsmData.KnownBool = true;
+        }
+
+        _receivedBools.Add(key);
+
+        SceneData.instance.SaveMyState(new PersistentBoolData {
+            id = key.Id,
+            sceneName = key.SceneName,
+            activated = true
+        });
     }
 
     /// <summary>
@@ -710,7 +983,7 @@ internal class SaveManager {
             var index = keyValuePair.Key;
             var value = keyValuePair.Value;
 
-            UpdateSaveWithData(index, value);
+            UpdateSaveWithData(index, value, false);
         }
     }
 
@@ -719,9 +992,11 @@ internal class SaveManager {
     /// </summary>
     /// <param name="index">The index of the save data.</param>
     /// <param name="encodedValue">A byte array containing the encoded value of the save data.</param>
+    /// <param name="isLive">Whether it changed just now. What happened before the local player joined only gives a share of
+    /// the Geo if the server stored that.</param>
     /// <exception cref="NotImplementedException">Thrown when the type belonging to the save data cannot be decoded
     /// due to a missing implementation.</exception>
-    private void UpdateSaveWithData(ushort index, byte[] encodedValue) {
+    private void UpdateSaveWithData(ushort index, byte[] encodedValue, bool isLive) {
         var pd = PlayerData.instance;
         var sceneData = SceneData.instance;
 
@@ -791,14 +1066,23 @@ internal class SaveManager {
 
             Logger.Info($"Received geo rock save update: {itemData.Id}, {itemData.SceneName}, {value}");
 
+            var isHere = false;
+
             foreach (var persistentFsmData in _persistentFsmData) {
                 var existingItemData = persistentFsmData.PersistentItemKey;
 
                 if (existingItemData.Id == itemData.Id && existingItemData.SceneName == itemData.SceneName) {
-                    persistentFsmData.SetCurrentInt.Invoke(value);
-                    persistentFsmData.LastIntValue = value;
+                    isHere = true;
+                    persistentFsmData.KnownInt = value;
+                    GeoShares.OnRockHitByOther(index, persistentFsmData, value);
                 }
             }
+
+            if (!isHere && isLive) {
+                GeoShares.OnChangeElsewhere(index, encodedValue.Length > 1 ? encodedValue[1] : null);
+            }
+
+            _receivedGeoRocks[itemData] = value;
 
             sceneData.SaveMyState(new GeoRockData {
                 id = itemData.Id,
@@ -814,23 +1098,66 @@ internal class SaveManager {
 
             Logger.Info($"Received persistent bool save update: {itemData.Id}, {itemData.SceneName}, {value}");
 
+            var isHere = false;
+            // Whether something happens in this room that the object did not do by itself yet
+            var isChanged = false;
+
             foreach (var persistentFsmData in _persistentFsmData) {
                 var existingItemData = persistentFsmData.PersistentItemKey;
 
-                if (existingItemData.Id == itemData.Id && existingItemData.SceneName == itemData.SceneName) {
-                    Logger.Debug($"Setting last bool value for {existingItemData} to {value}");
-                    persistentFsmData.SetCurrentBool.Invoke(value);
-                    persistentFsmData.LastBoolValue = value;
+                if (existingItemData.Id != itemData.Id || existingItemData.SceneName != itemData.SceneName) {
+                    continue;
                 }
+
+                isHere = true;
+                persistentFsmData.KnownBool = value;
+                persistentFsmData.LastBoolValue = value;
+
+                if (persistentFsmData.GetCurrentBool.Invoke() == value) {
+                    continue;
+                }
+
+                isChanged = true;
+
+                if (value && GeoShares.IsGeoChest(persistentFsmData)) {
+                    GeoShares.OnChangeHere(index, 0);
+                }
+
+                var isSetOff = false;
+                if (value && persistentFsmData.SetOff != null) {
+                    try {
+                        isSetOff = persistentFsmData.SetOff.Invoke();
+                    } catch (Exception e) {
+                        Logger.Error($"Could not set off {existingItemData}:\n{e}");
+                    }
+                }
+
+                if (!isSetOff) {
+                    persistentFsmData.SetCurrentBool.Invoke(value);
+                }
+            }
+
+            if (!isHere && value && isLive) {
+                GeoShares.OnChangeElsewhere(index, itemData.Id.Contains("Chest") ? (byte) 1 : null);
+            }
+
+            if (value) {
+                _receivedBools.Add(itemData);
+            } else {
+                _receivedBools.Remove(itemData);
             }
 
             sceneData.SaveMyState(new PersistentBoolData {
                 id = itemData.Id,
                 sceneName = itemData.SceneName,
-                activated = value
+                activated = value,
+                semiPersistent = SaveDataMapping.PersistentBoolVarProperties.TryGetValue(itemData, out var props) &&
+                                 props.Reset
             });
 
-            _saveChanges.ApplyPersistentValueSaveChange(itemData);
+            if (isChanged) {
+                _saveChanges.ApplyPersistentValueSaveChange(itemData);
+            }
         } else if (SaveDataMapping.PersistentIntIndices.TryGetValue(index, out itemData)) {
             if (CheckPlayerSpecificHosting(SaveDataMapping.PersistentIntVarProperties, itemData)) {
                 return;
@@ -851,13 +1178,16 @@ internal class SaveManager {
                 if (existingItemData.Id == itemData.Id && existingItemData.SceneName == itemData.SceneName) {
                     persistentFsmData.SetCurrentInt.Invoke(value);
                     persistentFsmData.LastIntValue = value;
+                    persistentFsmData.KnownInt = value;
                 }
             }
 
             sceneData.SaveMyState(new PersistentIntData {
                 id = itemData.Id,
                 sceneName = itemData.SceneName,
-                value = value
+                value = value,
+                semiPersistent = SaveDataMapping.PersistentIntVarProperties.TryGetValue(itemData, out var props) &&
+                                 props.Reset
             });
             
             _saveChanges.ApplyPersistentValueSaveChange(itemData);
@@ -874,7 +1204,7 @@ internal class SaveManager {
                 return true;
             }
 
-            if (varProps.SyncType != SaveDataMapping.SyncType.Player) {
+            if (varProps.SyncType != SaveDataMapping.SyncType.Player && !IsOwn(varProps)) {
                 return false;
             }
 

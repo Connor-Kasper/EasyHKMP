@@ -343,114 +343,84 @@ internal class GamePatcher {
     }
     
     /// <summary>
-    /// Whether the local player hit the bridge lever.
+    /// The last bridge lever that the local player hit.
     /// </summary>
-    private bool _localPlayerBridgeLever;
+    private BridgeLever _localBridgeLever;
     
     /// <summary>
-    /// On Hook that stores a boolean depending on whether the local player hit the bridge lever or not. Used in the
-    /// IL Hook below.
+    /// On Hook that stores the bridge lever if the local player hit it. Used in the IL Hook below.
     /// </summary>
     private void BridgeLeverOnTriggerEnter2D(On.BridgeLever.orig_OnTriggerEnter2D orig, BridgeLever self, Collider2D collision) {
         var activated = ReflectionHelper.GetField<BridgeLever, bool>(self, "activated");
         
-        if (!activated && collision.tag == "Nail Attack") {
-            _localPlayerBridgeLever = collision.transform.parent?.parent?.tag == "Player";
+        if (!activated && collision.tag == "Nail Attack" && collision.transform.parent?.parent?.tag == "Player") {
+            _localBridgeLever = self;
         }
         
         orig(self, collision);
     }
     
     /// <summary>
-    /// IL Hook to modify the OpenBridge method of BridgeLever to exclude locking players in place that did not hit
-    /// the lever.
+    /// IL Hook to modify the OpenBridge method of BridgeLever to exclude freezing the game, shaking the screen and locking
+    /// players in place for players that did not hit the lever.
     /// </summary>
     private void BridgeLeverOnOpenBridge(ILContext il) {
         try {
             // Create a cursor for this context
             var c = new ILCursor(il);
 
-            // Define the collection of instructions that matches the FreezeMoment call
-            Func<Instruction, bool>[] freezeMomentInstructions = [
+            var leverField = typeof(BridgeLever).GetNestedType("<OpenBridge>d__13", BindingFlags).GetField("<>4__this");
+
+            // Goto before the FreezeMoment call and skip that and the camera shake
+            c.GotoNext(
+                MoveType.Before,
                 i => i.MatchCall(typeof(global::GameManager), "get_instance"),
                 i => i.MatchLdcI4(1),
                 i => i.MatchCallvirt(typeof(global::GameManager), "FreezeMoment")
-            ];
-
-            // Goto after the FreezeMoment call
-            c.GotoNext(MoveType.Before, freezeMomentInstructions);
-            
-            // Emit a delegate that puts the boolean on the stack
-            c.EmitDelegate(() => _localPlayerBridgeLever);
-
-            // Define the label to branch to
-            var afterFreezeLabel = c.DefineLabel();
-            
-            // Then emit an instruction that branches to after the freeze if the boolean is false
-            c.Emit(OpCodes.Brfalse, afterFreezeLabel);
-
-            // Goto after the FreezeMoment call
-            c.GotoNext(MoveType.After, freezeMomentInstructions);
-            
-            // Mark the label after the FreezeMoment call so we branch here
-            c.MarkLabel(afterFreezeLabel);
-            
-            // Goto after the rumble call
-            c.GotoNext(
-                MoveType.After,
-                i => i.MatchCall(typeof(GameCameras), "get_instance"),
-                i => i.MatchLdfld(typeof(GameCameras), "cameraShakeFSM"),
-                i => i.MatchLdstr("RumblingMed"),
-                i => i.MatchLdcI4(1),
-                i => i.MatchCall(typeof(FSMUtility), "SetBool")
             );
-            
-            // Emit a delegate that puts the boolean on the stack
-            c.EmitDelegate(() => _localPlayerBridgeLever);
-            
-            // Define the label to branch to
-            var afterRoarEnterLabel = c.DefineLabel();
-            
-            // Emit another instruction that branches over the roar enter FSM calls
-            c.Emit(OpCodes.Brfalse, afterRoarEnterLabel);
-            
-            // Goto after the roar enter call
-            c.GotoNext(
-                MoveType.After, 
+            SkipForOthers(
+                i => i.MatchLdstr("EnemyKillShake"),
+                i => i.MatchCallvirt(typeof(PlayMakerFSM), "SendEvent")
+            );
+
+            // Goto before the start of the rumble and skip that and the roar enter FSM calls
+            c.GotoNext(MoveType.Before, GetRumbleInstructions(1));
+            SkipForOthers(
                 i => i.MatchLdstr("ROAR ENTER"),
                 i => i.MatchLdcI4(0),
                 i => i.MatchCall(typeof(FSMUtility), "SendEventToGameObject")
             );
-            
-            // Mark the label after the Roar Enter call so we branch here
-            c.MarkLabel(afterRoarEnterLabel);
-            
-            // Define the collection of instructions that matches the roar exit FSM call
-            Func<Instruction, bool>[] roarExitInstructions = [
-                i => i.MatchCall(typeof(HeroController), "get_instance"),
-                i => i.MatchCallvirt(typeof(Component), "get_gameObject"),
+
+            // Goto before the end of the rumble and skip that and the roar exit FSM call
+            c.GotoNext(MoveType.Before, GetRumbleInstructions(0));
+            SkipForOthers(
                 i => i.MatchLdstr("ROAR EXIT"),
                 i => i.MatchLdcI4(0),
                 i => i.MatchCall(typeof(FSMUtility), "SendEventToGameObject")
+            );
+
+            return;
+
+            Func<Instruction, bool>[] GetRumbleInstructions(int value) => [
+                i => i.MatchCall(typeof(GameCameras), "get_instance"),
+                i => i.MatchLdfld(typeof(GameCameras), "cameraShakeFSM"),
+                i => i.MatchLdstr("RumblingMed"),
+                i => i.MatchLdcI4(value),
+                i => i.MatchCall(typeof(FSMUtility), "SetBool")
             ];
-            
-            // Goto before the roar exit FSM call 
-            c.GotoNext(MoveType.Before, roarExitInstructions);
-            
-            // Emit a delegate that puts the boolean on the stack
-            c.EmitDelegate(() => _localPlayerBridgeLever);
-            
-            // Define the label to branch to
-            var afterRoarExitLabel = c.DefineLabel();
-            
-            // Emit the last instruction to branch over the roar exit call
-            c.Emit(OpCodes.Brfalse, afterRoarExitLabel);
-            
-            // Goto after the roar exit FSM call
-            c.GotoNext(MoveType.After, roarExitInstructions);
-            
-            // Mark the label so we branch here
-            c.MarkLabel(afterRoarExitLabel);
+
+            // Branch from here to after the given instructions if the local player did not hit this lever
+            void SkipForOthers(params Func<Instruction, bool>[] lastInstructions) {
+                var afterLabel = c.DefineLabel();
+
+                c.Emit(OpCodes.Ldarg_0);
+                c.Emit(OpCodes.Ldfld, leverField);
+                c.EmitDelegate<Func<BridgeLever, bool>>(lever => lever == _localBridgeLever);
+                c.Emit(OpCodes.Brfalse, afterLabel);
+
+                c.GotoNext(MoveType.After, lastInstructions);
+                c.MarkLabel(afterLabel);
+            }
         } catch (Exception e) {
             Logger.Error($"Could not change BridgeLever#OnOpenBridge IL: \n{e}");
         }

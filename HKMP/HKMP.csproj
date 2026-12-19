@@ -83,6 +83,11 @@
             <HintPath>$(References)\Assembly-CSharp-firstpass.dll</HintPath>
             <Private>False</Private>
         </Reference>
+        <Reference Include="UnityEngine.UnityWebRequestModule">
+            <HintPath>$(References)\UnityEngine.UnityWebRequestModule.dll</HintPath>
+            <Private>False</Private>
+        </Reference>
+        <Reference Include="System.IO.Compression" />
         <Reference Include="UnityEngine.IMGUIModule">
             <HintPath>$(References)\UnityEngine.IMGUIModule.dll</HintPath>
             <Private>False</Private>

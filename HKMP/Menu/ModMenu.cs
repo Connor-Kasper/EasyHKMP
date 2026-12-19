@@ -12,8 +12,10 @@ using Hkmp.Networking.Client;
 using Hkmp.Util;
 using Modding;
 using Modding.Menu;
+using Modding.Menu.Components;
 using Modding.Menu.Config;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using Logger = Hkmp.Logging.Logger;
 
@@ -28,6 +30,42 @@ internal class ModMenu {
     /// applied.
     /// </summary>
     private const float SettingApplyDelay = 1.5f;
+
+    /// <summary>
+    /// The height of an entry in the rules menu, and in the damage menu, which has longer descriptions.
+    /// </summary>
+    private const float RuleHeight = 115f;
+    private const float DamageHeight = 150f;
+
+    /// <summary>
+    /// The text for options that cannot change during a game.
+    /// </summary>
+    private const string NextHostText = "Starts the next time you host.";
+
+    /// <summary>
+    /// The options for saves, enemies and what happens to shared Geo when someone dies.
+    /// </summary>
+    private static readonly string[] SavesNames = ["Host's World", "Own Files"];
+    private static readonly string[] EnemiesNames = ["Shared", "Shared, Own Bosses", "Own"];
+    private static readonly string[] DeathNames = ["Geo in Shade", "No Geo Lost"];
+
+    /// <summary>
+    /// The order of the rules in the menu. Other rules come after these.
+    /// </summary>
+    private static readonly string[] RuleOrder = [
+        nameof(ServerSettings.IsGeoShared),
+        nameof(ServerSettings.KeepGeoOnDeath),
+        nameof(ServerSettings.AreItemsShared),
+        nameof(ServerSettings.IsEssenceShared),
+        nameof(ServerSettings.IsPvpEnabled),
+        nameof(ServerSettings.IsBodyDamageEnabled),
+        nameof(ServerSettings.AllowParries),
+        nameof(ServerSettings.AlwaysShowMapIcons),
+        nameof(ServerSettings.OnlyBroadcastMapIconWithWaywardCompass),
+        nameof(ServerSettings.DisplayNames),
+        nameof(ServerSettings.TeamsEnabled),
+        nameof(ServerSettings.AllowSkins)
+    ];
 
     /// <summary>
     /// The HKMP mod settings instance.
@@ -76,9 +114,56 @@ internal class ModMenu {
     private MenuScreen _damageSettingsMenu;
 
     /// <summary>
-    /// The option for what is shared and saved.
+    /// The option for which save files are used.
     /// </summary>
-    private MenuOptionHorizontal _saveModeOption;
+    private MenuOptionHorizontal _savesOption;
+
+    /// <summary>
+    /// The option for whether everyone fights the same enemies.
+    /// </summary>
+    private MenuOptionHorizontal _enemiesOption;
+
+    /// <summary>
+    /// The menu with buttons that change several rules at once.
+    /// </summary>
+    private MenuScreen _presetsMenu;
+
+    /// <summary>
+    /// The texts below the buttons in the presets menu, with what they say before the button is pressed.
+    /// </summary>
+    private readonly Dictionary<Text, string> _presetTexts = new();
+
+    /// <summary>
+    /// The options of the rules by the name of the setting.
+    /// </summary>
+    private readonly Dictionary<string, MenuOptionHorizontal> _ruleOptions = new();
+
+    /// <summary>
+    /// The entries of the rules menu from top to bottom, and where the visible ones go.
+    /// </summary>
+    private readonly List<RectTransform> _ruleEntries = [];
+    private readonly List<Vector2> _ruleEntryPositions = [];
+
+    /// <summary>
+    /// The part of the rules menu that scrolls, and its height with all entries.
+    /// </summary>
+    private RectTransform _rulesContent;
+    private float _rulesContentHeight;
+
+    /// <summary>
+    /// The rules that the server sent last.
+    /// </summary>
+    private readonly ServerSettings _receivedServerSettings = new();
+
+    /// <summary>
+    /// Whether rules were changed in the menu and not sent to the server yet.
+    /// </summary>
+    private bool _hasUnsentRules;
+
+    /// <summary>
+    /// Whether the server that we are connected to uses the world of the host.
+    /// </summary>
+    private bool _isServerWorldShared;
 
     /// <summary>
     /// The IDs of the installed skins, in the order of the skin option. The first is the default skin.
@@ -159,11 +244,17 @@ internal class ModMenu {
     /// Initialize the mod menu by registering hooks.
     /// </summary>
     public void Initialize() {
-        _netClient.ConnectEvent += _ => {
+        _netClient.ConnectEvent += serverInfo => {
+            _isServerWorldShared = serverInfo.ShareSaves;
             OnClientConnectionChange(true);
+            UpdateGeoOptions();
         };
         _netClient.DisconnectEvent += () => {
             OnClientConnectionChange(false);
+            _hasUnsentRules = false;
+
+            // Show our own rules again instead of those of the server
+            OnServerSettingsChanged(_serverManager.InternalServerSettings);
         };
         _clientManager.TeamChangedEvent += team => {
             _teamHorizontalOption?.SetOptionTo((int) team);
@@ -181,10 +272,42 @@ internal class ModMenu {
                 ModifySkinHorizontalOption(newSettings.AllowSkins);
             }
 
-            foreach (var action in _serverSettingsChangedCallbacks) {
-                action.Invoke(newSettings);
-            }
+            OnServerSettingsChanged(KeepUnsentRules(newSettings));
         };
+    }
+
+    /// <summary>
+    /// Keep the rules that were changed in the menu while the server was still handling an earlier change. Otherwise,
+    /// the update for the earlier change would undo them.
+    /// </summary>
+    /// <param name="newSettings">The server settings that the server sent.</param>
+    /// <returns>The server settings to show.</returns>
+    private ServerSettings KeepUnsentRules(ServerSettings newSettings) {
+        var settings = new ServerSettings();
+        settings.SetAllProperties(newSettings);
+
+        if (_hasUnsentRules) {
+            foreach (var prop in typeof(ServerSettings).GetProperties()) {
+                var value = prop.GetValue(_localServerSettings);
+                if (!value.Equals(prop.GetValue(_receivedServerSettings))) {
+                    prop.SetValue(settings, value);
+                }
+            }
+        }
+
+        _receivedServerSettings.SetAllProperties(newSettings);
+        return settings;
+    }
+
+    /// <summary>
+    /// Show server settings that were not changed with the options in the menu.
+    /// </summary>
+    private void OnServerSettingsChanged(ServerSettings newSettings) {
+        foreach (var action in _serverSettingsChangedCallbacks) {
+            action.Invoke(newSettings);
+        }
+
+        UpdateGeoOptions();
     }
 
     /// <summary>
@@ -214,14 +337,14 @@ internal class ModMenu {
                 c.AddMenuButton("Game Rules", new MenuButtonConfig {
                     Label = "Game Rules",
                     SubmitAction = _ => {
-                        // The saves option can also be changed in the multiplayer menu
-                        _saveModeOption.menuSetting.RefreshValueFromGameSettings();
-                        UIManager.instance.UIGoToDynamicMenu(_serverSettingsMenu);
+                        // These can also be changed in the multiplayer menu
+                        UpdateModeOptions();
+                        OpenAtTop(_serverSettingsMenu);
                     },
                     Proceed = true,
                     CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(modListMenu),
                     Description = new DescriptionInfo {
-                        Text = "PvP, map icons, shared progress and damage. The host decides these."
+                        Text = "Saves, enemies, Geo, PvP and more. The host decides these."
                     }
                 });
             }
@@ -327,10 +450,16 @@ internal class ModMenu {
 
         var serverSettingsProps = typeof(ServerSettings).GetProperties();
         var damageProps = serverSettingsProps.Where(IsDamageAmount).ToArray();
-        var ruleProps = serverSettingsProps.Where(prop => !IsDamageAmount(prop)).ToArray();
+        var ruleProps = serverSettingsProps
+            .Where(prop => !IsDamageAmount(prop))
+            .OrderBy(prop => RuleOrder.Contains(prop.Name) ? Array.IndexOf(RuleOrder, prop.Name) : RuleOrder.Length)
+            .ToArray();
 
-        var rulesMenu = CreateRulesMenu("Game Rules", _hkmpMenu, ruleProps, 5, AddPresets);
-        _damageSettingsMenu = CreateRulesMenu("PvP Damage", rulesMenu, damageProps, 0, null);
+        var rulesMenu = CreateRulesMenu("Game Rules", _hkmpMenu, ruleProps, RuleHeight, 2, AddModeOptions, 2, AddSubmenuButtons);
+        _damageSettingsMenu = CreateRulesMenu("PvP Damage", rulesMenu, damageProps, DamageHeight);
+        _presetsMenu = CreatePresetsMenu(rulesMenu);
+
+        UpdateModeOptions();
 
         return rulesMenu;
     }
@@ -341,57 +470,193 @@ internal class ModMenu {
     private static bool IsDamageAmount(PropertyInfo prop) => prop.PropertyType == typeof(byte);
 
     /// <summary>
-    /// Add the buttons that set several rules at once, and the option for shared progress.
+    /// Add the options for which save files are used and which enemies are shared.
     /// </summary>
     /// <param name="c">The content area to add to.</param>
-    private void AddPresets(ContentArea c) {
-        AddButton("CoopPreset", "Use Co-op Rules", "PvP off and everyone on the map. Does not change the saves option.", () => {
-            ChangeRules(rules => {
-                rules.IsPvpEnabled = false;
-                rules.AlwaysShowMapIcons = true;
-                rules.DisplayNames = true;
-            });
-        });
-
-        AddButton("PvpPreset", "Use PvP Rules", "PvP on, only compass wearers on the map. Does not change the saves option.", () => {
-            ChangeRules(rules => {
-                rules.IsPvpEnabled = true;
-                rules.AlwaysShowMapIcons = false;
-                rules.OnlyBroadcastMapIconWithWaywardCompass = true;
-                rules.DisplayNames = true;
-            });
-        });
-
-        AddButton("ResetRules", "Reset All Rules", "Put every rule, damage amount and the saves option back to normal", () => {
-            _modSettings.SaveMode = SaveMode.SharedWorld;
-            _saveModeOption.SetOptionTo((int) SaveMode.SharedWorld);
-            ChangeRules(rules => rules.SetAllProperties(new ServerSettings()));
-        });
-
-        c.AddHorizontalOption(
-            "SaveModeOption",
-            new HorizontalOptionConfig {
-                Options = ["Own Files", "Own Files, Same Enemies", "Host's World"],
-                Label = "Saves",
-                ApplySetting = (_, i) => _modSettings.SaveMode = (SaveMode) i,
-                RefreshSetting = (s, _) => s.optionList.SetOptionTo((int) _modSettings.SaveMode),
-                CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu),
-                Description = new DescriptionInfo {
-                    Text = "Which save file players use. Starts the next time you host."
-                }
-            },
-            out _saveModeOption
+    private void AddModeOptions(ContentArea c) {
+        _savesOption = AddModeOption(
+            "SavesOption",
+            "Saves",
+            SavesNames,
+            i => SaveModeExtensions.Create(i == 0, _modSettings.SaveMode.GetEnemyMode())
         );
-        _saveModeOption.menuSetting.RefreshValueFromGameSettings();
+        _enemiesOption = AddModeOption(
+            "EnemiesOption",
+            "Enemies",
+            EnemiesNames,
+            i => SaveModeExtensions.Create(_modSettings.SaveMode.HasSharedWorld(), EnemyMode.Shared - i)
+        );
 
-        c.AddMenuButton("DamageMenu", new MenuButtonConfig {
-            Label = "PvP Damage",
-            SubmitAction = _ => UIManager.instance.UIGoToDynamicMenu(_damageSettingsMenu),
-            Proceed = true,
-            CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu),
-            Description = new DescriptionInfo {
-                Text = "How much each attack hurts other players"
+        return;
+
+        MenuOptionHorizontal AddModeOption(string name, string label, string[] options, Func<int, SaveMode> getMode) {
+            c.AddHorizontalOption(
+                name,
+                new HorizontalOptionConfig {
+                    Options = options,
+                    Label = label,
+                    ApplySetting = (_, i) => {
+                        _modSettings.SaveMode = getMode.Invoke(i);
+                        UpdateModeOptions();
+                    },
+                    RefreshSetting = (_, _) => { },
+                    CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu),
+                    Description = new DescriptionInfo {
+                        Text = ""
+                    }
+                },
+                out var option
+            );
+
+            return option;
+        }
+    }
+
+    /// <summary>
+    /// Show the current choices for saves and enemies, and what they mean.
+    /// </summary>
+    private void UpdateModeOptions() {
+        var isWorldShared = _modSettings.SaveMode.HasSharedWorld();
+        var enemyMode = _modSettings.SaveMode.GetEnemyMode();
+
+        _savesOption.SetOptionTo(isWorldShared ? 0 : 1);
+        SetDescription(_savesOption, (isWorldShared
+            ? "Everyone plays in your world."
+            : "Everyone plays on their own file."
+        ) + " " + NextHostText);
+
+        _enemiesOption.SetOptionTo(EnemyMode.Shared - enemyMode);
+        SetDescription(_enemiesOption, enemyMode switch {
+            EnemyMode.Shared => "Everyone fights the same enemies.",
+            EnemyMode.SharedOwnBosses => "Everyone beats bosses themselves.",
+            _ => "Everyone fights their own enemies."
+        } + " " + NextHostText);
+
+        UpdateGeoOptions();
+    }
+
+    /// <summary>
+    /// Whether Geo, items and Essence can be shared, which needs the world of the host.
+    /// </summary>
+    private bool CanShareGeo => _netClient.IsConnected ? _isServerWorldShared : _modSettings.SaveMode.HasSharedWorld();
+
+    /// <summary>
+    /// Show whether Geo is shared, and only if it is, the option for what happens to it when someone dies.
+    /// </summary>
+    private void UpdateGeoOptions() {
+        if (_ruleOptions.TryGetValue(nameof(ServerSettings.AreItemsShared), out var itemOption) && itemOption) {
+            itemOption.SetOptionTo(CanShareGeo && _localServerSettings.AreItemsShared ? 1 : 0);
+            SetDescription(itemOption, CanShareGeo
+                ? "When one player finds an item or ability, everyone gets it"
+                : "Only works with Saves: Host's World"
+            );
+        }
+
+        if (_ruleOptions.TryGetValue(nameof(ServerSettings.IsEssenceShared), out var essenceOption) && essenceOption) {
+            essenceOption.SetOptionTo(CanShareGeo && _localServerSettings.IsEssenceShared ? 1 : 0);
+            SetDescription(essenceOption, CanShareGeo
+                ? "Everyone gets the Essence that one player collects"
+                : "Only works with Saves: Host's World"
+            );
+        }
+
+        if (!_ruleOptions.TryGetValue(nameof(ServerSettings.IsGeoShared), out var geoOption) || !geoOption ||
+            !_ruleOptions.TryGetValue(nameof(ServerSettings.KeepGeoOnDeath), out var deathOption) || !deathOption) {
+            return;
+        }
+
+        var isShared = CanShareGeo && _localServerSettings.IsGeoShared;
+
+        geoOption.SetOptionTo(isShared ? 1 : 0);
+        SetDescription(geoOption, CanShareGeo
+            ? "Everyone uses the same Geo. Each piece can be picked up once."
+            : "Only works with Saves: Host's World"
+        );
+        SetDescription(deathOption, _localServerSettings.KeepGeoOnDeath
+            ? "The shared Geo stays when someone dies"
+            : "The Geo goes in their shade. Beat it to get it back for everyone."
+        );
+
+        if (!isShared && deathOption.gameObject == EventSystem.current?.currentSelectedGameObject) {
+            geoOption.Select();
+        }
+
+        deathOption.gameObject.SetActive(isShared);
+
+        // Close the gap that a hidden entry leaves
+        var index = 0;
+        foreach (var entry in _ruleEntries.Where(entry => entry.gameObject.activeSelf)) {
+            entry.anchoredPosition = _ruleEntryPositions[index++];
+        }
+
+        _rulesContent.sizeDelta = new Vector2(
+            _rulesContent.sizeDelta.x,
+            _rulesContentHeight - (_ruleEntries.Count - index) * RuleHeight
+        );
+
+        // Skip the hidden entry when moving through the menu
+        var selectables = _ruleEntries
+            .Where(entry => entry.gameObject.activeSelf)
+            .Select(entry => entry.GetComponent<Selectable>())
+            .ToList();
+        var geoIndex = selectables.IndexOf(geoOption);
+        for (var i = geoIndex; i < geoIndex + 2; i++) {
+            var upper = selectables[i].navigation;
+            upper.selectOnDown = selectables[i + 1];
+            selectables[i].navigation = upper;
+
+            var lower = selectables[i + 1].navigation;
+            lower.selectOnUp = selectables[i];
+            selectables[i + 1].navigation = lower;
+        }
+    }
+
+    /// <summary>
+    /// Change the text that is shown below a menu entry when it is selected.
+    /// </summary>
+    private static void SetDescription(MenuSelectable entry, string text) =>
+        entry.transform.Find("Description").GetComponent<Text>().text = text;
+
+    /// <summary>
+    /// Set the entry that is selected when the given menu opens.
+    /// </summary>
+    private static void SetFirstSelected(MenuScreen menu, Selectable entry) {
+        menu.defaultHighlight = entry;
+        menu.GetComponent<AutoSelector>().Start = entry;
+    }
+
+    /// <summary>
+    /// Go to a menu with its first entry selected.
+    /// </summary>
+    private static void OpenAtTop(MenuScreen menu) {
+        var firstEntry = menu.content.GetComponentsInChildren<MenuSelectable>(true).FirstOrDefault();
+        if (firstEntry) {
+            SetFirstSelected(menu, firstEntry);
+        }
+
+        var scrollRect = menu.GetComponentInChildren<ScrollRect>(true);
+        if (scrollRect) {
+            // Not with the scrollbar, since that does not work for a menu that was never open
+            scrollRect.content.anchoredPosition = new Vector2(scrollRect.content.anchoredPosition.x, 0f);
+        }
+
+        UIManager.instance.UIGoToDynamicMenu(menu);
+    }
+
+    /// <summary>
+    /// Add the buttons that go to the other menus with rules.
+    /// </summary>
+    /// <param name="c">The content area to add to.</param>
+    private void AddSubmenuButtons(ContentArea c) {
+        AddButton("DamageMenu", "PvP Damage", "How much each attack hurts other players", () => {
+            OpenAtTop(_damageSettingsMenu);
+        });
+        AddButton("PresetsMenu", "Presets", "Change several rules at once, or put everything back to normal", () => {
+            foreach (var pair in _presetTexts) {
+                pair.Key.text = pair.Value;
             }
+
+            OpenAtTop(_presetsMenu);
         });
 
         return;
@@ -400,14 +665,92 @@ internal class ModMenu {
             name,
             new MenuButtonConfig {
                 Label = label,
-                SubmitAction = _ => onPress.Invoke(),
-                Proceed = false,
+                SubmitAction = button => {
+                    // Come back to this button instead of the first entry
+                    SetFirstSelected(_serverSettingsMenu, button);
+                    onPress.Invoke();
+                },
+                Proceed = true,
                 CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu),
                 Description = new DescriptionInfo {
                     Text = description
                 }
             }
         );
+    }
+
+    /// <summary>
+    /// Create the menu with the buttons that set several rules at once.
+    /// </summary>
+    /// <param name="rulesMenu">The menu to go back to.</param>
+    private MenuScreen CreatePresetsMenu(MenuScreen rulesMenu) {
+        _presetTexts.Clear();
+
+        var builder = MenuUtils.CreateMenuBuilderWithBackButton("Presets", rulesMenu, out _);
+        builder.AddContent(
+            RegularGridLayout.CreateVerticalLayout(150f),
+            c => {
+                AddButton(
+                    c,
+                    "CoopPreset",
+                    "Use Co-op Rules",
+                    "PvP off, everyone on the map and names shown. The rest stays.",
+                    "Co-op rules are on",
+                    () => ChangeRules(rules => {
+                        rules.IsPvpEnabled = false;
+                        rules.AlwaysShowMapIcons = true;
+                        rules.DisplayNames = true;
+                    })
+                );
+                AddButton(
+                    c,
+                    "PvpPreset",
+                    "Use PvP Rules",
+                    "PvP on, only compass wearers on the map and names shown. The rest stays.",
+                    "PvP rules are on",
+                    () => ChangeRules(rules => {
+                        rules.IsPvpEnabled = true;
+                        rules.AlwaysShowMapIcons = false;
+                        rules.OnlyBroadcastMapIconWithWaywardCompass = true;
+                        rules.DisplayNames = true;
+                    })
+                );
+                AddButton(
+                    c,
+                    "ResetRules",
+                    "Reset All Rules",
+                    "Put every rule back to normal, also Saves, Enemies, Shared Geo, Shared Items and PvP Damage",
+                    "All rules are back to normal",
+                    () => {
+                        _modSettings.SaveMode = SaveMode.SharedWorld;
+                        ChangeRules(rules => rules.SetAllProperties(new ServerSettings()));
+                        UpdateModeOptions();
+                    }
+                );
+            }
+        );
+
+        return builder.Build();
+
+        void AddButton(ContentArea c, string name, string label, string description, string doneText, Action onPress) {
+            c.AddMenuButton(
+                name,
+                new MenuButtonConfig {
+                    Label = label,
+                    SubmitAction = button => {
+                        onPress.Invoke();
+                        SetDescription(button, doneText);
+                    },
+                    Proceed = false,
+                    CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(rulesMenu),
+                    Description = new DescriptionInfo {
+                        Text = description
+                    }
+                },
+                out var menuButton
+            );
+            _presetTexts[menuButton.transform.Find("Description").GetComponent<Text>()] = description;
+        }
     }
 
     /// <summary>
@@ -419,9 +762,7 @@ internal class ModMenu {
         change.Invoke(newSettings);
 
         // These update the menu options and our local settings
-        foreach (var action in _serverSettingsChangedCallbacks) {
-            action.Invoke(newSettings);
-        }
+        OnServerSettingsChanged(newSettings);
 
         HandleUpdateServerSettings();
     }
@@ -432,16 +773,25 @@ internal class ModMenu {
     /// <param name="title">The title of the menu.</param>
     /// <param name="parentMenu">The menu to go back to.</param>
     /// <param name="serverSettingsProps">The properties of the server settings to show.</param>
-    /// <param name="extraCount">The number of entries that are added before the settings.</param>
-    /// <param name="addExtra">Action that adds these entries, or null.</param>
+    /// <param name="entryHeight">The height of an entry.</param>
+    /// <param name="countBefore">The number of entries that are added before the settings.</param>
+    /// <param name="addBefore">Action that adds these entries, or null.</param>
+    /// <param name="countAfter">The number of entries that are added after the settings.</param>
+    /// <param name="addAfter">Action that adds these entries, or null.</param>
     /// <returns>The built menu screen.</returns>
     private MenuScreen CreateRulesMenu(
         string title,
         MenuScreen parentMenu,
         PropertyInfo[] serverSettingsProps,
-        int extraCount,
-        Action<ContentArea> addExtra
+        float entryHeight,
+        int countBefore = 0,
+        Action<ContentArea> addBefore = null,
+        int countAfter = 0,
+        Action<ContentArea> addAfter = null
     ) {
+        GameObject content = null;
+        var contentHeight = (serverSettingsProps.Length + countBefore + countAfter) * entryHeight;
+
         var builder = MenuUtils.CreateMenuBuilderWithBackButton(
             title,
             parentMenu,
@@ -463,10 +813,11 @@ internal class ModMenu {
                     },
                     CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(parentMenu)
                 },
-                new RelLength((serverSettingsProps.Length + extraCount) * 150f),
-                RegularGridLayout.CreateVerticalLayout(150f),
+                new RelLength(contentHeight),
+                RegularGridLayout.CreateVerticalLayout(entryHeight),
                 scrollGridContentArea => {
-                    addExtra?.Invoke(scrollGridContentArea);
+                    content = scrollGridContentArea.ContentObject;
+                    addBefore?.Invoke(scrollGridContentArea);
 
                     foreach (var propInfo in serverSettingsProps) {
                         var name = propInfo.Name;
@@ -482,11 +833,17 @@ internal class ModMenu {
                         Action<ServerSettings, MenuOptionHorizontal> serverSettingsChangedAction;
 
                         if (type == typeof(bool)) {
-                            options = ["Off", "On"];
+                            options = name == nameof(ServerSettings.KeepGeoOnDeath) ? DeathNames : ["Off", "On"];
 
                             saver = i => {
-                                ReflectionHelper.SetProperty(_localServerSettings, name, i == 1);
-                                HandleUpdateServerSettings();
+                                if (name is not (nameof(ServerSettings.IsGeoShared) or nameof(ServerSettings.AreItemsShared) or
+                                        nameof(ServerSettings.IsEssenceShared)) ||
+                                    CanShareGeo) {
+                                    ReflectionHelper.SetProperty(_localServerSettings, name, i == 1);
+                                    HandleUpdateServerSettings();
+                                }
+
+                                UpdateGeoOptions();
                             };
                             loader = () => ReflectionHelper.GetProperty<ServerSettings, bool>(_localServerSettings, name)
                                 ? 1
@@ -558,16 +915,77 @@ internal class ModMenu {
                             out var horizontalOption
                         );
                         horizontalOption.menuSetting.RefreshValueFromGameSettings();
+                        _ruleOptions[name] = horizontalOption;
 
                         _serverSettingsChangedCallbacks.Add(newSettings => {
                             serverSettingsChangedAction.Invoke(newSettings, horizontalOption);
                         });
                     }
-                }
+
+                    addAfter?.Invoke(scrollGridContentArea);
+                },
+                out _,
+                out var scrollbar
             );
+
+            foreach (Transform entry in content!.transform) {
+                UnityEngine.Object.DestroyImmediate(entry.GetComponent<ScrollPaneSelector>());
+
+                var scroller = entry.gameObject.AddComponent<ScrollToSelected>();
+                scroller.Content = (RectTransform) content.transform;
+                scroller.Margin = entryHeight / 2f;
+            }
+
+            AddScrollHint(nullContentArea, scrollbar);
         });
 
-        return builder.Build();
+        var menu = builder.Build();
+
+        if (parentMenu == _hkmpMenu) {
+            _rulesContent = content.GetComponent<RectTransform>();
+            _rulesContentHeight = _rulesContent.sizeDelta.y;
+
+            _ruleEntries.Clear();
+            _ruleEntryPositions.Clear();
+            foreach (Transform entry in content.transform) {
+                _ruleEntries.Add((RectTransform) entry);
+                _ruleEntryPositions.Add(((RectTransform) entry).anchoredPosition);
+            }
+        }
+
+        return menu;
+    }
+
+    /// <summary>
+    /// Add a text that is shown as long as there are more entries further down.
+    /// </summary>
+    private static void AddScrollHint(ContentArea c, Scrollbar scrollbar) {
+        c.AddTextPanel(
+            "ScrollHint",
+            new RelVector2(new Vector2(600f, 50f)),
+            new TextPanelConfig {
+                Text = "More below",
+                Size = 36,
+                Font = TextPanelConfig.TextFont.Perpetua,
+                Anchor = TextAnchor.MiddleCenter
+            },
+            out var hint
+        );
+
+        hint.color = new Color(1f, 1f, 1f, 0.9f);
+
+        // Right below the scrollbar
+        var bar = scrollbar.GetComponent<RectTransform>();
+        var transform = hint.rectTransform;
+        transform.anchorMin = transform.anchorMax = new Vector2(1f, 0f);
+        transform.pivot = new Vector2(0.5f, 1f);
+        transform.anchoredPosition = new Vector2(bar.anchoredPosition.x + bar.rect.width * (0.5f - bar.pivot.x), -5f);
+
+        scrollbar.onValueChanged.AddListener(Update);
+        Update(scrollbar.value);
+        return;
+
+        void Update(float value) => hint.enabled = value > 0.02f;
     }
 
     /// <summary>
@@ -602,7 +1020,14 @@ internal class ModMenu {
             return;
         }
         
+        _hasUnsentRules = true;
+
         RunActionWhenNoChanges(() => {
+            if (!_hasUnsentRules) {
+                return;
+            }
+
+            _hasUnsentRules = false;
             _netClient.UpdateManager.SetServerSettingsUpdate(_localServerSettings);
         }, ref _delayedApplyServerSettingsRoutine);
     }
@@ -701,7 +1126,7 @@ internal class ModMenu {
     /// <param name="delay">The delay in seconds.</param>
     /// <returns>The coroutine of the delayed invocation.</returns>
     private static IEnumerator RunActionWithDelay(Action action, float delay) {
-        yield return new WaitForSeconds(delay);
+        yield return new WaitForSecondsRealtime(delay);
         
         action.Invoke();
     }

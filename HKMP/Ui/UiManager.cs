@@ -73,6 +73,11 @@ internal class UiManager : IUiManager {
     internal static GameObject UiGameObject;
 
     /// <summary>
+    /// Shows what the local player got from others.
+    /// </summary>
+    internal static ItemPopups ItemPopups;
+
+    /// <summary>
     /// The chat box instance.
     /// </summary>
     internal static ChatBox InternalChatBox;
@@ -88,9 +93,14 @@ internal class UiManager : IUiManager {
     public event Action<ushort> RequestKickEvent;
 
     /// <summary>
-    /// Function to get the ID and name of the connected players, except the host.
+    /// Event that is fired when the host allows or disallows the player with the given ID to change rules.
     /// </summary>
-    public Func<List<(ushort Id, string Name)>> GetOtherPlayers {
+    public event Action<ushort, bool> RequestPermissionEvent;
+
+    /// <summary>
+    /// Function to get the ID, name and permission of the connected players, except the host.
+    /// </summary>
+    public Func<List<(ushort Id, string Name, bool IsAllowed)>> GetOtherPlayers {
         set => _hostInterface.GetOtherPlayers = value;
     }
 
@@ -218,12 +228,14 @@ internal class UiManager : IUiManager {
 
         _hostInterface = new HostInterface();
         _hostInterface.KickEvent += id => RequestKickEvent?.Invoke(id);
+        _hostInterface.PermissionEvent += (id, isAllowed) => RequestPermissionEvent?.Invoke(id, isAllowed);
 
         var inGameGroup = new ComponentGroup(parent: uiGroup);
 
         var infoBoxGroup = new ComponentGroup(parent: inGameGroup);
 
         InternalChatBox = new ChatBox(infoBoxGroup, _modSettings);
+        ItemPopups = new ItemPopups(infoBoxGroup);
 
         var pingGroup = new ComponentGroup(parent: inGameGroup);
 

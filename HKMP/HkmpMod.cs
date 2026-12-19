@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using Hkmp.Game.Server.Save;
 using Hkmp.Game.Settings;
 using Hkmp.Logging;
@@ -66,6 +66,8 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
         var gameObject = new GameObject("HKMP Persistent GameObject");
         Object.DontDestroyOnLoad(gameObject);
         gameObject.AddComponent<MonoBehaviourUtil>();
+
+        Updater.RemoveOldFiles();
 
         _gameManager = new Game.GameManager(_modSettings);
 

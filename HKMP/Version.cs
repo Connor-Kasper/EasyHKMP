@@ -7,5 +7,5 @@ internal static class Version {
     /// <summary>
     /// The version as a string.
     /// </summary>
-    public const string String = "3.0.0-easy1";
+    public const string String = "3.0.0-easy2";
 }

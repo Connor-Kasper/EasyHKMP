@@ -30,11 +30,12 @@ internal class HiddenInputComponent : InputComponent {
         string defaultValue,
         string placeholderText,
         int fontSize,
-        InputField.CharacterValidation characterValidation = InputField.CharacterValidation.None
+        InputField.CharacterValidation characterValidation = InputField.CharacterValidation.None,
+        float width = DefaultWidth
     ) : this(
         componentGroup,
         position,
-        new Vector2(DefaultWidth, DefaultHeight),
+        new Vector2(width, DefaultHeight),
         defaultValue,
         placeholderText,
         TextureManager.InputFieldBg,

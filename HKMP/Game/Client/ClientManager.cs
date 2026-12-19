@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using GlobalEnums;
 using Hkmp.Animation;
 using Hkmp.Api.Client;
 using Hkmp.Eventing;
 using Hkmp.Fsm;
 using Hkmp.Game.Client.Entity;
+using Hkmp.Game.Client.Room;
 using Hkmp.Game.Client.Save;
 using Hkmp.Game.Command.Client;
 using Hkmp.Game.Server;
@@ -85,6 +87,11 @@ internal class ClientManager : IClientManager {
     /// The save manager instance.
     /// </summary>
     private readonly SaveManager _saveManager;
+
+    /// <summary>
+    /// Shows what happens in a room because of one player to the others.
+    /// </summary>
+    private readonly RoomManager _roomManager;
 
     /// <summary>
     /// The game patcher instance.
@@ -239,9 +246,25 @@ internal class ClientManager : IClientManager {
         _animationManager = new AnimationManager(netClient, _playerManager);
         _mapManager = new MapManager(netClient, serverSettings);
 
-        _entityManager = new EntityManager(netClient);
+        _entityManager = new EntityManager(netClient, () => _playerData.Values
+            .Where(player => player.IsInLocalScene)
+            .Select(player => player.PlayerObject)
+        );
         
         _saveManager = new SaveManager(netClient, _entityManager);
+
+        _roomManager = new RoomManager(
+            netClient,
+            _saveManager,
+            id => _playerData.TryGetValue(id, out var player) && player.IsInLocalScene ? player.PlayerObject : null,
+            () => _playerData.Values.Where(player => player.IsInLocalScene).Select(player => player.Id),
+            id => _playerData.TryGetValue(id, out var player) ? player.Username : "",
+            _playerManager.AddLabel
+        );
+        _roomManager.GeoSync.KeepsGeoOnDeath = () => _serverSettings.KeepGeoOnDeath;
+        _roomManager.GeoSync.IsOwnEnemy = enemy => !_fullSynchronisation || OwnBosses.IsOwnBoss(enemy);
+        _roomManager.ItemSync.AreItemsOn = () => _shareSaves && _serverSettings.AreItemsShared;
+        _roomManager.ItemSync.IsEssenceOn = () => _shareSaves && _serverSettings.IsEssenceShared;
 
         _pauseManager = new PauseManager(netClient);
         _gamePatcher = new GamePatcher(netClient);
@@ -311,7 +334,8 @@ internal class ClientManager : IClientManager {
     /// <summary>
     /// Register the hooks of the client manager and the internal instances.
     /// </summary>
-    private void RegisterHooks() {
+    /// <param name="localId">The ID of the local player.</param>
+    private void RegisterHooks(ushort localId) {
         // Have internal components register their hooks
         _playerManager.RegisterHooks();
         _animationManager.RegisterHooks();
@@ -322,7 +346,12 @@ internal class ClientManager : IClientManager {
 
         if (_fullSynchronisation) {
             _entityManager.RegisterHooks();
+        } else {
+            OwnBosses.RegisterHooks();
         }
+
+        RemoteNail.RegisterHooks();
+        _roomManager.RegisterHooks(localId);
 
         if (_shareSaves) {
             _saveManager.RegisterHooks();
@@ -353,7 +382,12 @@ internal class ClientManager : IClientManager {
 
         if (_fullSynchronisation) {
             _entityManager.DeregisterHooks();
+        } else {
+            OwnBosses.DeregisterHooks();
         }
+
+        RemoteNail.DeregisterHooks();
+        _roomManager.DeregisterHooks();
 
         if (_shareSaves) {
             _saveManager.DeregisterHooks();
@@ -429,6 +463,10 @@ internal class ClientManager : IClientManager {
             ClientUpdatePacketId.PlayerDeath,
             OnPlayerDeath
         );
+        _packetManager.RegisterClientUpdatePacketHandler<RoomEvent>(
+            ClientUpdatePacketId.RoomEvent,
+            _roomManager.OnRoomEvent
+        );
 
         // Register packet handlers related to full synchronisation
         if (_fullSynchronisation) {
@@ -448,6 +486,9 @@ internal class ClientManager : IClientManager {
                 ClientUpdatePacketId.SceneHostTransfer,
                 OnSceneHostTransfer
             );
+        }
+
+        if (_shareSaves) {
             _packetManager.RegisterClientUpdatePacketHandler<SaveUpdate>(
                 ClientUpdatePacketId.SaveUpdate,
                 OnSaveUpdate
@@ -471,12 +512,16 @@ internal class ClientManager : IClientManager {
         _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.ChatMessage);
         _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.PlayerSetting);
         _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.PlayerDeath);
+        _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.RoomEvent);
 
         if (_fullSynchronisation) {
             _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.EntitySpawn);
             _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.EntityUpdate);
             _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.ReliableEntityUpdate);
             _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.SceneHostTransfer);
+        }
+
+        if (_shareSaves) {
             _packetManager.DeregisterClientUpdatePacketHandler(ClientUpdatePacketId.SaveUpdate);
         }
     }
@@ -637,9 +682,16 @@ internal class ClientManager : IClientManager {
         // Note whether full synchronisation is enabled
         _fullSynchronisation = serverInfo.FullSynchronisation;
         _shareSaves = serverInfo.ShareSaves;
+        _saveManager.HasOwnEnemies = !_fullSynchronisation;
+        OwnBosses.IsOn = _fullSynchronisation && serverInfo.OwnBosses;
+        OwnBosses.IsEverythingOwn = !_fullSynchronisation;
+        RemoteNail.IgnoreHits = !_fullSynchronisation;
+        _saveManager.IsAlone = () => _playerData.Count == 0;
+        _saveManager.GeoShares.IsGeoShared = () => _roomManager.GeoSync.IsShared;
+        _saveManager.GeoShares.SetStates(serverInfo.CurrentSave?.GeoShares ?? []);
 
         // Register hooks and packet handlers before we load into the game
-        RegisterHooks();
+        RegisterHooks(serverInfo.PlayerId);
         RegisterPacketHandlers();
 
         // Relay the addon order from the server info to the addon manager
@@ -756,6 +808,8 @@ internal class ClientManager : IClientManager {
 
         Logger.Info($"Received PlayerDisconnect data for ID: {id}, timed out: {playerDisconnect.TimedOut}");
 
+        _roomManager.OnPlayerDisconnect(id);
+
         // Instruct the player manager to recycle the player object
         _playerManager.RecyclePlayer(id);
 
@@ -793,6 +847,8 @@ internal class ClientManager : IClientManager {
             Logger.Info($"Updating already in scene player with ID: {playerEnterScene.Id}");
             OnPlayerEnterScene(playerEnterScene);
         }
+
+        _roomManager.OnEnterRoom();
 
         if (_fullSynchronisation) {
             if (alreadyInScene.SceneHost) {
@@ -851,6 +907,7 @@ internal class ClientManager : IClientManager {
             enterSceneData.SkinId
         );
         _animationManager.UpdatePlayerAnimation(id, enterSceneData.AnimationClipId, 0);
+        _roomManager.OnPlayerEnter(id);
 
         try {
             PlayerEnterSceneEvent?.Invoke(playerData);
@@ -878,6 +935,8 @@ internal class ClientManager : IClientManager {
             Logger.Info($"Player is leaving other scene than we are currently in ({data.SceneName}), ignoring");
             return;
         }
+
+        _roomManager.OnPlayerLeave(id);
 
         // Recycle corresponding player
         _playerManager.RecyclePlayer(id);
@@ -1085,6 +1144,42 @@ internal class ClientManager : IClientManager {
             allowSkinsChanged = true;
 
             var message = $"Skins are {(newServerSettings.AllowSkins ? "now" : "no longer")} enabled";
+
+            UiManager.InternalChatBox.AddMessage(message);
+            Logger.Info(message);
+        }
+
+        if (_serverSettings.IsGeoShared != newServerSettings.IsGeoShared) {
+            var message = newServerSettings.IsGeoShared
+                ? "Geo is now shared: everyone uses the same Geo"
+                : "Geo is no longer shared: everyone has their own Geo again";
+
+            UiManager.InternalChatBox.AddMessage(message);
+            Logger.Info(message);
+        }
+
+        if (_serverSettings.KeepGeoOnDeath != newServerSettings.KeepGeoOnDeath && newServerSettings.IsGeoShared) {
+            var message = newServerSettings.KeepGeoOnDeath
+                ? "No Geo is lost when someone dies"
+                : "When someone dies, the shared Geo goes in their shade";
+
+            UiManager.InternalChatBox.AddMessage(message);
+            Logger.Info(message);
+        }
+
+        if (_serverSettings.AreItemsShared != newServerSettings.AreItemsShared && _shareSaves) {
+            var message = newServerSettings.AreItemsShared
+                ? "Items are now shared: when one player finds something, everyone gets it"
+                : "Items are no longer shared: everyone finds their own again";
+
+            UiManager.InternalChatBox.AddMessage(message);
+            Logger.Info(message);
+        }
+
+        if (_serverSettings.IsEssenceShared != newServerSettings.IsEssenceShared && _shareSaves) {
+            var message = newServerSettings.IsEssenceShared
+                ? "Essence is now shared: everyone gets what one player collects"
+                : "Essence is no longer shared: everyone collects their own again";
 
             UiManager.InternalChatBox.AddMessage(message);
             Logger.Info(message);

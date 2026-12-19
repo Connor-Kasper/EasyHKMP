@@ -6,9 +6,6 @@ using Logger = Hkmp.Logging.Logger;
 
 namespace Hkmp.Game.Client.Entity.Component;
 
-// TODO: make sure that the data sent on death is saved as state on the server, so new clients entering
-// scenes can start with the entity disabled/already dead
-// TODO: periodically (or on hit) sync the health of the entity so on scene host transfer we can reset health
 /// <inheritdoc />
 /// This component manages the <see cref="HealthManager"/> component of the entity.
 internal class HealthManagerComponent : EntityComponent {
@@ -31,6 +28,11 @@ internal class HealthManagerComponent : EntityComponent {
     /// The last value for the "invincibleFromDirection" variable of the health manager.
     /// </summary>
     private int _lastInvincibleFromDirection;
+
+    /// <summary>
+    /// The last health that was sent or received, or null if it was not sent yet.
+    /// </summary>
+    private int? _lastHealth;
 
     public HealthManagerComponent(
         NetClient netClient,
@@ -104,9 +106,32 @@ internal class HealthManagerComponent : EntityComponent {
     }
 
     /// <summary>
-    /// Callback method for updates to check whether invincibility changes.
+    /// Callback method for updates to check whether health or invincibility changes.
     /// </summary>
     private void OnUpdate() {
+        if (_healthManager.Host == null) {
+            return;
+        }
+
+        // Only the player that simulates the enemy knows its state. If that becomes us, only later changes are sent
+        if (IsControlled) {
+            _lastInvincible = _healthManager.Host.IsInvincible;
+            _lastInvincibleFromDirection = _healthManager.Host.InvincibleFromDirection;
+            return;
+        }
+
+        var newHealth = _healthManager.Host.hp;
+        if (newHealth != _lastHealth) {
+            _lastHealth = newHealth;
+
+            var healthData = new EntityNetworkData {
+                Type = EntityComponentType.Health
+            };
+            healthData.Packet.Write(newHealth);
+
+            SendData(healthData);
+        }
+
         var data = new EntityNetworkData {
             Type = EntityComponentType.Invincibility
         };
@@ -155,8 +180,23 @@ internal class HealthManagerComponent : EntityComponent {
             var ignoreEvasion = data.Packet.ReadBool();
 
             // Set a boolean to indicate that the client health manager is allowed to execute the Die method
-            _allowDeath = true;
-            _healthManager.Client.Die(attackDirection, attackType, ignoreEvasion);
+            if (_healthManager.Client != null) {
+                _allowDeath = true;
+                _healthManager.Client.Die(attackDirection, attackType, ignoreEvasion);
+            }
+
+            RememberDeath();
+        } else if (data.Type == EntityComponentType.Health) {
+            var newHealth = data.Packet.ReadInt();
+            _lastHealth = newHealth;
+
+            if (_healthManager.Host != null) {
+                _healthManager.Host.hp = newHealth;
+            }
+
+            if (_healthManager.Client != null) {
+                _healthManager.Client.hp = newHealth;
+            }
         } else if (data.Type == EntityComponentType.Invincibility) {
             var newInvincible = data.Packet.ReadBool();
             var newInvincibleFromDir = data.Packet.ReadByte();
@@ -171,6 +211,28 @@ internal class HealthManagerComponent : EntityComponent {
                 _healthManager.Client.InvincibleFromDirection = newInvincibleFromDir;
             }
         }
+    }
+
+    /// <summary>
+    /// Store that the enemy is dead in the save data of the local player. The game does not do this itself for an enemy
+    /// that another player simulates, in which case the enemy would be alive again when entering the room later.
+    /// </summary>
+    private void RememberDeath() {
+        if (_healthManager.Host == null) {
+            return;
+        }
+
+        var item = _healthManager.Host.GetComponent<PersistentBoolItem>();
+        if (item == null) {
+            return;
+        }
+
+        SceneData.instance.SaveMyState(new PersistentBoolData {
+            id = string.IsNullOrEmpty(item.persistentBoolData?.id) ? item.name : item.persistentBoolData.id,
+            sceneName = global::GameManager.GetBaseSceneName(item.gameObject.scene.name),
+            activated = true,
+            semiPersistent = item.semiPersistent
+        });
     }
 
     /// <inheritdoc />

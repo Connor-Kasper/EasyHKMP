@@ -50,6 +50,34 @@ public class ServerSettings : IServerSettings, IEquatable<ServerSettings> {
     [ModMenuSetting("Parries", "With PvP on, nails can parry each other")]
     public bool AllowParries { get; set; } = true;
 
+    /// <summary>
+    /// Whether all players use the same Geo. Only possible in the world of the host.
+    /// </summary>
+    [SettingAlias("sharedgeo")]
+    [ModMenuSetting("Shared Geo", "Everyone uses the same Geo. Needs Saves: Host's World")]
+    public bool IsGeoShared { get; set; }
+
+    /// <summary>
+    /// Whether the shared Geo stays when someone dies, instead of going in their shade.
+    /// </summary>
+    [SettingAlias("keepgeo")]
+    [ModMenuSetting("When Someone Dies", "What happens to the shared Geo when someone dies")]
+    public bool KeepGeoOnDeath { get; set; }
+
+    /// <summary>
+    /// Whether everyone gets the items and abilities that one player finds. Only possible in the world of the host.
+    /// </summary>
+    [SettingAlias("shareditems")]
+    [ModMenuSetting("Shared Items", "When one player finds an item, everyone gets it. Needs Saves: Host's World")]
+    public bool AreItemsShared { get; set; }
+
+    /// <summary>
+    /// Whether everyone gets the Essence that one player collects. Only possible in the world of the host.
+    /// </summary>
+    [SettingAlias("sharedessence")]
+    [ModMenuSetting("Shared Essence", "Everyone gets the Essence that one player collects. Needs Saves: Host's World")]
+    public bool IsEssenceShared { get; set; }
+
     /// <inheritdoc />
     [SettingAlias("naildmg")]
     [ModMenuSetting("Nail Damage", "The number of masks of damage that a player's nail swing deals")]

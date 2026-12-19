@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Linq;
+using Hkmp.Networking;
 using Newtonsoft.Json;
 
 namespace Hkmp.Game.Server.Auth;
@@ -64,9 +66,19 @@ internal class BanList : AuthKeyList {
     /// </summary>
     /// <returns>The loaded instance of the ban list or a new instance.</returns>
     public static BanList LoadFromFile() {
-        return LoadFromFile(
+        var banList = LoadFromFile(
             () => new BanList { FileName = BanListFileName },
             BanListFileName
         );
+
+        // Earlier versions stored addresses with the port, which never matched
+        foreach (var storedAddress in banList._ipAddresses.ToList()) {
+            if (PeerId.TryParseAddress(storedAddress, out var address) && address != storedAddress) {
+                banList._ipAddresses.Remove(storedAddress);
+                banList._ipAddresses.Add(address);
+            }
+        }
+
+        return banList;
     }
 }

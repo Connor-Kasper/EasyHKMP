@@ -47,8 +47,30 @@ internal class EntityManager {
     /// </summary>
     private readonly Queue<BaseEntityUpdate> _receivedUpdates;
 
-    public EntityManager(NetClient netClient) {
+    /// <summary>
+    /// The maximum number of position, scale and animation updates to keep for entities that do not exist (yet).
+    /// </summary>
+    private const int MaxReceivedUpdates = 1000;
+
+    /// <summary>
+    /// Chooses which players the enemies go after.
+    /// </summary>
+    private readonly EnemyTargeting _enemyTargeting;
+
+    /// <summary>
+    /// Lets other players start fights.
+    /// </summary>
+    private readonly BattleTriggers _battleTriggers = new();
+
+    /// <summary>
+    /// Function to get the objects of the other players in the room.
+    /// </summary>
+    private readonly Func<IEnumerable<GameObject>> _getOtherPlayers;
+
+    public EntityManager(NetClient netClient, Func<IEnumerable<GameObject>> getOtherPlayers) {
         _netClient = netClient;
+        _getOtherPlayers = getOtherPlayers;
+        _enemyTargeting = new EnemyTargeting(getOtherPlayers);
         _entities = new Dictionary<ushort, Entity>();
         _receivedUpdates = new Queue<BaseEntityUpdate>();
     }
@@ -58,6 +80,21 @@ internal class EntityManager {
     /// </summary>
     public void Initialize() {
         EntityProcessor.Initialize(_entities, _netClient);
+        OwnBosses.IsRegistered = IsRegistered;
+    }
+
+    /// <summary>
+    /// Whether an object or one of its parents is an entity.
+    /// </summary>
+    private bool IsRegistered(GameObject gameObject) {
+        for (var transform = gameObject.transform; transform; transform = transform.parent) {
+            var current = transform.gameObject;
+            if (_entities.Values.Any(entity => entity.Object.Host == current || entity.Object.Client == current)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -69,9 +106,13 @@ internal class EntityManager {
         
         EntityFsmActions.EntitySpawnEvent += OnGameObjectSpawned;
         UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneLoaded;
+        OwnBosses.RegisterHooks();
         UnityEngine.SceneManagement.SceneManager.activeSceneChanged += OnSceneChanged;
         
         FindGameObject.Find += OnFindGameObject;
+
+        _enemyTargeting.RegisterHooks();
+        MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
     }
 
     /// <summary>
@@ -83,11 +124,25 @@ internal class EntityManager {
         
         EntityFsmActions.EntitySpawnEvent -= OnGameObjectSpawned;
         UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnSceneLoaded;
+        OwnBosses.DeregisterHooks();
         UnityEngine.SceneManagement.SceneManager.activeSceneChanged -= OnSceneChanged;
         
         FindGameObject.Find -= OnFindGameObject;
 
+        _enemyTargeting.DeregisterHooks();
+        MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdate;
+
         ClearEntities();
+    }
+
+    /// <summary>
+    /// Callback method for every frame, to let enemies notice other players.
+    /// </summary>
+    private void OnUpdate() {
+        if (IsSceneHost && IsSceneHostDetermined) {
+            _enemyTargeting.Update(_entities.Values);
+            _battleTriggers.Update(_getOtherPlayers.Invoke(), _entities.Values);
+        }
     }
 
     /// <summary>
@@ -98,9 +153,7 @@ internal class EntityManager {
 
         IsSceneHost = true;
 
-        foreach (var entity in _entities.Values) {
-            entity.InitializeHost();
-        }
+        ForEachEntity(entity => entity.InitializeHost());
         
         IsSceneHostDetermined = true;
         
@@ -115,9 +168,7 @@ internal class EntityManager {
 
         IsSceneHost = false;
 
-        foreach (var entity in _entities.Values) {
-            entity.InitializeClient();
-        }
+        ForEachEntity(entity => entity.InitializeClient());
         
         IsSceneHostDetermined = true;
         
@@ -132,8 +183,19 @@ internal class EntityManager {
 
         IsSceneHost = true;
 
-        foreach (var entity in _entities.Values) {
-            entity.MakeHost();
+        ForEachEntity(entity => entity.MakeHost());
+    }
+
+    /// <summary>
+    /// Execute an action for each entity. If it fails for one, the others still need to work.
+    /// </summary>
+    private void ForEachEntity(Action<Entity> action) {
+        foreach (var entity in _entities.Values.ToList()) {
+            try {
+                action.Invoke(entity);
+            } catch (Exception e) {
+                Logger.Error($"Could not change who simulates entity ({entity.Id}, {entity.Type}):\n{e}");
+            }
         }
     }
 
@@ -180,7 +242,11 @@ internal class EntityManager {
 
         if (!processor.Success) {
             Logger.Warn($"Could not process game object of spawned entity: {spawnedObject.name}");
+            return;
         }
+
+        // Updates for this entity may have arrived before it existed
+        CheckReceivedUpdates();
     }
     
     /// <summary>
@@ -200,8 +266,10 @@ internal class EntityManager {
                 Logger.Debug("Scene host is not determined yet to apply update; storing update for now");
             }
 
-            _receivedUpdates.Enqueue(entityUpdate);
-            
+            if (_receivedUpdates.Count < MaxReceivedUpdates) {
+                _receivedUpdates.Enqueue(entityUpdate);
+            }
+
             return false;
         }
 
@@ -272,6 +340,12 @@ internal class EntityManager {
             return true;
         }
 
+        // What a boss or arena that only exists in our game calls is also only for us
+        if (OwnBosses.IsOn && (OwnBosses.IsOwnBoss(details.Action?.Fsm?.GameObject) ||
+                               details.GameObject && OwnBosses.IsOwnKind(details.GameObject))) {
+            return false;
+        }
+
         var processor = new EntityProcessor {
             GameObject = details.GameObject,
             IsSceneHost = IsSceneHost,
@@ -326,24 +400,18 @@ internal class EntityManager {
     /// Check to see if there are received un-applied entity updates.
     /// </summary>
     private void CheckReceivedUpdates() {
-        while (_receivedUpdates.Count != 0) {
-            var update = _receivedUpdates.Peek();
-            
-            if (_entities.TryGetValue(update.Id, out _)) {
-                Logger.Debug("Found un-applied entity update, applying now");
+        if (!IsSceneHostDetermined) {
+            return;
+        }
 
-                bool handled;
-                if (update is EntityUpdate entityUpdate) {
-                    handled = HandleEntityUpdate(entityUpdate);
-                } else if (update is ReliableEntityUpdate reliableEntityUpdate) {
-                    handled = HandleReliableEntityUpdate(reliableEntityUpdate);
-                } else {
-                    continue;
-                }
+        // Go through the queue once. Updates for entities that still do not exist are put back in the same order
+        for (var count = _receivedUpdates.Count; count > 0; count--) {
+            var update = _receivedUpdates.Dequeue();
 
-                if (handled) {
-                    _receivedUpdates.Dequeue();
-                }
+            if (update is EntityUpdate entityUpdate) {
+                HandleEntityUpdate(entityUpdate);
+            } else if (update is ReliableEntityUpdate reliableEntityUpdate) {
+                HandleReliableEntityUpdate(reliableEntityUpdate);
             }
         }
     }
@@ -383,6 +451,10 @@ internal class EntityManager {
         // Clear the list of entities and the queue of received updates that have not been applied yet
         _entities.Clear();
         _receivedUpdates.Clear();
+        _enemyTargeting.Clear();
+        _battleTriggers.Clear();
+        OwnBosses.IsInRoom = false;
+        OwnBosses.ClearAreas();
         
         MusicComponent.ClearInstance();
     }
@@ -393,6 +465,10 @@ internal class EntityManager {
     /// <param name="scene">The scene that is loaded.</param>
     /// <param name="mode">The load scene mode.</param>
     private void OnSceneLoaded(Scene scene, LoadSceneMode mode) {
+        // Boss fights can be in a separate scene that is loaded later
+        _battleTriggers.Clear();
+        OwnBosses.ClearAreas();
+
         var currentSceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
         // If this scene is a boss or boss-defeated scene it starts with the same name, so we skip all other
         // loaded scenes
@@ -415,10 +491,13 @@ internal class EntityManager {
     /// <param name="scene">The scene to find entities in.</param>
     /// <param name="lateLoad">Whether this scene was loaded late.</param>
     private void FindEntitiesInScene(Scene scene, bool lateLoad) {
+        // Results for objects that were already checked, because most objects have the same parents
+        var ownObjects = new Dictionary<Transform, bool>();
+
         // Find all EnemyDeathEffects components
         var objectsToCheck = Object.FindObjectsOfType<EnemyDeathEffects>()
             // Filter out EnemyDeathEffects components not in the current scene
-            .Where(e => e.gameObject.scene == scene)
+            .Where(e => e.gameObject.scene == scene && !IsOwn(e.gameObject))
             // Project each death effect to their GameObject and the corpse of the pre-instantiated EnemyDeathEffects
             // component
             .SelectMany(enemyDeathEffects => {
@@ -441,7 +520,7 @@ internal class EntityManager {
             // Concatenate all GameObjects for PlayMakerFSM components in the current scene, and check whether it is the
             // FSM for a Colosseum Cage, in which case we pre-instantiate the enemy inside and concatenate it as well
             .Concat(Object.FindObjectsOfType<PlayMakerFSM>(true)
-                .Where(fsm => fsm.gameObject.scene == scene)
+                .Where(fsm => fsm.gameObject.scene == scene && !IsOwn(fsm.gameObject))
                 .SelectMany(fsm => {
                     if (!fsm.name.StartsWith("Colosseum Cage Small") &&
                         !fsm.name.StartsWith("Colosseum Cage Large") &&
@@ -489,7 +568,7 @@ internal class EntityManager {
             // Concatenate all GameObjects for DreamPlatform components
             .Concat(Object.FindObjectsOfType<DreamPlatform>(true).Select(dreamPlatform => dreamPlatform.gameObject))
             // Filter out GameObjects not in the current scene
-            .Where(obj => obj.scene == scene)
+            .Where(obj => obj.scene == scene && !IsOwn(obj))
             .Distinct();
 
         foreach (var obj in objectsToCheck) {
@@ -499,6 +578,18 @@ internal class EntityManager {
                 IsSceneHostDetermined = IsSceneHostDetermined,
                 LateLoad = lateLoad
             }.Process();
+        }
+
+        return;
+
+        // Bosses that every player has for themselves stay as the game made them
+        bool IsOwn(GameObject obj) {
+            if (!OwnBosses.IsOwnKind(obj, ownObjects)) {
+                return false;
+            }
+
+            OwnBosses.IsInRoom |= !obj.GetComponent<CameraLockArea>();
+            return true;
         }
     }
 

@@ -25,7 +25,7 @@ internal abstract class CommandManager<TCommand> : ICommandManager<TCommand> whe
     /// </summary>
     /// <param name="message">The string message.</param>
     /// <returns>A string array containing the arguments.</returns>
-    protected string[] GetArguments(string message) {
+    public string[] GetArguments(string message) {
         var argList = new List<string>();
 
         var argRegex = new Regex("([^\"\\s]\\S*|\".*?\")");

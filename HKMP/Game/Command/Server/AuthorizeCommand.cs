@@ -40,6 +40,11 @@ internal class AuthorizeCommand : IServerCommand {
             return;
         }
 
+        if (!_serverManager.IsHost(commandSender)) {
+            commandSender.SendMessage(ServerManager.HostOnlyMessage);
+            return;
+        }
+
         // Store whether the action is to authorize or whether to de-authorize
         var authAction = !args[0].Contains("deauth");
         var identifier = args[1];

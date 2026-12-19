@@ -46,6 +46,11 @@ internal class ServerInfo : IPacketData {
     public bool FullSynchronisation { get; set; }
 
     /// <summary>
+    /// Whether every player has their own bosses, while <see cref="FullSynchronisation"/> is on for normal enemies.
+    /// </summary>
+    public bool OwnBosses { get; set; }
+
+    /// <summary>
     /// Whether players use the save data of the server. If not, they play on their own save files.
     /// </summary>
     public bool ShareSaves { get; set; }
@@ -59,6 +64,11 @@ internal class ServerInfo : IPacketData {
     /// List of ID, username pairs for each connected client.
     /// </summary>
     public List<(ushort, string)> PlayerInfo { get; set; }
+
+    /// <summary>
+    /// The ID of the player that connects.
+    /// </summary>
+    public ushort PlayerId { get; set; }
 
     /// <inheritdoc />
     public void WriteData(IPacket packet) {
@@ -74,7 +84,9 @@ internal class ServerInfo : IPacketData {
             ServerSettingsUpdate.WriteData(packet);
             
             packet.Write(FullSynchronisation);
+            packet.Write(OwnBosses);
             packet.Write(ShareSaves);
+            packet.Write(PlayerId);
 
             CurrentSave.WriteData(packet);
         
@@ -122,7 +134,9 @@ internal class ServerInfo : IPacketData {
             ServerSettingsUpdate.ReadData(packet);
 
             FullSynchronisation = packet.ReadBool();
+            OwnBosses = packet.ReadBool();
             ShareSaves = packet.ReadBool();
+            PlayerId = packet.ReadUShort();
 
             CurrentSave = new CurrentSave();
             CurrentSave.ReadData(packet);

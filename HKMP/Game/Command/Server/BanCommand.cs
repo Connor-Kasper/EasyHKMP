@@ -1,6 +1,5 @@
 // Modified 2026-12 in the HKMP Steam P2P fork (Steam P2P transport and co-op features). See FORK_CHANGES.md.
 using System.Linq;
-using System.Net;
 using Hkmp.Api.Command.Server;
 using Hkmp.Game.Server;
 using Hkmp.Game.Server.Auth;
@@ -53,7 +52,7 @@ internal class BanCommand : IServerCommand {
 
         if (unban) {
             if (ipBan) {
-                if (!TryParseAddress(identifier, out address)) {
+                if (!PeerId.TryParseAddress(identifier, out address)) {
                     commandSender.SendMessage("Given argument is not a valid IP address or Steam address");
                     return;
                 }
@@ -109,6 +108,12 @@ internal class BanCommand : IServerCommand {
                 out var playerWithAuthKey
             );
 
+            // Keys of online players are found regardless of case, so check the key of the player as well
+            if (IsHostTarget(commandSender, identifier, null) || foundPlayerWithAuthKey &&
+                IsHostTarget(commandSender, playerWithAuthKey.AuthKey, ipBan ? playerWithAuthKey.IpAddressString : null)) {
+                return;
+            }
+
             // First check if this is not an IP ban, because then we simply add the auth key to the ban list
             if (!ipBan) {
                 _banList.Add(identifier);
@@ -139,6 +144,10 @@ internal class BanCommand : IServerCommand {
         if (CommandUtil.TryGetPlayerByName(_serverManager.Players, identifier, out var player)) {
             var playerData = (ServerPlayerData) player;
 
+            if (IsHostTarget(commandSender, playerData.AuthKey, ipBan ? playerData.IpAddressString : null)) {
+                return;
+            }
+
             // Based on whether it is an IP ban or not, add it to the correct ban list and inform the
             // command sender of the behaviour
             if (ipBan) {
@@ -161,8 +170,12 @@ internal class BanCommand : IServerCommand {
         }
 
         // Now we can check whether the argument was an IP address
-        if (!TryParseAddress(identifier, out address)) {
+        if (!PeerId.TryParseAddress(identifier, out address)) {
             commandSender.SendMessage($"Could not find player with name, auth key or IP address '{identifier}'");
+            return;
+        }
+
+        if (IsHostTarget(commandSender, null, address)) {
             return;
         }
 
@@ -173,6 +186,22 @@ internal class BanCommand : IServerCommand {
         if (CommandUtil.TryGetPlayerByIpAddress(players, address, out var playerWithIp)) {
             DisconnectPlayer(playerWithIp);
         }
+    }
+
+    /// <summary>
+    /// Check whether a ban would lock out the host, and if so, tell that to the sender of the command.
+    /// </summary>
+    /// <param name="commandSender">The sender of the command.</param>
+    /// <param name="authKey">The auth key of the target, or null if it is unknown.</param>
+    /// <param name="address">The address that would be banned, or null if it is not an IP ban.</param>
+    /// <returns>True if the ban is not allowed, false otherwise.</returns>
+    private bool IsHostTarget(ICommandSender commandSender, string authKey, string address) {
+        if (!_serverManager.IsHostKey(authKey) && !_serverManager.IsHostAddress(address)) {
+            return false;
+        }
+
+        commandSender.SendMessage("The host cannot be banned");
+        return true;
     }
 
     /// <summary>
@@ -206,26 +235,5 @@ internal class BanCommand : IServerCommand {
                 commandSender.SendMessage($"{Trigger} {(addArgument ? "add" : "")} <auth key|username>");
             }
         }
-    }
-
-    /// <summary>
-    /// Try to parse an address for an IP ban: either an IP address or a Steam address ("steam:&lt;SteamID64&gt;").
-    /// </summary>
-    /// <param name="identifier">The identifier given in the command.</param>
-    /// <param name="address">The normalized address as stored in the ban list.</param>
-    /// <returns>True if the identifier is a valid address, false otherwise.</returns>
-    private static bool TryParseAddress(string identifier, out string address) {
-        if (PeerId.TryParseSteamAddress(identifier, out var steamId)) {
-            address = PeerId.SteamPrefix + steamId;
-            return true;
-        }
-
-        if (IPAddress.TryParse(identifier, out var ipAddress)) {
-            address = ipAddress.ToString();
-            return true;
-        }
-
-        address = null;
-        return false;
     }
 }

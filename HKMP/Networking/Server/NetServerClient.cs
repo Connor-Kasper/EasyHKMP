@@ -56,6 +56,11 @@ internal class NetServerClient {
     public readonly PeerId Peer;
 
     /// <summary>
+    /// Byte array containing received data of this client that was not processed as a packet yet.
+    /// </summary>
+    public byte[] LeftoverData;
+
+    /// <summary>
     /// Construct the client with the given DTLS transport and peer ID.
     /// </summary>
     /// <param name="dtlsTransport">The underlying DTLS transport.</param>

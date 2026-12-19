@@ -7,12 +7,15 @@ INSTALL
 3. Follow the window. It backs up your saves and installs everything.
    You don't need Lumafly.
 
+To update later, use the Update button under Start Multiplayer when it appears.
+
 Everyone who plays needs this same version of the mod.
 If you use Lumafly, don't update or reinstall HKMP there. That puts the old version back.
 
 PLAY
 Host: Start Multiplayer > Host a game > My Steam friends, then choose a save.
-      Pause to see the join code, invite friends or kick someone.
+      Pause to see the join code, invite friends, kick someone or allow them
+      to change settings.
 Join: Start Multiplayer > Join a Steam friend, or Join with a code.
 
 REMOVE

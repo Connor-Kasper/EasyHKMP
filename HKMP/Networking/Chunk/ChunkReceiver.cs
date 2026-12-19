@@ -64,6 +64,11 @@ internal abstract class ChunkReceiver {
     public void ProcessReceivedData(SliceData sliceData) {
         //Logger.Debug($"Received slice packet: {sliceData.ChunkId}, {sliceData.SliceId}, {sliceData.NumSlices}");
 
+        // Slices with these values do not fit in the chunk
+        if (sliceData.SliceId >= sliceData.NumSlices || sliceData.Data.Length > ConnectionManager.MaxSliceSize) {
+            return;
+        }
+
         // We check if the received chunk ID is smaller than the current chunk ID accounting for wrapping IDs
         if (ConnectionManager.IsWrappingIdSmaller(sliceData.ChunkId, _chunkId)) {
             //Logger.Debug("Chunk ID of received slice packet is smaller than currently receiving chunk");

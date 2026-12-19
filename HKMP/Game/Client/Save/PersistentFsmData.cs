@@ -40,5 +40,24 @@ internal class PersistentFsmData {
     /// <summary>
     /// Whether an int is stored for this data.
     /// </summary>
+    /// <summary>
+    /// The value that the shared world already has, or null if it has none. Changes to this value are not sent.
+    /// </summary>
+    public int? KnownInt { get; set; }
+
+    /// <inheritdoc cref="KnownInt" />
+    public bool? KnownBool { get; set; }
+
+    /// <summary>
+    /// The FSM that the value belongs to, if any.
+    /// </summary>
+    public PlayMakerFSM Fsm { get; init; }
+
+    /// <summary>
+    /// Makes the object break or open like it does when the local player does it, if that is possible. Returns whether it
+    /// did.
+    /// </summary>
+    public Func<bool> SetOff { get; init; }
+
     public bool IsInt => GetCurrentInt != null;
 }

@@ -199,6 +199,9 @@ internal abstract class BasePacket<TPacketId> where TPacketId : Enum {
                     addonPacket,
                     addonPacketData
                 );
+
+                // Prepend the length of the addon packet data to the addon packet
+                addonPacket.WriteLength();
             } catch (Exception e) {
                 // If the addon data writing throws an exception, we skip it entirely and since we
                 // wrote it in a separate packet, it has no impact on the regular packet
@@ -208,9 +211,6 @@ internal abstract class BasePacket<TPacketId> where TPacketId : Enum {
                 addonPacketDataCount--;
                 continue;
             }
-
-            // Prepend the length of the addon packet data to the addon packet
-            addonPacket.WriteLength();
 
             // Now we add the addon ID to the addon packet data packet and then the contents of the addon packet
             addonPacketDataPacket.Write(addonId);

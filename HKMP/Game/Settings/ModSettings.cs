@@ -53,6 +53,11 @@ internal class ModSettings {
     public SaveMode SaveMode { get; set; } = SaveMode.SharedWorld;
 
     /// <summary>
+    /// Whether to look on GitHub for a newer version of the mod when the game starts.
+    /// </summary>
+    public bool CheckForUpdates { get; set; } = true;
+
+    /// <summary>
     /// The port for hosting a game with direct connections.
     /// </summary>
     public int HostPort { get; set; } = 26950;

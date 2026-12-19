@@ -163,6 +163,14 @@ internal class ButtonComponent : Component, IButtonComponent {
         _text.text = text;
     }
 
+    /// <summary>
+    /// Change the color of the text.
+    /// </summary>
+    /// <param name="color">The color.</param>
+    public void SetTextColor(Color color) {
+        _text.color = color;
+    }
+
     /// <inheritdoc />
     public void SetOnPress(Action action) {
         _onPress = action;

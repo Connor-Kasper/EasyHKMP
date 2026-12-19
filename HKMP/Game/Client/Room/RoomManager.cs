@@ -1,0 +1,235 @@
+// Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using System;
+using System.Collections.Generic;
+using Hkmp.Game.Client.Save;
+using Hkmp.Networking.Client;
+using Hkmp.Networking.Packet.Data;
+using Hkmp.Util;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Logger = Hkmp.Logging.Logger;
+using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
+
+namespace Hkmp.Game.Client.Room;
+
+/// <summary>
+/// Shows the things that happen in a room because of one player to the other players in that room.
+/// </summary>
+internal class RoomManager {
+    /// <summary>
+    /// The net client for sending events.
+    /// </summary>
+    private readonly NetClient _netClient;
+
+    /// <summary>
+    /// Get the object of another player, or null if they are not in the same room.
+    /// </summary>
+    private readonly Func<ushort, GameObject> _getPlayerObject;
+
+    private readonly RoomObjects _roomObjects;
+    private readonly MovementEffects _movementEffects;
+    private readonly ScuttlerSync _scuttlerSync;
+    private readonly ShadeSync _shadeSync;
+    private readonly BattleGates _battleGates = new();
+
+    /// <summary>
+    /// Handles the rule Shared Geo.
+    /// </summary>
+    public GeoSync GeoSync { get; }
+
+    /// <summary>
+    /// Shares the items that players find, if that is on.
+    /// </summary>
+    public ItemSync ItemSync { get; }
+
+    public RoomManager(
+        NetClient netClient,
+        SaveManager saveManager,
+        Func<ushort, GameObject> getPlayerObject,
+        Func<IEnumerable<ushort>> getPlayersInRoom,
+        Func<ushort, string> getName,
+        Action<GameObject, string> addLabel
+    ) {
+        _netClient = netClient;
+        _getPlayerObject = getPlayerObject;
+
+        _roomObjects = new RoomObjects(Send, getPlayerObject);
+        _movementEffects = new MovementEffects(Send, getPlayerObject);
+        _scuttlerSync = new ScuttlerSync(Send, _roomObjects);
+        GeoSync = new GeoSync(Send, getPlayersInRoom);
+        ItemSync = new ItemSync(Send, saveManager.SendPlayerData, saveManager.SendTaken, saveManager.SetTaken);
+        _shadeSync = new ShadeSync(Send, getPlayerObject, getPlayersInRoom, getName, addLabel);
+    }
+
+    /// <summary>
+    /// Register all hooks, when connecting to a server.
+    /// </summary>
+    /// <param name="localId">The ID of the local player.</param>
+    public void RegisterHooks(ushort localId) {
+        UnitySceneManager.activeSceneChanged += OnSceneChange;
+        UnitySceneManager.sceneLoaded += OnSceneLoaded;
+        MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
+
+        _roomObjects.RegisterHooks();
+        _movementEffects.RegisterHooks();
+        _scuttlerSync.RegisterHooks();
+
+        GeoSync.LocalId = localId;
+        GeoSync.RegisterHooks();
+        ItemSync.RegisterHooks();
+
+        _shadeSync.LocalId = localId;
+        _shadeSync.Start();
+
+        // The host can already be in a room
+        for (var i = 0; i < UnitySceneManager.sceneCount; i++) {
+            _roomObjects.FindObjects(UnitySceneManager.GetSceneAt(i));
+        }
+    }
+
+    /// <summary>
+    /// Deregister all hooks, when disconnecting from the server.
+    /// </summary>
+    public void DeregisterHooks() {
+        UnitySceneManager.activeSceneChanged -= OnSceneChange;
+        UnitySceneManager.sceneLoaded -= OnSceneLoaded;
+        MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdate;
+
+        _roomObjects.DeregisterHooks();
+        _movementEffects.DeregisterHooks();
+        _scuttlerSync.DeregisterHooks();
+        _shadeSync.Stop();
+        _battleGates.Stop();
+        GeoSync.DeregisterHooks();
+        ItemSync.DeregisterHooks();
+    }
+
+    private void OnSceneChange(Scene oldScene, Scene newScene) {
+        _scuttlerSync.Clear();
+        _shadeSync.OnLeaveRoom();
+        _battleGates.Clear();
+        GeoSync.OnLeaveRoom();
+        _roomObjects.ForgetOtherRooms(newScene);
+        _roomObjects.FindObjects(newScene);
+    }
+
+    private void OnSceneLoaded(Scene scene, LoadSceneMode mode) {
+        _roomObjects.FindObjects(scene);
+
+        // Bosses and their arenas can be in a separate scene
+        _battleGates.Clear();
+    }
+
+    private void OnUpdate() {
+        _scuttlerSync.Update();
+        _shadeSync.Update();
+        _battleGates.Update();
+        GeoSync.Update();
+    }
+
+    /// <summary>
+    /// Send an event to the other players.
+    /// </summary>
+    private void Send(RoomEvent roomEvent) {
+        if (_netClient.IsConnected) {
+            _netClient.UpdateManager.AddRoomEvent(roomEvent);
+        }
+    }
+
+    /// <summary>
+    /// The local player entered a room and it is known who else is there.
+    /// </summary>
+    public void OnEnterRoom() {
+        _shadeSync.OnEnterRoom();
+        GeoSync.OnEnterRoom();
+    }
+
+    /// <summary>
+    /// Another player entered the room.
+    /// </summary>
+    public void OnPlayerEnter(ushort id) => _shadeSync.OnPlayerEnter(id);
+
+    /// <summary>
+    /// Another player left the room or the server.
+    /// </summary>
+    public void OnPlayerLeave(ushort id) => _scuttlerSync.OnPlayerLeave(id);
+
+    /// <summary>
+    /// Another player left the server.
+    /// </summary>
+    public void OnPlayerDisconnect(ushort id) {
+        OnPlayerLeave(id);
+        _shadeSync.OnPlayerDisconnect(id);
+    }
+
+    /// <summary>
+    /// Handle an event of another player.
+    /// </summary>
+    public void OnRoomEvent(RoomEvent roomEvent) {
+        // While one of the players changes rooms, events of the previous room can still arrive
+        if (!roomEvent.IsForEveryone && !roomEvent.IsGeo && !roomEvent.IsItem &&
+            !_getPlayerObject.Invoke(roomEvent.PlayerId)) {
+            return;
+        }
+
+        if (roomEvent.IsReliable && roomEvent.Type != RoomEventType.Effect) {
+            Logger.Debug($"Received room event {roomEvent.Type}, {roomEvent.Key} {roomEvent.Text}");
+        }
+
+        try {
+            switch (roomEvent.Type) {
+                case RoomEventType.Object:
+                    _roomObjects.Apply(roomEvent);
+                    break;
+                case RoomEventType.Effect:
+                    _movementEffects.Apply(roomEvent);
+                    break;
+                case RoomEventType.CocoonOpen:
+                    _scuttlerSync.ApplyOpen(roomEvent);
+                    break;
+                case RoomEventType.ScuttlerMove:
+                    _scuttlerSync.ApplyMove(roomEvent);
+                    break;
+                case RoomEventType.ScuttlerPop:
+                    _scuttlerSync.ApplyPop(roomEvent);
+                    break;
+                case RoomEventType.ShadeInfo:
+                    _shadeSync.ApplyInfo(roomEvent);
+                    break;
+                case RoomEventType.ShadeRequest:
+                    _shadeSync.ApplyRequest();
+                    break;
+                case RoomEventType.ShadeMove:
+                case RoomEventType.ShadeState:
+                    _shadeSync.ApplyState(roomEvent);
+                    break;
+                case RoomEventType.ShadeHandover:
+                    _shadeSync.ApplyHandover(roomEvent);
+                    break;
+                case RoomEventType.ShadeKilled:
+                    _shadeSync.ApplyKilled(roomEvent);
+                    break;
+                case RoomEventType.GeoTotal:
+                    GeoSync.ApplyTotal(roomEvent);
+                    break;
+                case RoomEventType.GeoSpawn:
+                    GeoSync.ApplySpawn(roomEvent);
+                    break;
+                case RoomEventType.GeoRest:
+                    GeoSync.ApplyRest(roomEvent);
+                    break;
+                case RoomEventType.GeoGone:
+                    GeoSync.ApplyGone(roomEvent);
+                    break;
+                case RoomEventType.ItemGrant:
+                    ItemSync.ApplyGrant(roomEvent);
+                    break;
+                case RoomEventType.ItemsGone:
+                    ItemSync.ApplyGone(roomEvent);
+                    break;
+            }
+        } catch (Exception e) {
+            Logger.Error($"Could not handle room event {roomEvent.Type}:\n{e}");
+        }
+    }
+}

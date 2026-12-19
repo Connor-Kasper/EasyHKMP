@@ -27,6 +27,12 @@ internal class SaveChanges {
             PlayerData.instance.SetBool("canDash", true);
             return;
         }
+
+        // The cost of Void Heart is not part of the save data
+        if (name == "royalCharmState" && PlayerData.instance.royalCharmState == 4) {
+            PlayerData.instance.charmCost_36 = 0;
+            return;
+        }
         
         var currentScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
         
@@ -496,6 +502,44 @@ internal class SaveChanges {
 
             fsm.SetState("Open Audio");
         }
+    }
+
+    /// <summary>
+    /// The FSMs of walls, floors, levers, grub bottles and chests that can be set off by <see cref="SetOff" />.
+    /// </summary>
+    private static readonly string[] BreakableFsms = [
+        "breakable_wall_v2", "break_floor", "Switch Control", "Pillar", "Bottle Control", "Chest Control", "FSM"
+    ];
+
+    /// <summary>
+    /// Breaks or opens an object like it does when the local player does it, so the wall is gone and the door is open right
+    /// away.
+    /// </summary>
+    /// <param name="fsm">The FSM of the object.</param>
+    /// <returns>Whether the object was set off.</returns>
+    public static bool SetOff(PlayMakerFSM fsm) {
+        if (!BreakableFsms.Contains(fsm.FsmName) || !fsm.gameObject.activeInHierarchy) {
+            return false;
+        }
+
+        // The state in which the object remembers that it is broken is the one that breaks it
+        var state = fsm.FsmStates.FirstOrDefault(s => s.Actions
+            .OfType<SetBoolValue>()
+            .Any(action => action.boolVariable.Name == "Activated" && action.boolValue.Value)
+        );
+        if (state == null) {
+            return false;
+        }
+
+        // The other player already counted it and is the one close to it. Freezing the game for a moment is also only for
+        // the player that hits it
+        state.Actions = state.Actions
+            .Where(action => action is not (BoolTest or IncrementPlayerDataInt or SendMessage))
+            .ToArray();
+
+        Logger.Info($"Setting off {fsm.gameObject.name} ({fsm.FsmName}, {state.Name})");
+        fsm.SetState(state.Name);
+        return true;
     }
 
     /// <summary>

@@ -24,13 +24,15 @@ internal class IpInputComponent : HiddenInputComponent {
         ComponentGroup componentGroup,
         Vector2 position,
         string defaultValue,
-        string placeholderText
+        string placeholderText,
+        float width = DefaultWidth
     ) : base(
         componentGroup,
         position,
         defaultValue,
         placeholderText,
-        UiManager.NormalFontSize
+        UiManager.NormalFontSize,
+        width: width
     ) {
         InputField.onValidateInput += (text, index, addedChar) => {
             if (BlacklistedChars.Contains(addedChar)) {

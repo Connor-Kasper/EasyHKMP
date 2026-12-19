@@ -521,6 +521,12 @@ internal class AnimationManager {
                 );
             }
 
+            RemoteNail.Get(playerObject);
+
+            if (animationEffect is ParryableEffect) {
+                effectInfo = RemoteNail.TakeDamage(playerObject, effectInfo);
+            }
+
             animationEffect.Play(
                 playerObject,
                 effectInfo
@@ -646,6 +652,9 @@ internal class AnimationManager {
         // Check whether there is an effect that adds info to this packet
         if (AnimationEffects.TryGetValue(animationClip, out var effect)) {
             var effectInfo = effect.GetEffectInfo();
+            if (effect is ParryableEffect) {
+                effectInfo = RemoteNail.AddDamage(effectInfo);
+            }
 
             _netClient.UpdateManager.UpdatePlayerAnimation(animationClip, 0, effectInfo);
         } else {

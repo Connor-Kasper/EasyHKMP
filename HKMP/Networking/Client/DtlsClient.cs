@@ -181,7 +181,15 @@ internal class DtlsClient {
         // The transport closes when the server closes the connection, after which receiving returns immediately
         while (!cancellationToken.IsCancellationRequested && DtlsTransport != null && !transport.IsClosed) {
             var buffer = new byte[MaxPacketSize];
-            var length = DtlsTransport.Receive(buffer, 0, buffer.Length, 5);
+
+            int length;
+            try {
+                length = DtlsTransport.Receive(buffer, 0, buffer.Length, 5);
+            } catch (Exception) when (cancellationToken.IsCancellationRequested) {
+                // Disconnecting cleans up the transport, which can happen while receiving
+                break;
+            }
+
             if (length >= 0) {
                 DataReceivedEvent?.Invoke(buffer, length);
             }

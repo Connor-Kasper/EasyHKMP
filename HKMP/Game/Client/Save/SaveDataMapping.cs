@@ -143,6 +143,23 @@ internal class SaveDataMapping {
     public readonly List<string> IntListVariables;
 
     /// <summary>
+    /// Get the properties of the save data value with the given index.
+    /// </summary>
+    /// <param name="index">The index of the value.</param>
+    /// <param name="varProps">The properties, or null if there are none. Geo rocks have no properties.</param>
+    /// <returns>Whether the properties were found.</returns>
+    public bool TryGetVarProperties(ushort index, out VarProperties varProps) {
+        varProps = null;
+
+        return PlayerDataIndices.TryGetValue(index, out var name) &&
+               PlayerDataVarProperties.TryGetValue(name, out varProps) ||
+               PersistentBoolIndices.TryGetValue(index, out var boolKey) &&
+               PersistentBoolVarProperties.TryGetValue(boolKey, out varProps) ||
+               PersistentIntIndices.TryGetValue(index, out var intKey) &&
+               PersistentIntVarProperties.TryGetValue(intKey, out varProps);
+    }
+
+    /// <summary>
     /// Initializes the class by converting the deserialized data fields into the various dictionaries and lookups.
     /// </summary>
     public void Initialize() {
@@ -231,6 +248,20 @@ internal class SaveDataMapping {
         /// at once and thus can have incorrect values due to networking race conditions.
         /// </summary>
         public bool Additive { get; set; }
+        /// <summary>
+        /// Whether this value is reset when a player rests at a bench, like enemies that come back.
+        /// </summary>
+        public bool Reset { get; set; }
+        /// <summary>
+        /// Whether this value is about a defeated enemy or boss. If players have their own enemies, every player has
+        /// their own value instead of the <see cref="SyncType"/>.
+        /// </summary>
+        public bool Enemy { get; set; }
+        /// <summary>
+        /// Whether this <see cref="Enemy"/> value is about a boss, arena, the Colosseum or Godhome. If players share normal
+        /// enemies but not bosses, only these values are different for every player.
+        /// </summary>
+        public bool Boss { get; set; }
         /// <summary>
         /// The initial value of the variable if it is not the default for the type. Otherwise, it will be null.
         /// </summary>

@@ -234,7 +234,8 @@ internal abstract class SlashBase : ParryableEffect {
         );
 
         elegyBeam.SetActive(true);
-        elegyBeam.layer = 22;
+        elegyBeam.layer = 17;
+        RemoteNail.Mark(elegyBeam, playerObject);
 
         // Rotate the beam if it is an up or down slash
         var localScale = elegyBeam.transform.localScale;
@@ -259,8 +260,6 @@ internal abstract class SlashBase : ParryableEffect {
                 z
             );
         }
-
-        Object.Destroy(elegyBeam.LocateMyFSM("damages_enemy"));
 
         // If PvP is enabled, simply add a DamageHero component to the beam
         var elegyDamage = ServerSettings.GrubberflyElegyDamage;

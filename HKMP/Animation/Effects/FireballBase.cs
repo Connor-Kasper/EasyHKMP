@@ -106,6 +106,7 @@ internal abstract class FireballBase : DamageAnimationEffect {
                     playerSpells.transform.position + new Vector3(0, 0.5f, 0),
                     Quaternion.identity);
                 dungFluke.SetActive(true);
+                RemoteNail.Mark(dungFluke, playerObject);
 
                 var dungFlukeRigidBody = dungFluke.GetComponent<Rigidbody2D>();
 
@@ -164,6 +165,7 @@ internal abstract class FireballBase : DamageAnimationEffect {
                 Quaternion.identity
             );
             fireball.SetActive(true);
+            RemoteNail.Mark(fireball, playerObject);
             fireball.layer = 17;
 
             // We add a fireball component that deals with spawning the moving fireball
@@ -211,6 +213,9 @@ internal abstract class FireballBase : DamageAnimationEffect {
             playerSpells.transform.position,
             Quaternion.identity
         );
+
+        // The spells object is a child of the player object
+        RemoteNail.Mark(fluke, playerSpells.transform.parent.gameObject);
 
         if (ServerSettings.IsPvpEnabled && ShouldDoDamage && damage != 0) {
             fluke.AddComponent<DamageHero>().damageDealt = damage;
@@ -309,6 +314,9 @@ internal abstract class FireballBase : DamageAnimationEffect {
         );
 
         dungCloud.SetActive(true);
+        if (!dungCloud.GetComponentInParent<RemoteNail>()) {
+            dungCloud.AddComponent<RemoteNail>();
+        }
         dungCloud.layer = 17;
 
         // Get the control FSM and the audio clip corresponding to the explosion of the dungFluke

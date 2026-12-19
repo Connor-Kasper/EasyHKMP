@@ -7,6 +7,17 @@ namespace Hkmp.Networking.Packet.Update;
 /// </summary>
 internal class ServerUpdatePacket : UpdatePacket<ServerUpdatePacketId> {
     /// <inheritdoc />
+    protected override void CacheAllPacketData() {
+        base.CacheAllPacketData();
+
+        // Here, because events that were sent again are in the same list now
+        if (CachedAllPacketData.TryGetValue(ServerUpdatePacketId.RoomEvent, out var packetData) &&
+            packetData is RawPacketDataCollection { DataInstances: { Count: > RoomEvent.MaxPerUpdate } roomEvents }) {
+            roomEvents.RemoveRange(RoomEvent.MaxPerUpdate, roomEvents.Count - RoomEvent.MaxPerUpdate);
+        }
+    }
+
+    /// <inheritdoc />
     protected override IPacketData InstantiatePacketDataFromId(ServerUpdatePacketId packetId) {
         switch (packetId) {
             case ServerUpdatePacketId.Slice:
@@ -35,6 +46,8 @@ internal class ServerUpdatePacket : UpdatePacket<ServerUpdatePacketId> {
                 return new ServerSettingsUpdate();
             case ServerUpdatePacketId.PlayerSetting:
                 return new ServerPlayerSettingUpdate();
+            case ServerUpdatePacketId.RoomEvent:
+                return new PacketDataCollection<RoomEvent>();
             default:
                 return new EmptyData();
         }

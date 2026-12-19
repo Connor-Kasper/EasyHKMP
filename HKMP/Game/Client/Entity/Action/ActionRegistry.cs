@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using Hkmp.Util;
 using HutongGames.PlayMaker;
 using Newtonsoft.Json;
@@ -38,7 +40,7 @@ internal static class ActionRegistry {
     public static bool IsActionContinuous(FsmStateAction action) {
         var entry = Entries.FirstOrDefault(entry => entry.Type == action.GetType().Name);
         if (entry == null) {
-            return false;
+            return IsUnlistedActionContinuous(action);
         }
 
         if (entry.UpdateField == null) {
@@ -63,6 +65,52 @@ internal static class ActionRegistry {
 
         Logger.Warn($"Could not find type of the field on FSM state action class: {type}, {entry.UpdateField}");
         return false;
+    }
+
+    /// <summary>
+    /// Methods of actions that are called for as long as the state is active.
+    /// </summary>
+    private static readonly string[] ContinuousMethods = [
+        "OnUpdate", "OnFixedUpdate", "OnLateUpdate", "DoCollisionEnter2D", "DoCollisionStay2D", "DoTriggerEnter2D",
+        "DoTriggerStay2D"
+    ];
+
+    /// <summary>
+    /// Actions that have such methods, but only do something once.
+    /// </summary>
+    private static readonly string[] SingleActions = ["Audio", "PlayVibration", "Destroy", "Load", "Call", "Fade"];
+
+    /// <summary>
+    /// The results of <see cref="IsUnlistedActionContinuous" /> for types without their own setting.
+    /// </summary>
+    private static readonly Dictionary<Type, bool> UnlistedTypes = new();
+
+    /// <summary>
+    /// Checks whether an action that is not in the registry executes continuously. Without those, an enemy that a player
+    /// takes over from another player could stand still forever.
+    /// </summary>
+    private static bool IsUnlistedActionContinuous(FsmStateAction action) {
+        var type = action.GetType();
+
+        switch (type.GetField("everyFrame")?.GetValue(action)) {
+            case bool everyFrame:
+                return everyFrame;
+            case FsmBool everyFrame:
+                return everyFrame.Value;
+        }
+
+        if (!UnlistedTypes.TryGetValue(type, out var isContinuous)) {
+            // Walking is done in a coroutine
+            isContinuous = type.Name == "WalkLeftRight" ||
+                           !SingleActions.Any(type.Name.StartsWith) && ContinuousMethods.Any(name =>
+                               type.GetMethods(BindingFlags.Instance | BindingFlags.Public).Any(method =>
+                                   method.Name == name && method.DeclaringType != typeof(FsmStateAction)
+                               )
+                           );
+            UnlistedTypes[type] = isContinuous;
+        }
+
+        return isContinuous;
     }
 }
 

@@ -86,6 +86,7 @@ internal class ModServerManager : ServerManager {
         _uiManager.RequestServerStartHostEvent += (port, hostMode) =>
             OnRequestServerStartHost(port, hostMode, _modSettings.SaveMode);
         _uiManager.RequestKickEvent += id => InternalDisconnectPlayer(id, DisconnectReason.Kicked);
+        _uiManager.RequestPermissionEvent += SetPermission;
         _uiManager.GetOtherPlayers = GetOtherPlayers;
         _uiManager.RequestServerStopHostEvent += Stop;
 
@@ -112,22 +113,27 @@ internal class ModServerManager : ServerManager {
         // Stop first, because a running server still needs the old values to clean up
         Stop();
 
-        _isSharedWorld = saveMode == SaveMode.SharedWorld;
+        _isSharedWorld = saveMode.HasSharedWorld();
 
         if (_isSharedWorld) {
             // Get the global save data from the save manager, which obtains the global save data from the loaded
             // save file that the user selected
             ServerSaveData.GlobalSaveData = SaveManager.GetCurrentSaveData(true);
+            PlayerData.instance.SetIntInternal(ServerSaveData.GrubsVarName, ServerSaveData.UpdateGrubs());
 
             // Then we import the player save data from the (potentially) loaded modded save file from the user selected
             // save file
             var storedData = _loadedLocalSaveData ?? new ServerSaveData();
             ServerSaveData.PlayerSaveData = storedData.PlayerSaveData;
             ServerSaveData.PlayerLocations = storedData.PlayerLocations;
+            ServerSaveData.GeoShares = storedData.GeoShares;
+            ServerSaveData.SharedItems = storedData.SharedItems;
 
             // Lastly, we get the player save data from the save manager, which obtains the player save data from the
             // loaded save file that the user selected. We add this data to the server save as the local player
             ServerSaveData.PlayerSaveData[_modSettings.AuthKey] = SaveManager.GetCurrentSaveData(false);
+            ServerSaveData.SeparateTakenEssence(_modSettings.AuthKey);
+            SharedGeo.OwnerKey = _modSettings.AuthKey;
         }
 
         var useSteam = hostMode != HostMode.Direct;
@@ -138,8 +144,9 @@ internal class ModServerManager : ServerManager {
         _netServer.LocalOnlyUdp = useSteam;
 
         ShareSaves = _isSharedWorld;
+        OwnBosses = saveMode.HasOwnBosses();
 
-        Start(port, saveMode != SaveMode.OwnFiles);
+        Start(port, saveMode.HasSharedEnemies());
 
         if (useSteam && _netServer.SteamAddress != null) {
             _uiManager.OnHostingStarted(JoinCode.Encode(SteamP2P.LocalSteamId, _sessionPin));
@@ -159,11 +166,11 @@ internal class ModServerManager : ServerManager {
     }
 
     /// <summary>
-    /// Get the ID and name of all connected players except the host.
+    /// Get the ID, name and permission of all connected players except the host.
     /// </summary>
-    private List<(ushort Id, string Name)> GetOtherPlayers() => Players
+    private List<(ushort Id, string Name, bool IsAllowed)> GetOtherPlayers() => Players
         .Where(player => player.AuthKey != _modSettings.AuthKey)
-        .Select(player => (player.Id, player.Username))
+        .Select(player => (player.Id, player.Username, player.IsAuthorized))
         .ToList();
 
     /// <inheritdoc />

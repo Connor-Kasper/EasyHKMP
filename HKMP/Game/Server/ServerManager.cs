@@ -2,7 +2,9 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using Hkmp.Animation;
+using Hkmp.Api.Command;
 using Hkmp.Api.Command.Server;
 using Hkmp.Api.Eventing.ServerEvents;
 using Hkmp.Api.Server;
@@ -36,6 +38,11 @@ internal abstract class ServerManager : IServerManager {
     /// </summary>
     public const int UsernameMaxLength = 20;
     
+    /// <summary>
+    /// The reply to players that use a command that is only for the host.
+    /// </summary>
+    public const string HostOnlyMessage = "Only the host can do that";
+
     /// <summary>
     /// The name of the authorized file.
     /// </summary>
@@ -74,6 +81,21 @@ internal abstract class ServerManager : IServerManager {
     private readonly AuthKeyList _authorizedList;
 
     /// <summary>
+    /// The name of the variable for the number of defeated dreamers.
+    /// </summary>
+    private const string GuardiansDefeatedName = "guardiansDefeated";
+
+    /// <summary>
+    /// The names of the variables for each defeated dreamer.
+    /// </summary>
+    private static readonly string[] GuardianNames = ["lurienDefeated", "hegemolDefeated", "monomonDefeated"];
+
+    /// <summary>
+    /// The authentication key of the player that hosts the server from their game, or null if there is none.
+    /// </summary>
+    private string _hostKey;
+
+    /// <summary>
     /// The list of banned users.
     /// </summary>
     private readonly BanList _banList;
@@ -99,6 +121,11 @@ internal abstract class ServerManager : IServerManager {
     protected bool FullSynchronisation;
 
     /// <summary>
+    /// Whether every player has their own bosses, while normal enemies are shared with <see cref="FullSynchronisation"/>.
+    /// </summary>
+    protected bool OwnBosses;
+
+    /// <summary>
     /// Whether full synchronisation includes save data. If not, players keep to their own save files. Can only change
     /// while the server is not running.
     /// </summary>
@@ -114,6 +141,16 @@ internal abstract class ServerManager : IServerManager {
     /// objects. Therefore, it should not change instances.
     /// </summary>
     protected ServerSaveData ServerSaveData;
+
+    /// <summary>
+    /// Handles the rule Shared Geo.
+    /// </summary>
+    protected readonly SharedGeo SharedGeo;
+
+    /// <summary>
+    /// Keeps track of the items that players find if those are shared.
+    /// </summary>
+    protected readonly SharedItems SharedItems;
 
     #endregion
     
@@ -207,6 +244,17 @@ internal abstract class ServerManager : IServerManager {
         AddonManager = new ServerAddonManager(serverApi);
 
         ServerSaveData = new ServerSaveData();
+        SharedGeo = new SharedGeo(
+            () => _playerData.Values,
+            (id, roomEvent) => _netServer.GetUpdateManagerForClient(id)?.AddRoomEvent(roomEvent),
+            () => ServerSaveData
+        );
+        SharedItems = new SharedItems(
+            () => _playerData.Values,
+            (id, roomEvent) => _netServer.GetUpdateManagerForClient(id)?.AddRoomEvent(roomEvent),
+            () => ServerSaveData,
+            isBoss => !FullSynchronisation || OwnBosses && isBoss
+        );
 
         // Load the lists
         _whiteList = WhiteList.LoadFromFile();
@@ -253,7 +301,7 @@ internal abstract class ServerManager : IServerManager {
         CommandManager.RegisterCommand(_teamCommand);
         CommandManager.RegisterCommand(_skinCommand);
 
-        if (FullSynchronisation && ShareSaves) {
+        if (ShareSaves) {
             CommandManager.RegisterCommand(_copySaveCommand);
         }
     }
@@ -271,7 +319,7 @@ internal abstract class ServerManager : IServerManager {
         CommandManager.DeregisterCommand(_teamCommand);
         CommandManager.DeregisterCommand(_skinCommand);
 
-        if (FullSynchronisation && ShareSaves) {
+        if (ShareSaves) {
             CommandManager.DeregisterCommand(_copySaveCommand);
         }
     }
@@ -318,6 +366,10 @@ internal abstract class ServerManager : IServerManager {
             ServerUpdatePacketId.PlayerSetting,
             OnPlayerSettingUpdate
         );
+        _packetManager.RegisterServerUpdatePacketHandler<RoomEvent>(
+            ServerUpdatePacketId.RoomEvent,
+            OnRoomEvent
+        );
 
         if (FullSynchronisation) {
             _packetManager.RegisterServerUpdatePacketHandler<EntitySpawn>(
@@ -332,6 +384,9 @@ internal abstract class ServerManager : IServerManager {
                 ServerUpdatePacketId.ReliableEntityUpdate,
                 OnReliableEntityUpdate
             );
+        }
+
+        if (ShareSaves) {
             _packetManager.RegisterServerUpdatePacketHandler<SaveUpdate>(
                 ServerUpdatePacketId.SaveUpdate,
                 OnSaveUpdate
@@ -354,11 +409,15 @@ internal abstract class ServerManager : IServerManager {
         _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.ChatMessage);
         _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.ServerSettings);
         _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.PlayerSetting);
+        _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.RoomEvent);
 
         if (FullSynchronisation) {
             _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.EntitySpawn);
             _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.EntityUpdate);
             _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.ReliableEntityUpdate);
+        }
+
+        if (ShareSaves) {
             _packetManager.DeregisterServerUpdatePacketHandler(ServerUpdatePacketId.SaveUpdate);
         }
     }
@@ -376,6 +435,11 @@ internal abstract class ServerManager : IServerManager {
         }
 
         FullSynchronisation = fullSynchronisation;
+        SharedGeo.Start(ShareSaves && InternalServerSettings.IsGeoShared);
+        SharedItems.Start(
+            ShareSaves && InternalServerSettings.AreItemsShared,
+            ShareSaves && InternalServerSettings.IsEssenceShared
+        );
         
         RegisterCommands();
         RegisterPacketHandlers();
@@ -403,12 +467,79 @@ internal abstract class ServerManager : IServerManager {
     }
 
     /// <summary>
-    /// Authorizes a given authentication key.
+    /// Authorizes the authentication key of the player that hosts the server.
     /// </summary>
     /// <param name="authKey">The authentication key to authorize.</param>
     public void AuthorizeKey(string authKey) {
+        _hostKey = authKey;
         _authorizedList.Add(authKey);
     }
+
+    /// <summary>
+    /// Allow or disallow a player to change rules and use commands, and tell them about it.
+    /// </summary>
+    /// <param name="id">The ID of the player.</param>
+    /// <param name="isAllowed">Whether the player is allowed to.</param>
+    protected void SetPermission(ushort id, bool isAllowed) {
+        if (!_playerData.TryGetValue(id, out var playerData) || playerData.AuthKey == _hostKey) {
+            return;
+        }
+
+        if (isAllowed) {
+            _authorizedList.Add(playerData.AuthKey);
+            SendMessage(id, "The host allowed you to change Game Rules and use commands.");
+        } else {
+            _authorizedList.Remove(playerData.AuthKey);
+            SendMessage(id, "The host no longer allows you to change Game Rules.");
+        }
+    }
+
+    /// <summary>
+    /// Whether the given chat message is a command that only the host itself can use: giving permissions, or removing the
+    /// host.
+    /// </summary>
+    private bool IsHostOnlyCommand(string message) {
+        // This has to see the same words as the command itself
+        var words = CommandManager.GetArguments(message);
+        if (words.Length == 0) {
+            return false;
+        }
+
+        switch (words[0]) {
+            case "/auth" or "/deauth" or "/authorize" or "/deauthorize":
+                return true;
+            case "/kick" or "/ban" or "/banip" or "/copysave":
+                var host = _playerData.Values.FirstOrDefault(player => player.AuthKey == _hostKey);
+                return host != null && words.Skip(1).Any(word =>
+                    word == _hostKey ||
+                    word == host.IpAddressString ||
+                    word.Equals(host.Username, StringComparison.OrdinalIgnoreCase)
+                );
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Whether the given key is the key of the player that hosts. A standalone server does not have a host.
+    /// </summary>
+    public bool IsHostKey(string authKey) => _hostKey != null && authKey == _hostKey;
+
+    /// <summary>
+    /// Whether the given address is the one that the host itself connects from.
+    /// </summary>
+    public bool IsHostAddress(string address) => _hostKey != null && address != null && (
+        IPAddress.TryParse(address, out var ipAddress) && IPAddress.IsLoopback(ipAddress) ||
+        _playerData.Values.Any(player => player.AuthKey == _hostKey && player.IpAddressString == address)
+    );
+
+    /// <summary>
+    /// Whether the sender of a command may do what is only for the host. On a standalone server, that is everyone who may
+    /// use the command.
+    /// </summary>
+    public bool IsHost(ICommandSender commandSender) =>
+        _hostKey == null || commandSender is not IPlayerCommandSender player ||
+        _playerData.TryGetValue(player.Id, out var playerData) && playerData.AuthKey == _hostKey;
 
     /// <summary>
     /// Called when the server settings are updated, and need to be broadcast.
@@ -419,6 +550,14 @@ internal abstract class ServerManager : IServerManager {
         }
 
         _netServer.SetDataForAllClients(updateManager => { updateManager.UpdateServerSettings(InternalServerSettings); });
+
+        lock (SaveDataLock) {
+            SharedGeo.SetOn(ShareSaves && InternalServerSettings.IsGeoShared);
+            SharedItems.SetOn(
+                ShareSaves && InternalServerSettings.AreItemsShared,
+                ShareSaves && InternalServerSettings.IsEssenceShared
+            );
+        }
     }
 
     /// <summary>
@@ -444,6 +583,13 @@ internal abstract class ServerManager : IServerManager {
         playerData.AnimationId = playerEnterScene.AnimationClipId;
 
         OnClientEnterScene(playerData);
+
+        lock (SaveDataLock) {
+            SharedGeo.OnEnterScene(playerData);
+            if (ShareSaves) {
+                SharedItems.OnEnterScene(playerData);
+            }
+        }
 
         try {
             PlayerEnterSceneEvent?.Invoke(playerData);
@@ -806,6 +952,11 @@ internal abstract class ServerManager : IServerManager {
             Logger.Warn($"Received EntityUpdate data, but player with ID {id} is not in mapping");
             return;
         }
+
+        // Only the scene host decides where entities are. Others can still send this shortly after they left
+        if (!playerData.IsSceneHost || playerData.CurrentScene.Length == 0) {
+            return;
+        }
         
         // Create the key for the entity data
         var serverEntityKey = new ServerEntityKey(
@@ -881,6 +1032,16 @@ internal abstract class ServerManager : IServerManager {
         if (!_playerData.TryGetValue(id, out var playerData)) {
             Logger.Warn($"Received ReliableEntityUpdate data, but player with ID {id} is not in mapping");
             return;
+        }
+
+        if (playerData.CurrentScene.Length == 0) {
+            return;
+        }
+
+        // Everyone can send data, for example when flipping a platform, but only the scene host decides about the rest
+        if (!playerData.IsSceneHost) {
+            entityUpdate.UpdateTypes.Remove(EntityUpdateType.Active);
+            entityUpdate.UpdateTypes.Remove(EntityUpdateType.HostFsm);
         }
 
         // Create the key for the entity data
@@ -1069,6 +1230,10 @@ internal abstract class ServerManager : IServerManager {
             }
         }
 
+        if (isSceneNowEmpty) {
+            SharedGeo.OnSceneEmpty(sceneName);
+        }
+
         if (FullSynchronisation) {
             // In case there were no other players to make scene host, we still need to reset the leaving
             // player's status of scene host
@@ -1087,6 +1252,10 @@ internal abstract class ServerManager : IServerManager {
         if (disconnected) {
             // Now remove the client from the player data mapping
             _playerData.TryRemove(id, out _);
+            SharedGeo.OnDisconnect(id);
+            lock (SaveDataLock) {
+                SharedItems.OnDisconnect(id);
+            }
         }
     }
 
@@ -1298,7 +1467,12 @@ internal abstract class ServerManager : IServerManager {
     private void OnConnectionRequest(NetServerClient netServerClient, ClientInfo clientInfo, ServerInfo serverInfo) {
         Logger.Info($"Received connection request from: {netServerClient.Peer}, username: {clientInfo.Username}");
 
-        if (_banList.IsIpBanned(netServerClient.Peer.Address) || _banList.Contains(clientInfo.AuthKey)) {
+        // Lists from earlier sessions must not lock the host out of their own game
+        var isHost = IsHostKey(clientInfo.AuthKey);
+        var address = netServerClient.Peer.Address;
+
+        if (!isHost && (_banList.IsIpBanned(address) && !IsHostAddress(address) ||
+                        _banList.Contains(clientInfo.AuthKey))) {
             Logger.Debug("  Client is banned from the server, rejected connection");
 
             serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
@@ -1311,7 +1485,25 @@ internal abstract class ServerManager : IServerManager {
 
             serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
             serverInfo.ConnectionRejectedMessage =
-                $"Different mod versions. Host: {Version.String}, you: {clientInfo.ModVersion}. Install the same one.";
+                Updater.IsNewer(Version.String, clientInfo.ModVersion)
+                    ? $"The host has a newer version ({Version.String}, you: {clientInfo.ModVersion}).\n" +
+                      (Updater.IsNewer(Updater.FirstVersion, clientInfo.ModVersion)
+                          ? "Get it from github.com/Connor-Kasper/EasyHKMP"
+                          : "Update in the multiplayer menu, or get it from github.com/Connor-Kasper/EasyHKMP")
+                    : Updater.IsNewer(clientInfo.ModVersion, Version.String)
+                        ? $"The host has an older version ({Version.String}, you: {clientInfo.ModVersion}).\n" +
+                          "Ask them to update in their multiplayer menu."
+                        : $"Different mod versions. Host: {Version.String}, you: {clientInfo.ModVersion}.\n" +
+                          "Install the same one.";
+            return;
+        }
+
+        // Saves and permissions are stored by this key
+        if (!AuthUtil.IsValidAuthKey(clientInfo.AuthKey)) {
+            Logger.Info("  Client has an invalid auth key, rejected connection");
+
+            serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
+            serverInfo.ConnectionRejectedMessage = "Invalid authentication key";
             return;
         }
 
@@ -1324,7 +1516,7 @@ internal abstract class ServerManager : IServerManager {
             return;
         }
 
-        if (_whiteList.IsEnabled) {
+        if (_whiteList.IsEnabled && !isHost) {
             if (!_whiteList.Contains(clientInfo.AuthKey)) {
                 if (!_whiteList.IsPreListed(clientInfo.Username)) {
                     Logger.Debug("  Client is not whitelisted on the server, rejected connection");
@@ -1423,7 +1615,8 @@ internal abstract class ServerManager : IServerManager {
         };
 
         serverInfo.FullSynchronisation = FullSynchronisation;
-        serverInfo.ShareSaves = FullSynchronisation && ShareSaves;
+        serverInfo.OwnBosses = OwnBosses;
+        serverInfo.ShareSaves = ShareSaves;
         
         // Construct the player info to send to the new client in the server info
         var playerInfo = new List<(ushort, string)>();
@@ -1446,18 +1639,23 @@ internal abstract class ServerManager : IServerManager {
         }
 
         serverInfo.PlayerInfo = playerInfo;
+        serverInfo.PlayerId = netServerClient.Id;
 
         // Obtain the save data for the connecting client and add it to the server info
         lock (SaveDataLock) {
             serverInfo.CurrentSave = serverInfo.ShareSaves
-                ? ServerSaveData.GetCurrentSaveData(clientInfo.AuthKey)
+                ? ServerSaveData.GetCurrentSaveData(clientInfo.AuthKey, !FullSynchronisation, OwnBosses)
                 : new CurrentSave();
+
+            if (serverInfo.ShareSaves) {
+                SharedItems.OnConnect(clientInfo.AuthKey, serverInfo.CurrentSave.NewForPlayer);
+            }
         }
 
         // Create new player data and store it
         var playerData = new ServerPlayerData(
             netServerClient.Id,
-            netServerClient.Peer.ToString(),
+            address,
             clientInfo.Username,
             clientInfo.AuthKey,
             _authorizedList
@@ -1531,7 +1729,19 @@ internal abstract class ServerManager : IServerManager {
             return;
         }
 
+        // The chat box does not allow longer messages
+        if (chatMessage.Message.Length > ChatMessage.MaxMessageLength) {
+            Logger.Debug($"Ignoring chat message from ({id}, {playerData.Username}), because it is too long");
+            return;
+        }
+
         Logger.Info($"Chat from ({id}, {playerData.Username}): \"{chatMessage.Message}\"");
+
+        if (_hostKey != null && playerData.AuthKey != _hostKey && playerData.IsAuthorized &&
+            IsHostOnlyCommand(chatMessage.Message)) {
+            SendMessage(id, HostOnlyMessage);
+            return;
+        }
 
         if (TryProcessCommand(
                 new PlayerCommandSender(
@@ -1569,6 +1779,55 @@ internal abstract class ServerManager : IServerManager {
     }
 
     /// <summary>
+    /// Callback method for when something happened in the room of a player, which the others there should see.
+    /// </summary>
+    /// <param name="id">The ID of the player.</param>
+    /// <param name="roomEvent">The <see cref="RoomEvent"/> packet data.</param>
+    private void OnRoomEvent(ushort id, RoomEvent roomEvent) {
+        if (!_playerData.TryGetValue(id, out var playerData)) {
+            Logger.Debug($"Could not process room event from unknown player ID: {id}");
+            return;
+        }
+
+        if (!roomEvent.IsValid) {
+            Logger.Debug($"Ignoring invalid room event from ({id}, {playerData.Username}): {roomEvent.Type}");
+            return;
+        }
+
+        roomEvent.PlayerId = id;
+
+        if (roomEvent.IsItem) {
+            if (ShareSaves) {
+                lock (SaveDataLock) {
+                    SharedItems.Handle(playerData, roomEvent);
+                }
+            }
+
+            return;
+        }
+
+        if (roomEvent.IsGeo) {
+            lock (SaveDataLock) {
+                if (!SharedGeo.Handle(playerData, roomEvent)) {
+                    return;
+                }
+            }
+        }
+
+        if (roomEvent.IsForEveryone) {
+            foreach (var otherId in _playerData.Keys.Where(otherId => otherId != id)) {
+                _netServer.GetUpdateManagerForClient(otherId)?.AddRoomEvent(roomEvent);
+            }
+        } else if (!string.IsNullOrEmpty(playerData.CurrentScene)) {
+            SendDataInSameScene(
+                id,
+                playerData.CurrentScene,
+                otherId => _netServer.GetUpdateManagerForClient(otherId)?.AddRoomEvent(roomEvent)
+            );
+        }
+    }
+
+    /// <summary>
     /// Callback method for when a server settings update is received from a player.
     /// </summary>
     /// <param name="id">The ID of the player.</param>
@@ -1584,7 +1843,7 @@ internal abstract class ServerManager : IServerManager {
         if (!playerData.IsAuthorized) {
             Logger.Info("  Player is not authorized");
             
-            SendMessage(id, "You are not authorized to change server settings");
+            SendMessage(id, "Only the host can change Game Rules. They can allow you to in their pause menu.");
             _netServer.GetUpdateManagerForClient(id).UpdateServerSettings(InternalServerSettings);
             
             return;
@@ -1633,7 +1892,7 @@ internal abstract class ServerManager : IServerManager {
     /// Store the location of the player in the save data, if saves are shared and they are standing still.
     /// </summary>
     private void RecordLocation(ServerPlayerData playerData) {
-        if (!FullSynchronisation || !ShareSaves || !playerData.IsStandingStill ||
+        if (!ShareSaves || !playerData.IsStandingStill ||
             string.IsNullOrEmpty(playerData.CurrentScene)) {
             return;
         }
@@ -1655,10 +1914,122 @@ internal abstract class ServerManager : IServerManager {
     }
 
     /// <summary>
+    /// Count the defeated dreamers, store this in the save data and send it to all players.
+    /// </summary>
+    private void SendGuardiansDefeated() {
+        var count = GuardianNames.Count(name =>
+            SaveDataMapping.Instance.PlayerDataIndices.TryGetValue(name, out var nameIndex) &&
+            ServerSaveData.GlobalSaveData.TryGetValue(nameIndex, out var value) &&
+            value.Length > 0 && value[0] == 1
+        );
+
+        if (!SaveDataMapping.Instance.PlayerDataIndices.TryGetValue(GuardiansDefeatedName, out var index)) {
+            return;
+        }
+
+        var encodedCount = EncodeUtil.EncodeSaveDataValue(count);
+        ServerSaveData.GlobalSaveData[index] = encodedCount;
+
+        foreach (var playerId in _playerData.Keys) {
+            _netServer.GetUpdateManagerForClient(playerId)?.SetSaveUpdate(index, encodedCount);
+        }
+    }
+
+    /// <summary>
+    /// Update the number of freed grubs and send it to all players.
+    /// </summary>
+    /// <param name="added">How many grubs were freed just now.</param>
+    private void SendGrubs(int added) {
+        if (!SaveDataMapping.Instance.PlayerDataIndices.TryGetValue(ServerSaveData.GrubsVarName, out var index)) {
+            return;
+        }
+
+        var encodedCount = EncodeUtil.EncodeSaveDataValue(ServerSaveData.UpdateGrubs(added));
+        foreach (var playerId in _playerData.Keys) {
+            _netServer.GetUpdateManagerForClient(playerId)?.SetSaveUpdate(index, encodedCount);
+        }
+    }
+
+    /// <summary>
+    /// Whether the given update for a geo rock or persistent item can only happen because a player did something.
+    /// </summary>
+    private bool IsOneWayChange(SaveUpdate packet) {
+        if (packet.Value.Length == 0) {
+            return false;
+        }
+
+        if (SaveDataMapping.Instance.PersistentBoolIndices.TryGetValue(packet.SaveDataIndex, out _)) {
+            return packet.Value[0] == 1;
+        }
+
+        // Geo rocks store the number of hits that are left
+        return SaveDataMapping.Instance.GeoRockIndices.TryGetValue(packet.SaveDataIndex, out _) && (
+            !ServerSaveData.GlobalSaveData.TryGetValue(packet.SaveDataIndex, out var current) ||
+            current.Length == 0 ||
+            packet.Value[0] < current[0]
+        );
+    }
+
+    /// <summary>
+    /// Whether a value from a player has a length that values with this index can have.
+    /// </summary>
+    private static bool IsValidSaveValue(ushort index, byte[] value) {
+        var mapping = SaveDataMapping.Instance;
+
+        if ((index & SaveUpdate.GeoShare) != 0) {
+            index = (ushort) (index & ~SaveUpdate.GeoShare);
+            return value.Length == 1 && (mapping.GeoRockIndices.TryGetValue(index, out _) ||
+                                         mapping.PersistentBoolIndices.TryGetValue(index, out _));
+        }
+
+        if (mapping.PlayerDataIndices.TryGetValue(index, out var name)) {
+            return mapping.PlayerDataVarProperties.TryGetValue(name, out var varProps) &&
+                   EncodeUtil.IsValidLength(varProps.VarType, value);
+        }
+
+        // Geo rocks can also have the number of hits that were left before
+        return value.Length == 1 || value.Length == 2 && mapping.GeoRockIndices.TryGetValue(index, out _);
+    }
+
+    /// <summary>
+    /// Handle a player resting at a bench, which brings back most enemies. They come back for everyone, or only for the
+    /// resting player if players have their own enemies.
+    /// </summary>
+    private void HandleBenchRest(ushort id, ServerPlayerData playerData) {
+        Logger.Info($"Player ({id}, {playerData.Username}) rested, resetting enemies");
+
+        RemoveResetValues(ServerSaveData.GlobalSaveData);
+
+        if (ServerSaveData.PlayerSaveData.TryGetValue(playerData.AuthKey, out var playerSaveData)) {
+            RemoveResetValues(playerSaveData);
+        }
+
+        if (!FullSynchronisation) {
+            return;
+        }
+
+        foreach (var otherId in _playerData.Keys) {
+            if (otherId != id) {
+                _netServer.GetUpdateManagerForClient(otherId)?.SetSaveUpdate(SaveUpdate.BenchRest, []);
+            }
+        }
+
+        return;
+
+        void RemoveResetValues(Dictionary<ushort, byte[]> saveData) {
+            foreach (var index in new List<ushort>(saveData.Keys)) {
+                if (SaveDataMapping.Instance.TryGetVarProperties(index, out var varProps) && varProps.Reset) {
+                    saveData.Remove(index);
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// Store a save update and send it to the other players if needed.
     /// </summary>
     private void HandleSaveUpdate(ushort id, SaveUpdate packet) {
-        if (!FullSynchronisation || !ShareSaves) {
+        if (!ShareSaves) {
             return;
         }
 
@@ -1669,6 +2040,31 @@ internal abstract class ServerManager : IServerManager {
 
         Logger.Info($"Save update from ({id}, {playerData.Username}), index: {packet.SaveDataIndex}");
 
+        if (packet.SaveDataIndex == SaveUpdate.BenchRest) {
+            HandleBenchRest(id, playerData);
+            return;
+        }
+
+        if (!IsValidSaveValue(packet.SaveDataIndex, packet.Value)) {
+            Logger.Debug($"  Ignoring value with invalid length: {packet.Value.Length}");
+            return;
+        }
+
+        // With shared Geo, players keep their own Geo for when that is turned off
+        if (packet.SaveDataIndex == SharedGeo.GeoIndex && SharedGeo.IsOn) {
+            return;
+        }
+
+        // The player got their own share of the Geo from a geo rock or chest
+        if ((packet.SaveDataIndex & SaveUpdate.GeoShare) != 0) {
+            ServerSaveData.SetGeoShare(
+                playerData.AuthKey,
+                (ushort) (packet.SaveDataIndex & ~SaveUpdate.GeoShare),
+                packet.Value
+            );
+            return;
+        }
+
         // Find the properties for syncing this save update, based on whether it is a geo rock, player data or 
         // persistent bool/int item
         SaveDataMapping.VarProperties varProps;
@@ -1678,6 +2074,11 @@ internal abstract class ServerManager : IServerManager {
             
             if (!SaveDataMapping.Instance.GeoRockBools.TryGetValue(persistentItemData, out _)) {
                 return;
+            }
+
+            // The second value is the number of hits that were left before
+            if (packet.Value.Length > 1 && !SharedGeo.IsOn) {
+                ServerSaveData.AddGeoShare(packet.SaveDataIndex, packet.Value[1]);
             }
 
             varProps = new SaveDataMapping.VarProperties {
@@ -1700,6 +2101,10 @@ internal abstract class ServerManager : IServerManager {
             if (!SaveDataMapping.Instance.PersistentBoolVarProperties.TryGetValue(persistentItemData, out varProps)) {
                 return;
             }
+
+            if (persistentItemData.Id.Contains("Chest") && !SharedGeo.IsOn && packet.Value.Length > 0 && packet.Value[0] == 1) {
+                ServerSaveData.AddGeoShare(packet.SaveDataIndex, 1);
+            }
         } else if (SaveDataMapping.Instance.PersistentIntIndices.TryGetValue(
             packet.SaveDataIndex, 
             out persistentItemData)
@@ -1715,12 +2120,43 @@ internal abstract class ServerManager : IServerManager {
         }
 
         // Check whether this save update requires the player to be scene host and do the check for it
-        if (!varProps.IgnoreSceneHost && !playerData.IsSceneHost) {
+        // Changes that only go one way, such as opened doors and broken walls, are accepted from everyone
+        var isOneWay = pdVarName == null
+            ? IsOneWayChange(packet)
+            : varProps.VarType == "System.Boolean" && packet.Value.Length > 0 && packet.Value[0] == 1;
+        var isOwn = varProps.Enemy && (!FullSynchronisation || OwnBosses && varProps.Boss);
+
+        // A dream warrior is defeated for everyone, but each player takes the Essence themselves
+        if (!isOwn && pdVarName != null && ServerSaveData.IsTakenEssence(pdVarName, packet.Value)) {
+            ServerSaveData.GetPlayerSaveData(playerData.AuthKey)[packet.SaveDataIndex] = packet.Value;
+
+            if (ServerSaveData.IsWarriorDefeated(packet.SaveDataIndex)) {
+                return;
+            }
+
+            packet.Value = EncodeUtil.EncodeSaveDataValue(1);
+            isOneWay = true;
+        }
+
+        if (FullSynchronisation && !isOwn && !varProps.IgnoreSceneHost && !playerData.IsSceneHost && !isOneWay) {
             Logger.Debug("  Player is not scene host, but should be for update, not broadcasting");
             return;
         }
 
-        if (varProps.SyncType == SaveDataMapping.SyncType.Player) {
+        // The number of defeated dreamers follows from which ones are defeated. Adding what each player sends would count a
+        // dreamer twice if two players defeated it
+        if (pdVarName == GuardiansDefeatedName) {
+            SendGuardiansDefeated();
+            return;
+        }
+
+        // In the same way, the number of freed grubs follows from the bottles that are opened
+        if (pdVarName == ServerSaveData.GrubsVarName) {
+            return;
+        }
+
+        // If players have their own enemies or bosses, the defeated ones only count for the player that defeated them
+        if (varProps.SyncType == SaveDataMapping.SyncType.Player || isOwn) {
             Logger.Debug("  SyncType is Player");
             
             if (!ServerSaveData.PlayerSaveData.TryGetValue(playerData.AuthKey, out var playerSaveData)) {
@@ -1731,7 +2167,9 @@ internal abstract class ServerManager : IServerManager {
             
             Logger.Debug("  Storing player data");
 
+            playerSaveData.TryGetValue(packet.SaveDataIndex, out var oldPlayerValue);
             playerSaveData[packet.SaveDataIndex] = packet.Value;
+            SharedItems.OnSaveUpdate(playerData, packet.SaveDataIndex, oldPlayerValue, packet.Value);
         } else if (varProps.SyncType == SaveDataMapping.SyncType.Server) {
             if (varProps.Additive) {
                 if (pdVarName == null) {
@@ -1782,6 +2220,12 @@ internal abstract class ServerManager : IServerManager {
             }
             
             Logger.Debug("  SyncType is Server, broadcasting save update");
+
+            var grubs = pdVarName == null && packet.Value.Length > 0 && packet.Value[0] == 1
+                ? ServerSaveData.GetGrubs(packet.SaveDataIndex)
+                : 0;
+            var wasFreed = ServerSaveData.GlobalSaveData.TryGetValue(packet.SaveDataIndex, out var oldValue) &&
+                           oldValue.Length > 0 && oldValue[0] == 1;
             
             ServerSaveData.GlobalSaveData[packet.SaveDataIndex] = packet.Value;
             
@@ -1794,6 +2238,15 @@ internal abstract class ServerManager : IServerManager {
                 }
 
                 _netServer.GetUpdateManagerForClient(otherId).SetSaveUpdate(packet.SaveDataIndex, packet.Value);
+            }
+
+            if (GuardianNames.Contains(pdVarName)) {
+                SendGuardiansDefeated();
+            }
+
+            // Also if it was freed before, because the sender counted it in their own game
+            if (grubs > 0) {
+                SendGrubs(wasFreed ? 0 : grubs);
             }
         }
     }

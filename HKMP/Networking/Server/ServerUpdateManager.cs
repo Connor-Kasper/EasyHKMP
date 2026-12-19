@@ -613,6 +613,25 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     }
     
     /// <summary>
+    /// Add a room event to the current packet.
+    /// </summary>
+    /// <param name="roomEvent">The event to send.</param>
+    public void AddRoomEvent(RoomEvent roomEvent) {
+        lock (Lock) {
+            PacketDataCollection<RoomEvent> collection;
+
+            if (CurrentUpdatePacket.TryGetSendingPacketData(ClientUpdatePacketId.RoomEvent, out var packetData)) {
+                collection = (PacketDataCollection<RoomEvent>) packetData;
+            } else {
+                collection = new PacketDataCollection<RoomEvent>();
+                CurrentUpdatePacket.SetSendingPacketData(ClientUpdatePacketId.RoomEvent, collection);
+            }
+
+            collection.DataInstances.Add(roomEvent);
+        }
+    }
+
+    /// <summary>
     /// Set save update data.
     /// </summary>
     /// <param name="index">The index of the save data entry.</param>

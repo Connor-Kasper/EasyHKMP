@@ -1,6 +1,7 @@
 // Modified 2026-12 in Easy HKMP (menu for joining and hosting over Steam). See FORK_CHANGES.md.
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -22,16 +23,44 @@ namespace Hkmp.Ui;
 /// joining with a code and connecting directly with an IP address.
 /// </summary>
 internal class ConnectInterface {
-    private const float Width = 420f;
-    private const float LabelHeight = 24f;
-    private const float Spacing = 10f;
+    private const float Width = 600f;
+    private const float InnerWidth = Width - PanelStyle.Padding * 2f;
+    private const float Spacing = PanelStyle.Spacing;
     private const float CenterX = 1920f / 2f;
-    private const float TopY = 1080f - 340f;
+    private const float Left = CenterX - InnerWidth / 2f;
+    private const float Right = CenterX + InnerWidth / 2f;
 
     /// <summary>
-    /// The vertical position of the feedback text, below the longest page.
+    /// The top of the panel, below the title of the menu.
     /// </summary>
-    private const float FeedbackY = TopY - 330f;
+    private const float TopY = 1080f - 275f;
+
+    /// <summary>
+    /// The vertical position of the line below the heading of a page.
+    /// </summary>
+    private const float HeaderBottomY = TopY - PanelStyle.HeaderHeight;
+
+    /// <summary>
+    /// The space above and below lines.
+    /// </summary>
+    private const float LineSpacing = 16f;
+
+    /// <summary>
+    /// The height of a line of small text.
+    /// </summary>
+    private const float TextHeight = 26f;
+
+    /// <summary>
+    /// The height of the buttons that start or join a game.
+    /// </summary>
+    private const float StartButtonHeight = 50f;
+
+    /// <summary>
+    /// The width of the fields on the right of a name or setting.
+    /// </summary>
+    private const float FieldWidth = 340f;
+
+    private const float BackWidth = 160f;
 
     /// <summary>
     /// The maximum number of hosting friends to show.
@@ -57,7 +86,9 @@ internal class ConnectInterface {
     /// <summary>
     /// The colour of error messages. Pure red is hard to read on the dark menu.
     /// </summary>
-    private static readonly Color ErrorColor = new(1f, 0.55f, 0.5f);
+    private static readonly Color ErrorColor = PanelStyle.NegativeColor;
+
+    private static readonly Color StartFrameColor = new(1f, 1f, 1f, 0.45f);
 
     /// <summary>
     /// The port passed along for Steam connections, which do not use ports.
@@ -68,6 +99,21 @@ internal class ConnectInterface {
         "Steam is not available.\nStart the game through Steam, or use an IP address.";
 
     private readonly ModSettings _modSettings;
+
+    /// <summary>
+    /// The dark area behind the pages.
+    /// </summary>
+    private readonly ImageComponent _background;
+
+    /// <summary>
+    /// The vertical position of the bottom of each page.
+    /// </summary>
+    private readonly Dictionary<ComponentGroup, float> _pageBottoms = new();
+
+    /// <summary>
+    /// The page that is shown.
+    /// </summary>
+    private ComponentGroup _currentPage;
 
     private readonly ComponentGroup _homePage;
     private readonly ComponentGroup _hostPage;
@@ -80,13 +126,20 @@ internal class ConnectInterface {
     private IInputComponent _addressInput;
     private IInputComponent _portInput;
 
-    private ButtonComponent _saveModeButton;
+    private ComponentGroup _updateGroup;
+    private ButtonComponent _updateButton;
+
+    private ButtonComponent _savesButton;
+    private ButtonComponent _enemiesButton;
     private ITextComponent _saveModeText;
 
     private ITextComponent _friendsText;
     private readonly ButtonComponent[] _friendButtons = new ButtonComponent[MaxFriends];
+    private ButtonComponent _friendsBackButton;
 
-    private readonly ITextComponent _feedbackText;
+    private readonly ComponentGroup _feedbackGroup;
+    private readonly ImageComponent _feedbackLine;
+    private readonly TextComponent _feedbackText;
 
     private Coroutine _feedbackHideCoroutine;
 
@@ -113,6 +166,11 @@ internal class ConnectInterface {
     public ConnectInterface(ModSettings modSettings, ComponentGroup connectGroup) {
         _modSettings = modSettings;
 
+        // This goes first, so it is behind everything else
+        _background = new ImageComponent(
+            connectGroup, new Vector2(CenterX, TopY), new Vector2(Width, 0f), PanelStyle.BackgroundColor
+        );
+
         _homePage = new ComponentGroup(true, connectGroup);
         _hostPage = new ComponentGroup(false, connectGroup);
         _friendsPage = new ComponentGroup(false, connectGroup);
@@ -125,10 +183,29 @@ internal class ConnectInterface {
         CreateCodePage();
         CreateDirectPage();
 
-        _feedbackText = CreateText(connectGroup, FeedbackY, "");
-        _feedbackText.SetActive(false);
+        _feedbackGroup = new ComponentGroup(false, connectGroup);
+        _feedbackLine = PanelStyle.CreateLine(_feedbackGroup, new Vector2(CenterX, 0f), InnerWidth);
+        _feedbackText = CreateText(_feedbackGroup, 0f, "");
+
+        ShowPage(_homePage);
 
         MonoBehaviourUtil.Instance.StartCoroutine(RefreshFriendsRoutine());
+
+        if (_modSettings.CheckForUpdates) {
+            MonoBehaviourUtil.Instance.StartCoroutine(Updater.Check(() => ShowUpdateButton(Updater.AvailableVersion)));
+        }
+    }
+
+    /// <summary>
+    /// Show that there is an update.
+    /// </summary>
+    /// <param name="version">The version of the update.</param>
+    private void ShowUpdateButton(string version) {
+        _updateButton.SetText($"Update to {version}");
+        _updateGroup.SetActive(true);
+        _pageBottoms[_homePage] -= LineSpacing * 2f + ButtonComponent.DefaultHeight;
+
+        UpdateLayout();
     }
 
     #region Connection callbacks
@@ -192,7 +269,7 @@ internal class ConnectInterface {
     /// Switch to a page when the player presses a button, which also hides messages about the previous page.
     /// </summary>
     private void OpenPage(ComponentGroup page) {
-        _feedbackText.SetActive(false);
+        _feedbackGroup.SetActive(false);
 
         ShowPage(page);
     }
@@ -205,6 +282,7 @@ internal class ConnectInterface {
         }
 
         page.SetActive(true);
+        _currentPage = page;
 
         if (page == _hostPage) {
             UpdateSaveMode();
@@ -213,154 +291,273 @@ internal class ConnectInterface {
         if (page == _friendsPage) {
             RefreshFriends();
         }
+
+        UpdateLayout();
+    }
+
+    /// <summary>
+    /// Make the dark area as high as the current page, with the feedback text below it.
+    /// </summary>
+    private void UpdateLayout() {
+        var y = _pageBottoms[_currentPage];
+
+        if (_feedbackGroup.IsActive()) {
+            _feedbackLine.SetPosition(new Vector2(CenterX, y - LineSpacing));
+            y -= LineSpacing * 2f;
+
+            _feedbackText.SetPosition(new Vector2(CenterX, y));
+            y -= _feedbackText.GetPreferredHeight();
+        }
+
+        var height = TopY - y + PanelStyle.Padding;
+        _background.SetSize(new Vector2(Width, height));
+        _background.SetPosition(new Vector2(CenterX, TopY - height / 2f));
     }
 
     private void CreateHomePage() {
-        var y = TopY;
-
-        CreateText(_homePage, y, "Your name");
-        y -= LabelHeight + Spacing * 2f;
+        var y = CreateHeader(_homePage, "Multiplayer");
 
         var username = _modSettings.Username;
         if (string.IsNullOrEmpty(username)) {
             username = GetDefaultUsername();
         }
 
+        CreateLabel(_homePage, y, "Your name");
         _usernameInput = CreateInput(
-            _homePage, y, username, "Name", ServerManager.UsernameMaxLength,
+            _homePage, GetFieldPosition(y), FieldWidth, username, "Name", ServerManager.UsernameMaxLength,
             addedChar => char.IsLetterOrDigit(addedChar) ? addedChar : '\0'
         );
-        y -= InputComponent.DefaultHeight + Spacing * 2f;
+        y = CreateLine(_homePage, y - InputComponent.DefaultHeight);
 
         y = CreateButton(_homePage, y, "Host a game", () => OpenPage(_hostPage));
         y = CreateButton(_homePage, y, "Join a Steam friend", () => OpenPage(_friendsPage));
         y = CreateButton(_homePage, y, "Join with a code", () => OpenPage(_codePage));
-        CreateButton(_homePage, y, "Use an IP address (advanced)", () => OpenPage(_directPage));
+        y = CreateButton(_homePage, y, "Use an IP address (advanced)", () => OpenPage(_directPage));
+        y += Spacing;
+
+        _pageBottoms[_homePage] = y;
+
+        _updateGroup = new ComponentGroup(false, _homePage);
+        y = CreateLine(_updateGroup, y);
+        _updateButton = CreateButtonComponent(_updateGroup, y, InnerWidth, "", OnUpdatePressed);
+        _updateButton.SetTextColor(PanelStyle.PositiveColor);
+    }
+
+    /// <summary>
+    /// Install the newest version of the mod.
+    /// </summary>
+    private void OnUpdatePressed() {
+        if (_busy) {
+            return;
+        }
+
+        _busy = true;
+        SetFeedbackText(Color.white, "Downloading the update...", false);
+
+        MonoBehaviourUtil.Instance.StartCoroutine(Updater.Install(installed => {
+            _busy = false;
+
+            if (installed) {
+                SetFeedbackText(Color.green, "Updated! Close the game and start it again to use the new version.", false);
+                _updateButton.SetText("Close the game");
+                _updateButton.SetOnPress(Application.Quit);
+            } else {
+                SetFeedbackText(ErrorColor, "The update did not work. You can download it yourself instead.", false);
+                _updateButton.SetText("Open the download page");
+                _updateButton.SetOnPress(() => Application.OpenURL(Updater.DownloadPage));
+            }
+        }));
     }
 
     private void CreateHostPage() {
-        var y = TopY;
+        var y = CreateHeader(_hostPage, "Host a game");
 
-        CreateText(_hostPage, y, "Who can join your game?");
-        y -= LabelHeight + Spacing * 2f;
+        CreateLabel(_hostPage, y, "Saves");
+        _savesButton = CreateChoice(_hostPage, y, () => {
+            var mode = _modSettings.SaveMode;
+            _modSettings.SaveMode = SaveModeExtensions.Create(!mode.HasSharedWorld(), mode.GetEnemyMode());
+            UpdateSaveMode();
+        });
+        y -= ButtonComponent.DefaultHeight + Spacing;
 
-        y = CreateButton(_hostPage, y, "My Steam friends", () => HostOverSteam(HostMode.SteamFriends));
-        y = CreateButton(_hostPage, y, "Only people I invite", () => HostOverSteam(HostMode.CodeOnly));
-
-        _saveModeButton = CreateButtonComponent(_hostPage, y, "", () => {
-            _modSettings.SaveMode = _modSettings.SaveMode switch {
-                SaveMode.OwnFiles => SaveMode.OwnFilesSharedEnemies,
-                SaveMode.OwnFilesSharedEnemies => SaveMode.SharedWorld,
-                _ => SaveMode.OwnFiles
-            };
+        CreateLabel(_hostPage, y, "Enemies");
+        _enemiesButton = CreateChoice(_hostPage, y, () => {
+            var mode = _modSettings.SaveMode;
+            _modSettings.SaveMode = SaveModeExtensions.Create(mode.HasSharedWorld(), mode.GetEnemyMode() switch {
+                EnemyMode.Shared => EnemyMode.SharedOwnBosses,
+                EnemyMode.SharedOwnBosses => EnemyMode.Own,
+                _ => EnemyMode.Shared
+            });
             UpdateSaveMode();
         });
         y -= ButtonComponent.DefaultHeight + Spacing;
 
         _saveModeText = CreateText(_hostPage, y, "");
-        y -= LabelHeight * 2f + Spacing * 4f;
+        _saveModeText.SetColor(PanelStyle.ExplanationColor);
+        y = CreateLine(_hostPage, y - TextHeight * 2f);
 
-        CreateButton(_hostPage, y, "< Back", () => OpenPage(_homePage));
+        CreateText(_hostPage, y, "Who can join your game?");
+        y -= TextHeight + Spacing;
+
+        y = CreateStartButton(_hostPage, y, "My Steam friends", () => HostOverSteam(HostMode.SteamFriends));
+        y = CreateStartButton(_hostPage, y, "Only people I invite", () => HostOverSteam(HostMode.CodeOnly));
+
+        CreateBackButton(_hostPage, y - Spacing);
     }
 
     /// <summary>
     /// Show what is shared and saved when hosting.
     /// </summary>
     private void UpdateSaveMode() {
-        var (name, description) = _modSettings.SaveMode switch {
-            SaveMode.OwnFilesSharedEnemies => (
-                "Own files, same enemies",
-                "Everyone keeps their own save and progress, but you\nfight the same enemies and bosses. Experimental."
-            ),
-            SaveMode.SharedWorld => (
-                "Host's world",
+        var mode = _modSettings.SaveMode;
+
+        _savesButton.SetText(mode.HasSharedWorld() ? "Host's world" : "Own files");
+        _enemiesButton.SetText(mode.GetEnemyMode() switch {
+            EnemyMode.Shared => "Shared",
+            EnemyMode.SharedOwnBosses => "Shared, own bosses",
+            _ => "Own"
+        });
+
+        var description = mode switch {
+            SaveMode.OwnFiles =>
+                "Everyone plays on their own save file.\nProgress and enemies are not shared.",
+            SaveMode.OwnFilesSharedEnemies =>
+                "Everyone keeps their own save and progress,\nbut you fight the same enemies and bosses.",
+            SaveMode.OwnFilesOwnBosses =>
+                "Everyone keeps their own save and progress. You fight the\nsame enemies, but everyone beats bosses themselves.",
+            SaveMode.SharedWorldOwnBosses =>
+                "Everyone plays in your world and fights the same enemies,\nbut beats bosses and arenas themselves.",
+            SaveMode.SharedWorldOwnEnemies =>
+                "Everyone plays in your world and shares its progress,\nbut beats the enemies and bosses themselves.",
+            _ =>
                 "Everyone plays in your world. Your file stores each friend's\ncharacter and position. Their own files are never touched."
-            ),
-            _ => (
-                "Own files",
-                "Everyone plays on their own save file.\nProgress and enemies are not shared."
-            )
         };
 
-        _saveModeButton.SetText($"Saves: {name}");
         _saveModeText.SetText(description);
     }
 
     private void CreateFriendsPage() {
-        var y = TopY;
+        var y = CreateHeader(_friendsPage, "Join a Steam friend");
 
         _friendsText = CreateText(_friendsPage, y, "");
-        y -= LabelHeight + Spacing * 2f;
+        _friendsText.SetColor(PanelStyle.ExplanationColor);
+        y -= TextHeight + Spacing;
 
         for (var i = 0; i < MaxFriends; i++) {
-            _friendButtons[i] = CreateButtonComponent(_friendsPage, y, "", null);
+            _friendButtons[i] = CreateButtonComponent(_friendsPage, y, InnerWidth, "", null);
             _friendButtons[i].SetActive(false);
             y -= ButtonComponent.DefaultHeight + Spacing;
         }
 
-        CreateButton(_friendsPage, y, "< Back", () => OpenPage(_homePage));
+        _friendsBackButton = CreateBackButton(_friendsPage, y);
     }
 
     private void CreateCodePage() {
-        var y = TopY;
+        var y = CreateHeader(_codePage, "Join with a code");
 
-        CreateText(_codePage, y, "Enter the code from the host");
-        y -= LabelHeight + Spacing * 2f;
+        CreateText(_codePage, y, "Enter the code from the host").SetColor(PanelStyle.ExplanationColor);
+        y -= TextHeight + Spacing;
 
         _codeInput = CreateInput(
-            _codePage, y, "", "XXXX-XXXX-XXXX", 20,
+            _codePage, new Vector2(CenterX, y - InputComponent.DefaultHeight / 2f), InnerWidth, "", "XXXX-XXXX-XXXX", 20,
             addedChar => char.IsLetterOrDigit(addedChar) || addedChar == '-' ? char.ToUpperInvariant(addedChar) : '\0'
         );
         y -= InputComponent.DefaultHeight + Spacing * 2f;
 
-        y = CreateButton(_codePage, y, "Join", OnJoinCodePressed);
-        CreateButton(_codePage, y, "< Back", () => OpenPage(_homePage));
+        y = CreateStartButton(_codePage, y, "Join", OnJoinCodePressed);
+        CreateBackButton(_codePage, y - Spacing);
     }
 
     private void CreateDirectPage() {
-        var y = TopY;
+        const float portWidth = InnerWidth - FieldWidth - Spacing;
 
-        CreateText(_directPage, y, "IP address and port");
-        y -= LabelHeight + Spacing * 2f;
+        var y = CreateHeader(_directPage, "Use an IP address");
 
+        CreateText(_directPage, y, "IP address and port").SetColor(PanelStyle.ExplanationColor);
+        y -= TextHeight + Spacing;
+
+        var inputY = y - InputComponent.DefaultHeight / 2f;
         _addressInput = new IpInputComponent(
             _directPage,
-            new Vector2(CenterX, y),
+            new Vector2(Left + FieldWidth / 2f, inputY),
             _modSettings.ConnectAddress ?? "",
-            "IP address"
+            "IP address",
+            FieldWidth
         );
-        y -= InputComponent.DefaultHeight + Spacing;
 
         var port = _modSettings.ConnectPort > 0 ? _modSettings.ConnectPort : _modSettings.HostPort;
-        _portInput = new PortInputComponent(_directPage, new Vector2(CenterX, y), port.ToString(), "Port");
+        _portInput = new PortInputComponent(
+            _directPage,
+            new Vector2(Right - portWidth / 2f, inputY),
+            port.ToString(),
+            "Port",
+            portWidth
+        );
         y -= InputComponent.DefaultHeight + Spacing * 2f;
 
-        y = CreateButton(_directPage, y, "Join this address", OnJoinAddressPressed);
-        y = CreateButton(_directPage, y, "Host on this port", OnHostPortPressed);
-        CreateButton(_directPage, y, "< Back", () => OpenPage(_homePage));
+        y = CreateStartButton(_directPage, y, "Join this address", OnJoinAddressPressed);
+        y = CreateStartButton(_directPage, y, "Host on this port", OnHostPortPressed);
+        CreateBackButton(_directPage, y - Spacing);
     }
 
-    private static ITextComponent CreateText(ComponentGroup group, float y, string text) => new TextComponent(
+    /// <summary>
+    /// Create the heading of a page and return the vertical position for the component below it, like the methods below.
+    /// </summary>
+    private static float CreateHeader(ComponentGroup group, string text) {
+        PanelStyle.CreateHeader(group, new Vector2(CenterX, TopY), InnerWidth, text);
+
+        return HeaderBottomY - LineSpacing;
+    }
+
+    private static float CreateLine(ComponentGroup group, float y) {
+        PanelStyle.CreateLine(group, new Vector2(CenterX, y - LineSpacing), InnerWidth);
+
+        return y - LineSpacing * 2f;
+    }
+
+    private static TextComponent CreateText(ComponentGroup group, float y, string text) => new(
         group,
         new Vector2(CenterX, y),
-        new Vector2(Width * 1.6f, LabelHeight),
+        new Vector2(InnerWidth, TextHeight),
         new Vector2(0.5f, 1f),
         text,
         UiManager.SubTextFontSize,
         alignment: TextAnchor.UpperCenter
     );
 
+    /// <summary>
+    /// Create the name of the field that is on the right of it.
+    /// </summary>
+    private static void CreateLabel(ComponentGroup group, float y, string text) {
+        const float labelWidth = InnerWidth - FieldWidth - Spacing;
+
+        new TextComponent(
+            group,
+            new Vector2(Left + labelWidth / 2f, y - ButtonComponent.DefaultHeight / 2f),
+            new Vector2(labelWidth, TextHeight),
+            text,
+            UiManager.NormalFontSize,
+            alignment: TextAnchor.MiddleLeft
+        );
+    }
+
+    private static Vector2 GetFieldPosition(float y) => new(
+        Right - FieldWidth / 2f,
+        y - ButtonComponent.DefaultHeight / 2f
+    );
+
     private static InputComponent CreateInput(
         ComponentGroup group,
-        float y,
+        Vector2 position,
+        float width,
         string value,
         string placeholder,
         int characterLimit,
         Func<char, char> validate
     ) => new(
         group,
-        new Vector2(CenterX, y),
-        new Vector2(Width, InputComponent.DefaultHeight),
+        position,
+        new Vector2(width, InputComponent.DefaultHeight),
         value,
         placeholder,
         TextureManager.InputFieldBg,
@@ -371,19 +568,71 @@ internal class ConnectInterface {
     );
 
     /// <summary>
-    /// Create a button and return the vertical position for the component below it.
+    /// Create a button that goes to the next option of a setting.
     /// </summary>
+    private static ButtonComponent CreateChoice(ComponentGroup group, float y, Action onPress) {
+        var button = new ButtonComponent(
+            group,
+            GetFieldPosition(y),
+            new Vector2(FieldWidth, ButtonComponent.DefaultHeight),
+            "",
+            TextureManager.ButtonBg,
+            FontManager.UIFontRegular,
+            UiManager.NormalFontSize
+        );
+        button.SetOnPress(onPress);
+
+        return button;
+    }
+
     private static float CreateButton(ComponentGroup group, float y, string text, Action onPress) {
-        CreateButtonComponent(group, y, text, onPress);
+        CreateButtonComponent(group, y, InnerWidth, text, onPress);
 
         return y - ButtonComponent.DefaultHeight - Spacing;
     }
 
-    private static ButtonComponent CreateButtonComponent(ComponentGroup group, float y, string text, Action onPress) {
+    /// <summary>
+    /// Create a button that starts or joins a game, which stands out from the other buttons.
+    /// </summary>
+    private static float CreateStartButton(ComponentGroup group, float y, string text, Action onPress) {
+        var position = new Vector2(CenterX, y - StartButtonHeight / 2f);
+
+        new ImageComponent(group, position, new Vector2(InnerWidth, StartButtonHeight), StartFrameColor);
+
         var button = new ButtonComponent(
             group,
-            new Vector2(CenterX, y),
-            new Vector2(Width, ButtonComponent.DefaultHeight),
+            position,
+            new Vector2(InnerWidth - 4f, StartButtonHeight - 4f),
+            text,
+            TextureManager.ButtonBg,
+            FontManager.MenuFont,
+            UiManager.NormalFontSize
+        );
+        button.SetOnPress(onPress);
+
+        return y - StartButtonHeight - Spacing;
+    }
+
+    /// <summary>
+    /// Create the button at the bottom of a page that goes back to the first page.
+    /// </summary>
+    private ButtonComponent CreateBackButton(ComponentGroup page, float y) {
+        _pageBottoms[page] = y - ButtonComponent.DefaultHeight;
+
+        return CreateButtonComponent(page, y, BackWidth, "< Back", () => OpenPage(_homePage));
+    }
+
+    private static ButtonComponent CreateButtonComponent(
+        ComponentGroup group,
+        float y,
+        float width,
+        string text,
+        Action onPress
+    ) {
+        var button = new ButtonComponent(
+            group,
+            new Vector2(CenterX, y - ButtonComponent.DefaultHeight / 2f),
+            new Vector2(width, ButtonComponent.DefaultHeight),
             text,
             TextureManager.ButtonBg,
             FontManager.UIFontRegular,
@@ -519,12 +768,12 @@ internal class ConnectInterface {
         // ReSharper disable once IteratorNeverReturns
     }
 
+    private void RefreshFriends() => ShowFriends(SteamP2P.GetJoinableFriends());
+
     /// <summary>
     /// Show a button for each friend that we can join.
     /// </summary>
-    private void RefreshFriends() {
-        var friends = SteamP2P.GetJoinableFriends();
-
+    private void ShowFriends(List<(ulong LobbyId, string Name)> friends) {
         _friendsText.SetText(friends.Count > 0
             ? "Choose a friend to join"
             : "No friends are hosting right now. This list updates by itself."
@@ -549,6 +798,14 @@ internal class ConnectInterface {
             });
             button.SetActive(true);
         }
+
+        // The button to go back is right below the last friend
+        var y = _friendButtons[0].GetPosition().y -
+                System.Math.Min(friends.Count, MaxFriends) * (ButtonComponent.DefaultHeight + Spacing);
+        _friendsBackButton.SetPosition(new Vector2(CenterX, y));
+        _pageBottoms[_friendsPage] = y - ButtonComponent.DefaultHeight / 2f;
+
+        UpdateLayout();
     }
 
     #endregion
@@ -601,7 +858,8 @@ internal class ConnectInterface {
     private void SetFeedbackText(Color color, string text, bool hide = true) {
         _feedbackText.SetColor(color);
         _feedbackText.SetText(text);
-        _feedbackText.SetActive(true);
+        _feedbackGroup.SetActive(true);
+        UpdateLayout();
 
         if (_feedbackHideCoroutine != null) {
             MonoBehaviourUtil.Instance.StopCoroutine(_feedbackHideCoroutine);
@@ -616,7 +874,8 @@ internal class ConnectInterface {
     private IEnumerator WaitHideFeedbackText() {
         yield return new WaitForSecondsRealtime(FeedbackTextHideTime);
 
-        _feedbackText.SetActive(false);
+        _feedbackGroup.SetActive(false);
+        UpdateLayout();
     }
 
     #endregion

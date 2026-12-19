@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Hkmp.Ui.Resources;
 using UnityEngine;
 
 namespace Hkmp.Ui.Component;
@@ -18,12 +19,17 @@ internal class PortInputComponent : InputComponent {
         ComponentGroup componentGroup,
         Vector2 position,
         string defaultValue,
-        string placeholderText
+        string placeholderText,
+        float width = DefaultWidth
     ) : base(
         componentGroup,
         position,
+        new Vector2(width, DefaultHeight),
         defaultValue,
         placeholderText,
+        TextureManager.InputFieldBg,
+        FontManager.UIFontRegular,
+        UiManager.NormalFontSize,
         characterLimit: 5
     ) {
         InputField.onValidateInput += (text, index, addedChar) => {

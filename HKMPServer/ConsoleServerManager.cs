@@ -76,6 +76,8 @@ namespace HkmpServer {
 
         /// <inheritdoc />
         public override void Start(int port, bool fullSynchronisation) {
+            ShareSaves = fullSynchronisation;
+
             base.Start(port, fullSynchronisation);
             
             InitializeSaveFile();

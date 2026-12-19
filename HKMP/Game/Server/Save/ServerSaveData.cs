@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using Hkmp.Game.Client.Save;
 using Hkmp.Logging;
 using Hkmp.Networking.Packet.Data;
@@ -22,6 +24,15 @@ internal class ServerSaveData {
     /// </summary>
     private const string GodseekerVarName = "bossRushMode";
     
+    /// <summary>
+    /// Name of the variable in PlayerData for the number of freed grubs.
+    /// </summary>
+    public const string GrubsVarName = "grubsCollected";
+    /// <summary>
+    /// The number of grubs in the game.
+    /// </summary>
+    private const int MaxGrubs = 46;
+
     /// <summary>
     /// The file path of the embedded resource file for the Godseeker overrides.
     /// </summary>
@@ -58,6 +69,48 @@ internal class ServerSaveData {
     public ConcurrentDictionary<string, PlayerLocation> PlayerLocations { get; set; } = new();
 
     /// <summary>
+    /// The key in <see cref="GeoShares" /> for the states that objects had before anyone hit them in this world.
+    /// </summary>
+    private const string GeoShareStart = "";
+
+    /// <summary>
+    /// Up to which state each player got the Geo from geo rocks and chests, see
+    /// <see cref="Hkmp.Game.Client.Save.GeoShares" />. By authentication key and then by index.
+    /// </summary>
+    public Dictionary<string, Dictionary<ushort, byte[]>> GeoShares { get; set; } = new();
+
+    /// <summary>
+    /// What players found while the rule Shared Items was on.
+    /// </summary>
+    public SharedItemLog SharedItems { get; set; } = new();
+
+    /// <summary>
+    /// Store that a geo rock was hit or a chest was opened, so players that did not get their Geo can still get it.
+    /// </summary>
+    public void AddGeoShare(ushort index, byte previousState) {
+        var start = GetGeoShares(GeoShareStart);
+        if (!start.ContainsKey(index)) {
+            start[index] = [previousState];
+        }
+    }
+
+    /// <summary>
+    /// Store that a player got the Geo from a geo rock or chest.
+    /// </summary>
+    public void SetGeoShare(string authKey, ushort index, byte[] state) => GetGeoShares(authKey)[index] = state;
+
+    /// <summary>
+    /// Get the stored states for an authentication key.
+    /// </summary>
+    private Dictionary<ushort, byte[]> GetGeoShares(string authKey) {
+        if (!GeoShares.TryGetValue(authKey, out var shares)) {
+            GeoShares[authKey] = shares = new Dictionary<ushort, byte[]>();
+        }
+
+        return shares;
+    }
+
+    /// <summary>
     /// Static constructor for initializing the indices for the Steel Soul and Godseeker variables and the Godseeker
     /// overrides.
     /// </summary>
@@ -82,12 +135,55 @@ internal class ServerSaveData {
     }
 
     /// <summary>
+    /// Get how many grubs are in the bottles with the given index, or 0 if it is not a grub bottle.
+    /// </summary>
+    public static int GetGrubs(ushort index) {
+        if (!SaveDataMapping.Instance.PersistentBoolIndices.TryGetValue(index, out var item) ||
+            !item.Id.StartsWith("Grub Bottle")) {
+            return 0;
+        }
+
+        // The three bottles of the Collector have the same name, so the game cannot tell them apart
+        return item.SceneName == "Ruins2_11" ? 3 : 1;
+    }
+
+    /// <summary>
+    /// Update the number of freed grubs. It is at least the number of opened bottles, because older versions could miss
+    /// some. It never gets lower, because the save file can have grubs of which the bottle is not known.
+    /// </summary>
+    /// <param name="added">How many grubs were freed just now.</param>
+    /// <returns>The number of freed grubs.</returns>
+    public int UpdateGrubs(int added = 0) {
+        if (!SaveDataMapping.Instance.PlayerDataIndices.TryGetValue(GrubsVarName, out var index)) {
+            return 0;
+        }
+
+        var current = GlobalSaveData.TryGetValue(index, out var value)
+            ? (int) EncodeUtil.DecodeSaveDataValue(GrubsVarName, value)
+            : 0;
+        var freed = GlobalSaveData
+            .Where(data => data.Value.Length > 0 && data.Value[0] == 1)
+            .Sum(data => GetGrubs(data.Key));
+
+        var count = System.Math.Max(current, System.Math.Min(MaxGrubs, System.Math.Max(current + added, freed)));
+        if (count != current) {
+            GlobalSaveData[index] = EncodeUtil.EncodeSaveDataValue(count);
+        }
+
+        return count;
+    }
+
+    /// <summary>
     /// Get save data that contains global save data and player specific save data for the player with the given auth
     /// key. 
     /// </summary>
     /// <param name="authKey">The auth key that corresponds to the player for the player specific data.</param>
+    /// <param name="hasOwnEnemies">Whether every player has their own enemies and bosses.</param>
+    /// <param name="hasOwnBosses">Whether every player has their own bosses.</param>
     /// <returns>A dictionary mapping save data indices to byte encoded values.</returns>
-    public CurrentSave GetCurrentSaveData(string authKey) {
+    public CurrentSave GetCurrentSaveData(string authKey, bool hasOwnEnemies, bool hasOwnBosses) {
+        UpdateGrubs();
+
         var currentSave = new CurrentSave();
         
         if (!PlayerSaveData.TryGetValue(authKey, out var playerSaveData)) {
@@ -106,19 +202,81 @@ internal class ServerSaveData {
             }
         }
 
-        var saveData = new Dictionary<ushort, byte[]>(GlobalSaveData);
+        // Defeated enemies and bosses are either those of the world, or those of the player
+        var saveData = new Dictionary<ushort, byte[]>();
+        foreach (var data in GlobalSaveData) {
+            if (!IsOwnValue(data.Key)) {
+                saveData[data.Key] = data.Value;
+            }
+        }
+
         foreach (var data in playerSaveData) {
-            saveData[data.Key] = data.Value;
+            if (!IsEnemyValue(data.Key) || IsOwnValue(data.Key) ||
+                SaveDataMapping.Instance.PlayerDataIndices.TryGetValue(data.Key, out var name) &&
+                IsTakenEssence(name, data.Value) && IsWarriorDefeated(data.Key)) {
+                saveData[data.Key] = data.Value;
+            }
         }
 
         currentSave.SaveData = saveData;
+
+        currentSave.GeoShares = new Dictionary<ushort, byte[]>(GetGeoShares(GeoShareStart));
+        foreach (var share in GetGeoShares(authKey)) {
+            currentSave.GeoShares[share.Key] = share.Value;
+        }
 
         if (!currentSave.NewForPlayer && PlayerLocations.TryGetValue(authKey, out var location)) {
             currentSave.Location = location;
         }
 
         return currentSave;
+
+        bool IsOwnValue(ushort index) =>
+            SaveDataMapping.Instance.TryGetVarProperties(index, out var varProps) &&
+            varProps.Enemy && (hasOwnEnemies || hasOwnBosses && varProps.Boss);
     }
+
+    /// <summary>
+    /// Whether a value says that a player took the Essence of a dream warrior.
+    /// </summary>
+    public static bool IsTakenEssence(string name, byte[] value) =>
+        SharedItemTable.IsWarriorMark(name, out var takenValue) && value is { Length: 4 } &&
+        BitConverter.ToInt32(value, 0) >= takenValue;
+
+    /// <summary>
+    /// Whether a dream warrior is defeated in the world.
+    /// </summary>
+    public bool IsWarriorDefeated(ushort index) =>
+        GlobalSaveData.TryGetValue(index, out var value) && value is { Length: 4 } && BitConverter.ToInt32(value, 0) >= 1;
+
+    /// <summary>
+    /// The save file of the host says with one value that a dream warrior is defeated and that the host took the Essence.
+    /// The first is true for everyone in the world, the second only for the host.
+    /// </summary>
+    /// <param name="hostKey">The authentication key of the host.</param>
+    public void SeparateTakenEssence(string hostKey) {
+        foreach (var data in GlobalSaveData.ToList()) {
+            if (SaveDataMapping.Instance.PlayerDataIndices.TryGetValue(data.Key, out var name) &&
+                IsTakenEssence(name, data.Value)) {
+                GetPlayerSaveData(hostKey)[data.Key] = data.Value;
+                GlobalSaveData[data.Key] = EncodeUtil.EncodeSaveDataValue(1);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Get the save data of one player, which is new if there is none yet.
+    /// </summary>
+    public Dictionary<ushort, byte[]> GetPlayerSaveData(string authKey) {
+        if (!PlayerSaveData.TryGetValue(authKey, out var playerSaveData)) {
+            PlayerSaveData[authKey] = playerSaveData = new Dictionary<ushort, byte[]>();
+        }
+
+        return playerSaveData;
+    }
+
+    private static bool IsEnemyValue(ushort index) =>
+        SaveDataMapping.Instance.TryGetVarProperties(index, out var varProps) && varProps.Enemy;
 
     /// <summary>
     /// Whether the global save data in this instance is for Steel Soul mode.

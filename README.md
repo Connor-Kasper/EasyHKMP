@@ -18,28 +18,46 @@ For Windows with the Steam version of Hollow Knight. You don't need Lumafly.
 The installer backs up your saves, helps you switch to the game version that the mod needs (1.5.78.11833), and installs the
 [Modding API](https://github.com/hk-modding/api) and the mod. Everyone who plays needs the same version of Easy HKMP.
 
+### Updates
+
+When there is a new version, an **Update** button appears under Start Multiplayer. Press it, then close the game and start it
+again. Version `easy1` doesn't have this button yet: install over it once with the steps above.
+
 If you use Lumafly, don't update or reinstall HKMP there, because that puts the regular version back.
 
 ## Play
 
 - **Host:** Start Multiplayer > Host a game > My Steam friends, and choose a save. Pause the game to see the join code, invite
-  friends or kick someone.
+  friends, kick someone, or allow them to change settings and use commands.
 - **Join:** Start Multiplayer > Join a Steam friend, or Join with a code.
 
-The host chooses which saves are used:
+The host chooses two things when hosting:
 
 | Option | What happens |
 | --- | --- |
-| Host's world | Everyone plays in the host's save, which also stores each friend's character and position. Friends' own saves are not changed. |
-| Own files | Everyone plays on their own save. |
-| Own files, same enemies | Like Own files, with shared enemies and bosses. Experimental. |
+| Saves: Host's world | Everyone plays in the host's save, which also stores each friend's character and position. Friends' own saves are not changed. |
+| Saves: Own files | Everyone plays on their own save. |
+| Enemies: Shared | Everyone fights the same enemies and bosses. One kill counts for everyone. |
+| Enemies: Shared, own bosses | Everyone fights the same enemies, but beats the bosses, arenas and the Colosseum themselves. |
+| Enemies: Own | Everyone beats the enemies and bosses themselves. Friends' attacks don't hurt yours. |
+
+**Game Rules** in the multiplayer menu has the other settings, such as PvP, who is on the map, and **Shared Geo**: everyone
+uses the same Geo, and each piece can only be picked up once. When someone dies, the shared Geo goes in their shade until
+someone defeats it, or you can choose that no Geo is lost. Shared Geo needs the host's world.
+
+**Shared Items** is also in Game Rules and is off at first: when one player finds a charm, ability, key, mask shard or other
+item, everyone gets it, even friends who are offline at the time. Using a key or egg only costs the player who uses it. It
+needs the host's world too. **Shared Essence** does the same for Essence. With it off, everyone can collect the Essence of
+dream bosses and dream warriors themselves, also when a friend defeated them.
 
 In the host's world, progress is written when the host rests at a bench or quits to the menu.
 
 ## Status
 
-This is an early version. Hosting, joining a local server, and storing characters and positions were tested in the game.
-Joining over Steam from another PC has not been tested yet.
+This is an early version. Rooms, saves, the choices above and the start of several boss fights were tested with two
+copies of the game on one PC. Joining over Steam from another PC has not been tested yet, and most boss fights were not
+played to the end. With shared enemies, helpers from charms such as Grimmchild may only do damage for the player who
+entered the room first.
 
 ## Differences and licence
 

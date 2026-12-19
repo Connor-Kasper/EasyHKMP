@@ -101,6 +101,42 @@ internal sealed class PeerId : IEquatable<PeerId> {
         return ulong.TryParse(parts[0].Trim(), out steamId) && steamId != 0;
     }
 
+    /// <summary>
+    /// Try to parse an IP address, with or without a port, or a Steam address.
+    /// </summary>
+    /// <param name="text">The text to parse.</param>
+    /// <param name="address">The address in the form of <see cref="Address"/>, so without the port.</param>
+    /// <returns>True if the text is a valid address, false otherwise.</returns>
+    public static bool TryParseAddress(string text, out string address) {
+        address = null;
+        if (TryParseSteamAddress(text, out var steamId)) {
+            address = SteamPrefix + steamId;
+            return true;
+        }
+
+        // Single numbers are valid IP addresses as well, but here they are names of players
+        if (text == null || text.IndexOfAny(['.', ':']) < 0) {
+            return false;
+        }
+
+        // IPv6 addresses have more than one colon
+        var separator = text.IndexOf(':');
+        if (separator >= 0 && separator == text.LastIndexOf(':')) {
+            if (!ushort.TryParse(text.Substring(separator + 1), out _)) {
+                return false;
+            }
+
+            text = text.Substring(0, separator);
+        }
+
+        if (!IPAddress.TryParse(text, out var ipAddress)) {
+            return false;
+        }
+
+        address = (ipAddress.IsIPv4MappedToIPv6 ? ipAddress.MapToIPv4() : ipAddress).ToString();
+        return true;
+    }
+
     /// <inheritdoc />
     public bool Equals(PeerId other) {
         if (other is null) {

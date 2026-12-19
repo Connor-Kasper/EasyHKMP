@@ -75,6 +75,39 @@ internal class TextComponent : Component, ITextComponent {
         _textObject.text = text;
     }
 
+    /// <summary>
+    /// Set the text and leave out the end of it if it does not fit on one line.
+    /// </summary>
+    /// <param name="text">The text.</param>
+    public void SetTextOnOneLine(string text) {
+        var width = GetSize().x;
+        var settings = _textObject.GetGenerationSettings(new Vector2(width, 0f));
+        // The width should not depend on the size of the screen
+        settings.scaleFactor = 1f;
+
+        var generator = new TextGenerator();
+        var shortened = text;
+        while (text.Length > 1 && generator.GetPreferredWidth(shortened, settings) > width) {
+            text = text.Substring(0, text.Length - 1);
+            shortened = text.TrimEnd() + "...";
+        }
+
+        _textObject.text = shortened;
+    }
+
+    /// <summary>
+    /// Get the height of the current text, with the lines that do not fit continuing on the next one.
+    /// </summary>
+    public float GetPreferredHeight() => _textObject.preferredHeight;
+
+    /// <summary>
+    /// Change the font.
+    /// </summary>
+    /// <param name="font">The font.</param>
+    public void SetFont(Font font) {
+        _textObject.font = font;
+    }
+
     /// <inheritdoc />
     public void SetColor(Color color) {
         _textObject.color = color;

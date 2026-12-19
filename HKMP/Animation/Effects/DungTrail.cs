@@ -25,10 +25,14 @@ internal class DungTrail : AnimationEffect {
         var spawnObjectAction = dungControlFsm.GetFirstAction<SpawnObjectFromGlobalPoolOverTime>("Equipped");
 
         // Spawn the dung trail object, which will despawn itself
-        spawnObjectAction.gameObject.Value.Spawn(
+        // This is not taken from the pool of objects, because our own trail would then use the marked objects as well
+        var dungTrail = Object.Instantiate(
+            spawnObjectAction.gameObject.Value,
             playerObject.transform.position,
             Quaternion.identity
         );
+        dungTrail.SetActive(true);
+        RemoteNail.Mark(dungTrail, playerObject);
 
         // Check whether we have already created a dung particle, and if so, we don't need to create another
         var playerEffects = playerObject.FindGameObjectInChildren("Effects");

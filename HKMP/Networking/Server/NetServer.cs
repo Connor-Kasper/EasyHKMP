@@ -25,6 +25,11 @@ internal class NetServer : INetServer {
     private const int ThrottleTime = 2500;
 
     /// <summary>
+    /// The minimum time between logging exceptions while processing data in milliseconds.
+    /// </summary>
+    private const int ErrorLogInterval = 10000;
+
+    /// <summary>
     /// The packet manager instance.
     /// </summary>
     private readonly PacketManager _packetManager;
@@ -63,9 +68,14 @@ internal class NetServer : INetServer {
     private readonly AutoResetEvent _processingWaitHandle;
 
     /// <summary>
-    /// Byte array containing leftover data that was not processed as a packet yet.
+    /// Stopwatch that keeps track of when an exception while processing data was last logged.
     /// </summary>
-    private byte[] _leftoverData;
+    private readonly Stopwatch _errorStopwatch = new();
+
+    /// <summary>
+    /// The number of exceptions that were not logged since then.
+    /// </summary>
+    private int _numHiddenErrors;
 
     /// <summary>
     /// Cancellation token source for all threads of the server.
@@ -189,43 +199,74 @@ internal class NetServer : INetServer {
             WaitHandle.WaitAny(waitHandles);
 
             while (!token.IsCancellationRequested && _receivedQueue.TryDequeue(out var receivedData)) {
-                var packets = PacketManager.HandleReceivedData(
-                    receivedData.Buffer,
-                    receivedData.NumReceived,
-                    ref _leftoverData
-                );
-
-                var dtlsServerClient = receivedData.DtlsServerClient;
-                var peer = dtlsServerClient.Peer;
-
-                if (!_clientsByPeer.TryGetValue(peer, out var client)) {
-                    // If the client is throttled, check their stopwatch for how long still
-                    if (_throttledClients.TryGetValue(peer.Address, out var clientStopwatch)) {
-                        if (clientStopwatch.ElapsedMilliseconds < ThrottleTime) {
-                            // Ignore packets until the throttle time has passed
-                            continue;
-                        }
-
-                        // Stopwatch exceeds max throttle time so we remove the client from the dict
-                        _throttledClients.TryRemove(peer.Address, out _);
-                    }
-
-                    Logger.Info(
-                        $"Received packet from unknown client with address: {peer}, creating new client");
-
-                    // We didn't find a client with the given address, so we assume it is a new client
-                    // that wants to connect
-                    client = CreateNewClient(dtlsServerClient);
-                }
-
-                var processStopwatch = Stopwatch.StartNew();
-                HandleClientPackets(client, packets);
-                if (processStopwatch.ElapsedMilliseconds > 1000) {
-                    Logger.Warn(
-                        $"Handling packets from client {client.Id} took {processStopwatch.ElapsedMilliseconds} ms, other clients were not processed meanwhile");
+                try {
+                    ProcessReceivedData(receivedData);
+                } catch (Exception e) {
+                    // Only the client that sent this should notice it
+                    LogProcessingError(receivedData.DtlsServerClient.Peer, e);
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Process data that was received from a client.
+    /// </summary>
+    /// <param name="receivedData">The received data.</param>
+    private void ProcessReceivedData(ReceivedData receivedData) {
+        var dtlsServerClient = receivedData.DtlsServerClient;
+        var peer = dtlsServerClient.Peer;
+
+        if (!_clientsByPeer.TryGetValue(peer, out var client)) {
+            // If the client is throttled, check their stopwatch for how long still
+            if (_throttledClients.TryGetValue(peer.Address, out var clientStopwatch)) {
+                if (clientStopwatch.ElapsedMilliseconds < ThrottleTime) {
+                    // Ignore packets until the throttle time has passed
+                    return;
+                }
+
+                // Stopwatch exceeds max throttle time so we remove the client from the dict
+                _throttledClients.TryRemove(peer.Address, out _);
+            }
+
+            Logger.Info(
+                $"Received packet from unknown client with address: {peer}, creating new client");
+
+            // We didn't find a client with the given address, so we assume it is a new client
+            // that wants to connect
+            client = CreateNewClient(dtlsServerClient);
+        }
+
+        var packets = PacketManager.HandleReceivedData(
+            receivedData.Buffer,
+            receivedData.NumReceived,
+            ref client.LeftoverData
+        );
+
+        var processStopwatch = Stopwatch.StartNew();
+        HandleClientPackets(client, packets);
+        if (processStopwatch.ElapsedMilliseconds > 1000) {
+            Logger.Warn(
+                $"Handling packets from client {client.Id} took {processStopwatch.ElapsedMilliseconds} ms, other clients were not processed meanwhile");
+        }
+    }
+
+    /// <summary>
+    /// Log an exception while processing data, but not more than once every few seconds, because a client could cause it with
+    /// everything that it sends.
+    /// </summary>
+    /// <param name="peer">The peer that sent the data.</param>
+    /// <param name="exception">The exception.</param>
+    private void LogProcessingError(PeerId peer, Exception exception) {
+        if (_errorStopwatch.IsRunning && _errorStopwatch.ElapsedMilliseconds < ErrorLogInterval) {
+            _numHiddenErrors++;
+            return;
+        }
+
+        Logger.Error($"Could not process data from {peer} ({_numHiddenErrors} errors before this not shown):\n{exception}");
+
+        _numHiddenErrors = 0;
+        _errorStopwatch.Restart();
     }
 
     /// <summary>
@@ -396,8 +437,6 @@ internal class NetServer : INetServer {
         _dtlsServer.Stop();
         SteamAddress = null;
         _dtlsServer.DataReceivedEvent -= OnDataReceived;
-
-        _leftoverData = null;
 
         IsStarted = false;
 

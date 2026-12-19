@@ -125,7 +125,10 @@ function Install-Everything {
     if ((Test-Path -LiteralPath $oldDll) -and (Get-Sha256 $oldDll) -ne (Get-Sha256 (Join-Path $source 'HKMP.dll'))) {
         $oldCopy = Join-Path $backup 'Old HKMP'
         New-Item -ItemType Directory -Path $oldCopy -Force | Out-Null
-        Get-ChildItem -LiteralPath $target -File | Copy-Item -Destination $oldCopy
+        # Only what the old version needs to run. Documents is often synced online, so the private key, the certificate and the
+        # player lists stay in the mod folder, where the new version keeps using them
+        Get-ChildItem -LiteralPath $target -File | Where-Object { $_.Extension -in '.dll', '.pdb', '.xml', '.txt', '.md' } |
+            Copy-Item -Destination $oldCopy
         Write-Host "Kept a copy of your old HKMP in: $oldCopy"
     }
     New-Item -ItemType Directory -Path $target -Force | Out-Null

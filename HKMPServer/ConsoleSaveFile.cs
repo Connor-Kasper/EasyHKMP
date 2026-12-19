@@ -32,6 +32,8 @@ namespace HkmpServer {
             }
 
             serverSaveData.PlayerLocations = new ConcurrentDictionary<string, PlayerLocation>(PlayerLocations);
+            serverSaveData.GeoShares = GetServerGeoShares();
+            serverSaveData.SharedItems = SharedItems?.GetCopy() ?? new SharedItemLog();
 
             return serverSaveData;
         }
@@ -52,6 +54,8 @@ namespace HkmpServer {
 
             consoleSaveFile.PlayerLocations = serverSaveData.PlayerLocations
                 .ToDictionary(pair => pair.Key, pair => pair.Value);
+            consoleSaveFile.SetGeoShares(serverSaveData);
+            consoleSaveFile.SharedItems = serverSaveData.SharedItems.GetCopy();
 
             return consoleSaveFile;
         }

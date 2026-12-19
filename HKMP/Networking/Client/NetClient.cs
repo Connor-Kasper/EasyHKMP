@@ -119,6 +119,7 @@ internal class NetClient : INetClient {
         List<AddonData> addonData
     ) {
         ConnectionStatus = ClientConnectionStatus.Connecting;
+        _leftoverData = null;
 
         // Pick the transport: "steam:<SteamID64>" connects over Steam P2P (port is ignored), anything else over UDP
         ClientDatagramTransport transport;

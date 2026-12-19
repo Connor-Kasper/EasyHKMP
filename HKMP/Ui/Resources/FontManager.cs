@@ -14,6 +14,11 @@ internal static class FontManager {
     public static Font UIFontRegular;
 
     /// <summary>
+    /// The font of the game's own menus, for headings.
+    /// </summary>
+    public static Font MenuFont;
+
+    /// <summary>
     /// The font used for usernames above player objects.
     /// </summary>
     public static TMP_FontAsset InGameNameFont;
@@ -26,6 +31,9 @@ internal static class FontManager {
             switch (font.name) {
                 case "Perpetua":
                     UIFontRegular = font;
+                    break;
+                case "TrajanPro-Regular":
+                    MenuFont = font;
                     break;
             }
         }
@@ -40,6 +48,11 @@ internal static class FontManager {
 
         if (UIFontRegular == null) {
             Logger.Error("UI font regular is missing!");
+        }
+
+        if (MenuFont == null) {
+            Logger.Warn("Menu font is missing, using the regular font");
+            MenuFont = UIFontRegular;
         }
 
         if (InGameNameFont == null) {

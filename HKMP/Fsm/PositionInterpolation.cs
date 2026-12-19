@@ -1,76 +1,141 @@
-#define no_interpolation
-
-#if !no_interpolation
-using System.Collections;
-#endif
+// Rewritten for Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Hkmp.Fsm;
 
 /// <summary>
-/// MonoBehaviour for interpolating position between position updates.
+/// MonoBehaviour that moves an object smoothly between the positions that are received. Positions arrive at a different
+/// pace than the game draws frames, so the object is shown a few hundredths of a second in the past, where the positions
+/// before and after are both known.
 /// </summary>
 internal class PositionInterpolation : MonoBehaviour {
-#if !no_interpolation
-        /// <summary>
-        /// The duration between interpolation of positions.
-        /// </summary>
-        private const float Duration = 1f / 60f;
-
-        /// <summary>
-        /// The last coroutine for interpolation.
-        /// </summary>
-        private Coroutine _lastCoroutine;
-
-        /// <summary>
-        /// Whether this is the first update.
-        /// </summary>
-        private bool _firstUpdate;
-
-        public void Start() {
-            _firstUpdate = true;
-        }
-#endif
+    /// <summary>
+    /// A position further away than this is a teleport or a new room, so the object jumps there immediately.
+    /// </summary>
+    private const float TeleportDistance = 6f;
 
     /// <summary>
-    /// Set the new position to interpolate to.
+    /// The shortest and longest time in seconds that the object is behind.
+    /// </summary>
+    private const float MinDelay = 0.02f;
+    private const float MaxDelay = 0.12f;
+
+    /// <summary>
+    /// If no position arrives for this many seconds, the object stood still.
+    /// </summary>
+    private const float StillTime = 0.15f;
+
+    /// <summary>
+    /// The received positions with the time at which they arrived.
+    /// </summary>
+    private readonly List<(float Time, Vector3 Position)> _positions = [];
+
+    /// <summary>
+    /// The average time between two positions, and how much that varies.
+    /// </summary>
+    private float _interval = 1f / 60f;
+    private float _variation;
+
+    /// <summary>
+    /// The latest position that was received, which the object may still be on its way to.
+    /// </summary>
+    public Vector3 Target => _positions.Count > 0 ? _positions[_positions.Count - 1].Position : transform.localPosition;
+
+    /// <summary>
+    /// How fast the object moves, from the latest positions that were received.
+    /// </summary>
+    public Vector3 Velocity {
+        get {
+            if (_positions.Count < 2) {
+                return Vector3.zero;
+            }
+
+            var first = _positions[0];
+            var last = _positions[_positions.Count - 1];
+            return Time.unscaledTime - last.Time > StillTime || last.Time <= first.Time
+                ? Vector3.zero
+                : (last.Position - first.Position) / (last.Time - first.Time);
+        }
+    }
+
+    public void OnDisable() {
+        if (_positions.Count > 0) {
+            MoveTo(Target);
+        }
+
+        _positions.Clear();
+    }
+
+    /// <summary>
+    /// Set the new position to move to.
     /// </summary>
     /// <param name="newPosition">The new position as Vector3.</param>
     public void SetNewPosition(Vector3 newPosition) {
-#if no_interpolation
-        transform.localPosition = newPosition;
-#else
-            if (_firstUpdate) {
-                transform.localPosition = newPosition;
+        var now = Time.unscaledTime;
 
-                _firstUpdate = false;
-                return;
+        if (!isActiveAndEnabled || ((Vector2) (newPosition - Target)).sqrMagnitude > TeleportDistance * TeleportDistance) {
+            _positions.Clear();
+            transform.localPosition = newPosition;
+
+            if (isActiveAndEnabled) {
+                _positions.Add((now, newPosition));
             }
 
-            if (_lastCoroutine != null) {
-                StopCoroutine(_lastCoroutine);
-            }
-
-            _lastCoroutine = StartCoroutine(LerpPosition(newPosition, Duration));
+            return;
         }
 
-        /// <summary>
-        /// Lerp the position of this instance to the target position over the given duration.
-        /// </summary>
-        /// <param name="targetPosition">The target position as Vector3.</param>
-        /// <param name="duration">The duration as float.</param>
-        /// <returns>An enumerator for this coroutine.</returns>
-        private IEnumerator LerpPosition(Vector3 targetPosition, float duration) {
-            var time = 0f;
-            var startPosition = transform.localPosition;
+        // Only the movement in the plane is smooth, the depth changes at once
+        var current = transform.localPosition;
+        transform.localPosition = new Vector3(current.x, current.y, newPosition.z);
 
-            while (time < duration) {
-                transform.localPosition = Vector3.Lerp(startPosition, targetPosition, time / duration);
-                time += Time.deltaTime;
-                yield return null;
+        if (_positions.Count == 0) {
+            _positions.Add((now - _interval, transform.localPosition));
+        } else {
+            var last = _positions[_positions.Count - 1];
+            var elapsed = now - last.Time;
+
+            if (elapsed > StillTime) {
+                // Positions are only sent when they change. Start moving from now instead of from long ago
+                _positions.Add((now - _interval, last.Position));
+            } else if (elapsed > 0f) {
+                _variation = Mathf.Lerp(_variation, Mathf.Abs(elapsed - _interval), 0.1f);
+                _interval = Mathf.Lerp(_interval, elapsed, 0.1f);
             }
+        }
 
-            transform.localPosition = targetPosition;
-#endif
+        _positions.Add((now, newPosition));
     }
+
+    public void Update() {
+        if (_positions.Count == 0) {
+            return;
+        }
+
+        var time = Time.unscaledTime - Mathf.Clamp(_interval + _variation * 2f, MinDelay, MaxDelay);
+
+        // Drop what lies in the past, but keep the position to come from
+        while (_positions.Count > 1 && _positions[1].Time <= time) {
+            _positions.RemoveAt(0);
+        }
+
+        var from = _positions[0];
+        if (_positions.Count == 1) {
+            MoveTo(from.Position);
+            return;
+        }
+
+        var to = _positions[1];
+        MoveTo(Vector3.Lerp(
+            from.Position,
+            to.Position,
+            Mathf.InverseLerp(from.Time, to.Time, time)
+        ));
+    }
+
+    /// <summary>
+    /// Move the object, but keep its depth, which something else can have changed since the position arrived.
+    /// </summary>
+    private void MoveTo(Vector3 position) =>
+        transform.localPosition = new Vector3(position.x, position.y, transform.localPosition.z);
 }

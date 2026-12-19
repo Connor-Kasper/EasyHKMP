@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Hkmp.Logging;
 using Hkmp.Networking.Packet.Connection;
 using Hkmp.Networking.Packet.Data;
@@ -866,7 +867,8 @@ internal class PacketManager {
     }
 
     /// <summary>
-    /// Handle received data and leftover data and store subsequent leftover data again.
+    /// Handle received data and leftover data and store subsequent leftover data again. Each sent packet starts in a new
+    /// message, so the data has either one packet or a piece of one.
     /// </summary>
     /// <param name="buffer">Byte array of the buffer containing received data. The entirety of the array does not
     /// necessarily contain received bytes. Rather, the first <paramref name="numReceived"/> bytes are received data.
@@ -875,93 +877,42 @@ internal class PacketManager {
     /// <param name="leftoverData">Reference byte array that should be filled with leftover data.</param>
     /// <returns>A list of packets that were constructed from the received data.</returns>
     public static List<Packet> HandleReceivedData(byte[] buffer, int numReceived, ref byte[] leftoverData) {
-        // Make a new byte array exactly the length of number of received bytes and fill it
-        var receivedData = new byte[numReceived];
-        for (var i = 0; i < numReceived; i++) {
-            receivedData[i] = buffer[i];
-        }
+        var currentData = new byte[numReceived];
+        Array.Copy(buffer, currentData, numReceived);
 
-        var currentData = receivedData;
-
-        // Check whether we have leftover data from the previous read, and concatenate the two byte arrays
-        if (leftoverData is { Length: > 0 }) {
-            currentData = new byte[leftoverData.Length + receivedData.Length];
-
-            // Copy over the leftover data into the current data array
-            for (var i = 0; i < leftoverData.Length; i++) {
-                currentData[i] = leftoverData[i];
-            }
-
-            // Copy over the trimmed data into the current data array
-            for (var i = 0; i < receivedData.Length; i++) {
-                currentData[leftoverData.Length + i] = receivedData[i];
+        // A packet that is too long for one message is sent in pieces that all have the maximum length, except for the last
+        // one. If the received data does not have the length of the next piece, pieces were lost and the rest is useless
+        if (leftoverData != null) {
+            var numMissing = GetPacketSize(leftoverData) - leftoverData.Length;
+            if (numReceived == System.Math.Min(numMissing, UdpUpdateManager.PacketMtu)) {
+                currentData = new byte[leftoverData.Length + numReceived];
+                Array.Copy(leftoverData, currentData, leftoverData.Length);
+                Array.Copy(buffer, 0, currentData, leftoverData.Length, numReceived);
             }
 
             leftoverData = null;
         }
 
-        // Create packets from the data
-        return ByteArrayToPackets(currentData, ref leftoverData);
-    }
-
-    /// <summary>
-    /// Construct packets from the given array of bytes and store excess data in the given leftover array.
-    /// </summary>
-    /// <param name="data">Byte array of data to construct packets from.</param>
-    /// <param name="leftover">The array that should be filled with leftover data.</param>
-    /// <returns>A list of packets constructed from this data.</returns>
-    private static List<Packet> ByteArrayToPackets(byte[] data, ref byte[] leftover) {
         var packets = new List<Packet>();
+        var packetSize = GetPacketSize(currentData);
 
-        // Keep track of current index in the data array
-        var readIndex = 0;
-
-        // The only break from this loop is when there is no new packet to be read
-        do {
-            // If there is still 2 bytes to read in the data, it represents the next packet's length
-            var packetLength = 0;
-            var unreadDataLength = data.Length - readIndex;
-            if (unreadDataLength > 1) {
-                packetLength = BitConverter.ToUInt16(data, readIndex);
-                readIndex += 2;
+        if (packetSize > currentData.Length) {
+            // Only a piece with the maximum length can have another one after it
+            if (numReceived == UdpUpdateManager.PacketMtu) {
+                leftoverData = currentData;
             }
-
-            // There is no new packet, so we can break
-            if (packetLength <= 0) {
-                break;
-            }
-
-            // Check whether our given data array actually contains the same number of bytes as the packet length
-            if (data.Length - readIndex < packetLength) {
-                // There is not enough bytes in the data array to fill the requested packet with
-                // So we put everything, including the packet length ushort (2 bytes) into the leftover byte array
-                leftover = new byte[unreadDataLength];
-                for (var i = 0; i < unreadDataLength; i++) {
-                    // Make sure to index data 2 bytes earlier, since we incremented when we read the packet
-                    // length ushort
-                    leftover[i] = data[readIndex - 2 + i];
-                }
-
-                break;
-            }
-
-            // Read the next packet's length in bytes
-            var packetData = new byte[packetLength];
-            for (var i = 0; i < packetLength; i++) {
-                packetData[i] = data[readIndex + i];
-            }
-
-            readIndex += packetLength;
-
-            // Create a packet out of this byte array
-            var newPacket = new Packet(packetData);
-
-            // Add it to the list of parsed packets
-            packets.Add(newPacket);
-        } while (true);
+        } else if (packetSize == currentData.Length && packetSize > sizeof(ushort)) {
+            packets.Add(new Packet(currentData.Skip(sizeof(ushort)).ToArray()));
+        }
 
         return packets;
     }
+
+    /// <summary>
+    /// Get the size of the packet at the start of the given data, including the two bytes for its length.
+    /// </summary>
+    private static int GetPacketSize(byte[] data) =>
+        data.Length < sizeof(ushort) ? 0 : BitConverter.ToUInt16(data, 0) + sizeof(ushort);
 
     #endregion
 }

@@ -74,6 +74,7 @@ internal class FocusBurst : DamageAnimationEffect {
             Quaternion.identity
         );
         cloud.SetActive(true);
+        RemoteNail.Mark(cloud, playerObject);
         cloud.layer = 17;
 
         // Destroy the FSM so it doesn't use local player variables

@@ -380,6 +380,39 @@ public static class EncodeUtil {
     }
     
     /// <summary>
+    /// The most entries that a list in a save file can have. The longest real ones have the name of each room at most once.
+    /// </summary>
+    private const int MaxListLength = 1000;
+
+    /// <summary>
+    /// Whether an encoded value has a length that values of the given type can have.
+    /// </summary>
+    /// <param name="type">The name of the type.</param>
+    /// <param name="value">The encoded value.</param>
+    internal static bool IsValidLength(string type, byte[] value) {
+        return type switch {
+            "System.Boolean" or "Hkmp.Serialization.BossStatueCompletion" or "Hkmp.Serialization.MapZone" =>
+                value.Length == 1,
+            "System.String" or "Hkmp.Serialization.BossSequenceDoorCompletion" => value.Length == 2,
+            "System.Int32" or "System.Single" => value.Length == 4,
+            "Hkmp.Math.Vector3" => value.Length == 12,
+            "System.Collections.Generic.List`1[System.Int32]" => value.Length > 0 && value.Length == 1 + value[0],
+            "System.Collections.Generic.List`1[System.String]" => IsValidListLength(2),
+            "System.Collections.Generic.List`1[Hkmp.Math.Vector3]" => IsValidListLength(12),
+            _ => false
+        };
+
+        bool IsValidListLength(int entryLength) {
+            if (value.Length < 2) {
+                return false;
+            }
+
+            var length = BitConverter.ToUInt16(value, 0);
+            return length <= MaxListLength && value.Length == 2 + length * entryLength;
+        }
+    }
+
+    /// <summary>
     /// Convert the given <see cref="ModSaveFile.SaveData"/> to a dictionary of raw indices and byte arrays.
     /// </summary>
     /// <param name="saveData">The save data to convert.</param>

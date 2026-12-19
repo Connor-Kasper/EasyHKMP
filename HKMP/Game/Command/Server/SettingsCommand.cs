@@ -1,8 +1,11 @@
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Hkmp.Api.Command.Server;
 using Hkmp.Game.Server;
 using Hkmp.Game.Settings;
+using Hkmp.Networking.Packet.Data;
 
 namespace Hkmp.Game.Command.Server;
 
@@ -37,8 +40,24 @@ internal class SettingsCommand : IServerCommand {
     /// <inheritdoc />
     public virtual void Execute(ICommandSender commandSender, string[] args) {
         if (args.Length < 2) {
-            commandSender.SendMessage($"Usage: {Trigger} <name> [value]");
+            commandSender.SendMessage($"Type {Trigger}, a setting and its new value, such as: {Trigger} pvp on");
+            SendList("On or off: ", typeof(bool));
+            SendList("Damage in masks: ", typeof(byte));
             return;
+
+            // A message has a maximum length
+            void SendList(string text, Type type) {
+                foreach (var setting in GetSettings(type)) {
+                    if (text.Length + setting.Length + 2 > ChatMessage.MaxMessageLength) {
+                        commandSender.SendMessage(text);
+                        text = "";
+                    }
+
+                    text += (text == "" || text.EndsWith(": ") ? "" : ", ") + setting;
+                }
+
+                commandSender.SendMessage(text);
+            }
         }
 
         var settingName = args[1].ToLower().Replace("_", "").Replace("-", "");
@@ -64,7 +83,7 @@ internal class SettingsCommand : IServerCommand {
         }
 
         if (settingProperty == null || !settingProperty.CanRead) {
-            commandSender.SendMessage($"Could not find setting with name: {settingName}");
+            commandSender.SendMessage($"There is no setting '{args[1]}'. Type {Trigger} to see all of them");
             return;
         }
         
@@ -74,7 +93,7 @@ internal class SettingsCommand : IServerCommand {
             // The user only supplied the name of the setting, so we print its value
             var currentValue = settingProperty.GetValue(ServerSettings, null);
 
-            commandSender.SendMessage($"Setting '{propName}' currently has value: {currentValue}");
+            commandSender.SendMessage($"{GetName(settingProperty)} is {Format(currentValue)}");
             return;
         }
 
@@ -88,15 +107,20 @@ internal class SettingsCommand : IServerCommand {
         object newValueObject;
 
         if (settingProperty.PropertyType == typeof(bool)) {
-            if (!bool.TryParse(newValueString, out var newValueBool)) {
-                commandSender.SendMessage("Please provide a boolean value (true/false) for this setting");
-                return;
+            switch (newValueString.ToLower()) {
+                case "on" or "true" or "yes" or "1":
+                    newValueObject = true;
+                    break;
+                case "off" or "false" or "no" or "0":
+                    newValueObject = false;
+                    break;
+                default:
+                    commandSender.SendMessage($"{GetName(settingProperty)} can be on or off");
+                    return;
             }
-
-            newValueObject = newValueBool;
         } else if (settingProperty.PropertyType == typeof(byte)) {
             if (!byte.TryParse(newValueString, out var newValueByte)) {
-                commandSender.SendMessage("Please provide a byte value (>= 0 and <= 255) for this setting");
+                commandSender.SendMessage($"{GetName(settingProperty)} can be a number from 0 to 255");
                 return;
             }
 
@@ -108,14 +132,26 @@ internal class SettingsCommand : IServerCommand {
         }
 
         if (settingProperty.GetValue(ServerSettings).Equals(newValueObject)) {
-            commandSender.SendMessage($"Setting '{propName}' already has value: {newValueObject}");
+            commandSender.SendMessage($"{GetName(settingProperty)} is already {Format(newValueObject)}");
             return;
         }
 
         settingProperty.SetValue(ServerSettings, newValueObject, null);
 
-        commandSender.SendMessage($"Changed setting '{propName}' to: {newValueObject}");
+        commandSender.SendMessage($"{GetName(settingProperty)} is now {Format(newValueObject)}");
 
         _serverManager.OnUpdateServerSettings();
     }
+
+    /// <summary>
+    /// Get the settings of a type with their current values, by the short names that can be typed.
+    /// </summary>
+    private IEnumerable<string> GetSettings(Type type) => typeof(ServerSettings).GetProperties()
+        .Where(prop => prop.PropertyType == type && prop.CanRead && prop.CanWrite)
+        .Select(prop => $"{GetName(prop)} ({Format(prop.GetValue(ServerSettings, null))})");
+
+    private static string GetName(PropertyInfo property) =>
+        property.GetCustomAttribute<SettingAliasAttribute>()?.Aliases.FirstOrDefault() ?? property.Name.ToLower();
+
+    private static string Format(object value) => value is bool isOn ? isOn ? "on" : "off" : value?.ToString();
 }

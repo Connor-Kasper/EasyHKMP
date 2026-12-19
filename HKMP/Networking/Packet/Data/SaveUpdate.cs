@@ -15,6 +15,17 @@ internal class SaveUpdate : IPacketData {
     public bool DropReliableDataIfNewerExists => false;
     
     /// <summary>
+    /// Special index for when a player rested at a bench, which brings back enemies. Has no value.
+    /// </summary>
+    public const ushort BenchRest = ushort.MaxValue;
+
+    /// <summary>
+    /// Added to the index of a geo rock or chest to indicate up to which state a player got the Geo from it, see
+    /// <see cref="Hkmp.Game.Client.Save.GeoShares" />.
+    /// </summary>
+    public const ushort GeoShare = 0x8000;
+
+    /// <summary>
     /// The index of the save data entry that got updated.
     /// </summary>
     public ushort SaveDataIndex { get; set; }
@@ -76,6 +87,12 @@ internal class CurrentSave : IPacketData {
     /// </summary>
     public PlayerLocation Location { get; set; }
 
+    /// <summary>
+    /// Up to which state the player got the Geo from geo rocks and chests, see
+    /// <see cref="Hkmp.Game.Client.Save.GeoShares" />.
+    /// </summary>
+    public Dictionary<ushort, byte[]> GeoShares { get; set; } = new();
+
     public CurrentSave() {
         SaveData = new Dictionary<ushort, byte[]>();
     }
@@ -85,6 +102,7 @@ internal class CurrentSave : IPacketData {
         packet.Write(NewForPlayer);
 
         WriteSaveDataDict(SaveData, packet);
+        WriteSaveDataDict(GeoShares, packet);
 
         packet.Write(Location != null);
         if (Location != null) {
@@ -99,6 +117,7 @@ internal class CurrentSave : IPacketData {
         NewForPlayer = packet.ReadBool();
 
         SaveData = ReadSaveDataDict(packet);
+        GeoShares = ReadSaveDataDict(packet);
 
         if (packet.ReadBool()) {
             Location = new PlayerLocation {

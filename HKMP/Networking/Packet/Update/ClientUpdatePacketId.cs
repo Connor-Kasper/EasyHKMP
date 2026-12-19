@@ -98,4 +98,9 @@ internal enum ClientUpdatePacketId {
     /// Value in the save file has updated.
     /// </summary>
     SaveUpdate = 18,
+
+    /// <summary>
+    /// Something happened in the room of the player.
+    /// </summary>
+    RoomEvent = 19,
 }

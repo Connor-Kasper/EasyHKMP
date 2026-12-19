@@ -24,6 +24,19 @@ internal class ModSaveFile {
     [JsonProperty("playerLocations")]
     public Dictionary<string, PlayerLocation> PlayerLocations { get; set; } = new();
 
+    /// <summary>
+    /// Up to which state each player got the Geo from geo rocks and chests. By authentication key and then by the name of
+    /// the object.
+    /// </summary>
+    [JsonProperty("geoShares")]
+    public Dictionary<string, Dictionary<string, byte>> GeoShares { get; set; } = new();
+
+    /// <summary>
+    /// What players found while the rule Shared Items was on.
+    /// </summary>
+    [JsonProperty("sharedItems")]
+    public SharedItemLog SharedItems { get; set; } = new();
+
     public ModSaveFile() {
         PlayerSaveData = new Dictionary<string, SaveData>();
     }
@@ -41,6 +54,8 @@ internal class ModSaveFile {
         }
         
         serverSaveData.PlayerLocations = new ConcurrentDictionary<string, PlayerLocation>(PlayerLocations);
+        serverSaveData.GeoShares = GetServerGeoShares();
+        serverSaveData.SharedItems = SharedItems?.GetCopy() ?? new SharedItemLog();
 
         return serverSaveData;
     }
@@ -62,8 +77,59 @@ internal class ModSaveFile {
         }
 
         modSaveFile.PlayerLocations = serverSaveData.PlayerLocations.ToDictionary(pair => pair.Key, pair => pair.Value);
+        modSaveFile.SetGeoShares(serverSaveData);
+        modSaveFile.SharedItems = serverSaveData.SharedItems.GetCopy();
 
         return modSaveFile;
+    }
+
+    /// <summary>
+    /// Get <see cref="GeoShares" /> with the indices that the server uses instead of names.
+    /// </summary>
+    protected Dictionary<string, Dictionary<ushort, byte[]>> GetServerGeoShares() {
+        var mapping = SaveDataMapping.Instance;
+        var result = new Dictionary<string, Dictionary<ushort, byte[]>>();
+
+        foreach (var player in GeoShares) {
+            result[player.Key] = new Dictionary<ushort, byte[]>();
+
+            foreach (var share in player.Value) {
+                var separator = share.Key.LastIndexOf('|');
+                if (separator < 0) {
+                    continue;
+                }
+
+                var key = new PersistentItemKey {
+                    Id = share.Key.Substring(0, separator),
+                    SceneName = share.Key.Substring(separator + 1)
+                };
+
+                if (mapping.GeoRockIndices.TryGetValue(key, out var index) ||
+                    mapping.PersistentBoolIndices.TryGetValue(key, out index)) {
+                    result[player.Key][index] = [share.Value];
+                }
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Set <see cref="GeoShares" /> from the data of the server, with names instead of indices.
+    /// </summary>
+    protected void SetGeoShares(ServerSaveData serverSaveData) {
+        var mapping = SaveDataMapping.Instance;
+
+        foreach (var player in serverSaveData.GeoShares) {
+            GeoShares[player.Key] = new Dictionary<string, byte>();
+
+            foreach (var share in player.Value) {
+                if (share.Value.Length > 0 && (mapping.GeoRockIndices.TryGetValue(share.Key, out var key) ||
+                                               mapping.PersistentBoolIndices.TryGetValue(share.Key, out key))) {
+                    GeoShares[player.Key][$"{key.Id}|{key.SceneName}"] = share.Value[0];
+                }
+            }
+        }
     }
 
     /// <summary>

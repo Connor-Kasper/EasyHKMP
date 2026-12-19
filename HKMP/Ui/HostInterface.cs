@@ -2,6 +2,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using GlobalEnums;
 using Hkmp.Networking.Steam;
 using Hkmp.Ui.Component;
 using Hkmp.Ui.Resources;
@@ -11,14 +12,28 @@ using UnityEngine;
 namespace Hkmp.Ui;
 
 /// <summary>
-/// The panel that the host sees in the pause menu, for inviting friends and removing players.
+/// The panel that the host sees in the pause menu, for inviting friends, giving permissions and removing players.
 /// </summary>
 internal class HostInterface {
-    private const float Width = 340f;
+    private const float Width = 520f;
+    private const float InnerWidth = Width - PanelStyle.Padding * 2f;
+    private const float AllowWidth = 120f;
     private const float KickWidth = 90f;
-    private const float Spacing = 10f;
-    private const float CenterX = 1920f - Width / 2f - 40f;
-    private const float TopY = 1080f - 60f;
+    private const float NameWidth = InnerWidth - AllowWidth - KickWidth - Spacing * 2f;
+    private const float Spacing = PanelStyle.Spacing;
+    private const float CenterX = 1920f - Width / 2f - 30f;
+    private const float Left = CenterX - InnerWidth / 2f;
+    private const float Right = CenterX + InnerWidth / 2f;
+    private const float TopY = 1080f - 30f;
+
+    private const float HeaderBottomY = TopY - PanelStyle.HeaderHeight;
+
+    private const float RowHeight = 50f;
+
+    private const string CopyText = "Copy join code";
+    private const string InviteText = "Invite Steam friends";
+
+    private const int NameFontSize = 28;
 
     /// <summary>
     /// The maximum number of players to show.
@@ -32,17 +47,34 @@ internal class HostInterface {
 
     private readonly ComponentGroup _group;
 
+    /// <summary>
+    /// The components for inviting through Steam.
+    /// </summary>
     private readonly ComponentGroup _steamGroup;
+
+    private readonly ImageComponent _background;
 
     private readonly ITextComponent _codeText;
 
-    private readonly ITextComponent _playersText;
-
     private readonly ButtonComponent _copyButton;
 
-    private readonly ITextComponent[] _playerTexts = new ITextComponent[MaxPlayers];
+    /// <summary>
+    /// The components that move up if the game is not hosted over Steam.
+    /// </summary>
+    private readonly ImageComponent _playersLine;
+    private readonly ITextComponent _playersText;
+    private readonly ITextComponent _explanationText;
+
+    private readonly TextComponent[] _playerTexts = new TextComponent[MaxPlayers];
+
+    private readonly ButtonComponent[] _allowButtons = new ButtonComponent[MaxPlayers];
 
     private readonly ButtonComponent[] _kickButtons = new ButtonComponent[MaxPlayers];
+
+    /// <summary>
+    /// The text for players that do not fit in the list.
+    /// </summary>
+    private readonly ITextComponent _moreText;
 
     private string _joinCode;
 
@@ -56,49 +88,70 @@ internal class HostInterface {
     private ushort? _confirmKickId;
 
     /// <summary>
-    /// Function to get the ID and name of the connected players, except the host.
+    /// Function to get the ID and name of the connected players, except the host, and whether they can change rules.
     /// </summary>
-    public Func<List<(ushort Id, string Name)>> GetOtherPlayers { get; set; }
+    public Func<List<(ushort Id, string Name, bool IsAllowed)>> GetOtherPlayers { get; set; }
 
     /// <summary>
     /// Event that is called when the host wants to remove the player with the given ID.
     /// </summary>
     public event Action<ushort> KickEvent;
 
+    /// <summary>
+    /// Event that is called when the host allows or disallows the player with the given ID to change rules.
+    /// </summary>
+    public event Action<ushort, bool> PermissionEvent;
+
     public HostInterface() {
         _group = new ComponentGroup(false);
         _steamGroup = new ComponentGroup(true, _group);
 
-        var y = TopY;
-        CreateText(_group, CenterX, y, Width, "You are hosting", TextAnchor.MiddleCenter);
-        y -= 40f;
+        // This goes first, so it is behind everything else
+        _background = new ImageComponent(
+            _group, new Vector2(CenterX, TopY), new Vector2(Width, 0f), PanelStyle.BackgroundColor
+        );
 
-        _codeText = CreateText(_steamGroup, CenterX, y, Width, "", TextAnchor.MiddleCenter);
-        y -= 40f;
+        PanelStyle.CreateHeader(_group, new Vector2(CenterX, TopY), InnerWidth, "You are hosting");
 
-        _copyButton = CreateButton(_steamGroup, CenterX, y, Width, "Copy join code");
+        CreateText(_steamGroup, new Vector2(CenterX, HeaderBottomY - 26f), InnerWidth, "Join code", 22)
+            .SetColor(PanelStyle.ExplanationColor);
+        _codeText = CreateText(
+            _steamGroup, new Vector2(CenterX, HeaderBottomY - 62f), InnerWidth, "", UiManager.HeaderFontSize
+        );
+
+        const float buttonWidth = (InnerWidth - Spacing) / 2f;
+        const float buttonY = HeaderBottomY - 112f;
+
+        _copyButton = CreateButton(_steamGroup, new Vector2(Left + buttonWidth / 2f, buttonY), buttonWidth, CopyText);
         _copyButton.SetOnPress(() => {
             GUIUtility.systemCopyBuffer = _joinCode;
             _copyButton.SetText("Copied!");
         });
-        y -= ButtonComponent.DefaultHeight + Spacing;
 
-        var inviteButton = CreateButton(_steamGroup, CenterX, y, Width, "Invite Steam friends");
+        var inviteButton = CreateButton(
+            _steamGroup, new Vector2(Right - buttonWidth / 2f, buttonY), buttonWidth, InviteText
+        );
         inviteButton.SetOnPress(() => inviteButton.SetText(
-            SteamLobby.OpenInviteDialog() ? "Invite Steam friends" : "Not ready, try again"
+            SteamLobby.OpenInviteDialog() ? InviteText : "Not ready, try again"
         ));
-        y -= ButtonComponent.DefaultHeight + Spacing * 2f;
 
-        _playersText = CreateText(_group, CenterX, y, Width, "", TextAnchor.MiddleCenter);
-        y -= 40f;
+        _playersLine = PanelStyle.CreateLine(_group, new Vector2(CenterX, 0f), InnerWidth);
+        _playersText = CreateText(_group, new Vector2(CenterX, 0f), InnerWidth, "", NameFontSize);
+        _explanationText = CreateText(_group, new Vector2(CenterX, 0f), InnerWidth, "", 22);
+        _explanationText.SetColor(PanelStyle.ExplanationColor);
 
         for (var i = 0; i < MaxPlayers; i++) {
             _playerTexts[i] = CreateText(
-                _group, CenterX - KickWidth / 2f, y, Width - KickWidth - Spacing, "", TextAnchor.MiddleLeft
+                _group, new Vector2(Left + NameWidth / 2f, 0f), NameWidth, "", NameFontSize, TextAnchor.MiddleLeft
             );
-            _kickButtons[i] = CreateButton(_group, CenterX + Width / 2f - KickWidth / 2f, y, KickWidth, "Kick");
-            y -= ButtonComponent.DefaultHeight + Spacing;
+            _allowButtons[i] = CreateButton(
+                _group, new Vector2(Right - KickWidth - Spacing - AllowWidth / 2f, 0f), AllowWidth, "Allow"
+            );
+            _kickButtons[i] = CreateButton(_group, new Vector2(Right - KickWidth / 2f, 0f), KickWidth, "Kick");
         }
+
+        _moreText = CreateText(_group, new Vector2(CenterX, 0f), InnerWidth, "", 22);
+        _moreText.SetColor(PanelStyle.ExplanationColor);
 
         MonoBehaviourUtil.Instance.StartCoroutine(RefreshRoutine());
     }
@@ -110,7 +163,7 @@ internal class HostInterface {
     public void OnHostingStarted(string joinCode) {
         _hosting = true;
         _joinCode = joinCode;
-        _codeText.SetText($"Code: {joinCode}");
+        _codeText.SetText(joinCode ?? "");
         _steamGroup.SetActive(joinCode != null);
 
         UpdateActive();
@@ -132,13 +185,18 @@ internal class HostInterface {
     public void SetPaused(bool paused) {
         _paused = paused;
         _confirmKickId = null;
-        _copyButton.SetText("Copy join code");
+        _copyButton.SetText(CopyText);
 
         UpdateActive();
     }
 
+    /// <summary>
+    /// Whether the panel should be visible. It would cover part of the menus that open from the pause menu.
+    /// </summary>
+    private bool ShouldShow => _hosting && _paused && UIManager.instance.menuState == MainMenuState.PAUSE_MENU;
+
     private void UpdateActive() {
-        _group.SetActive(_hosting && _paused);
+        _group.SetActive(ShouldShow);
 
         if (_group.IsActive()) {
             Refresh();
@@ -146,10 +204,14 @@ internal class HostInterface {
     }
 
     private IEnumerator RefreshRoutine() {
+        var nextRefreshTime = 0f;
         while (true) {
-            yield return new WaitForSecondsRealtime(RefreshTime);
+            yield return null;
 
-            if (_group.IsActive()) {
+            if (_group.IsActive() != ShouldShow) {
+                UpdateActive();
+            } else if (_group.IsActive() && Time.unscaledTime >= nextRefreshTime) {
+                nextRefreshTime = Time.unscaledTime + RefreshTime;
                 Refresh();
             }
         }
@@ -159,20 +221,46 @@ internal class HostInterface {
     private void Refresh() {
         var players = GetOtherPlayers?.Invoke() ?? [];
 
-        _playersText.SetText(players.Count == 0 ? "Nobody has joined yet" : $"Players with you: {players.Count}");
+        // Everything below the join code moves up if there is none
+        var y = _joinCode == null ? HeaderBottomY : HeaderBottomY - 148f;
+        _playersLine.SetPosition(new Vector2(CenterX, y));
+        _playersLine.SetActive(_joinCode != null);
+
+        _playersText.SetText(players.Count == 0 ? "Nobody has joined yet" : "Players with you");
+        _playersText.SetPosition(new Vector2(CenterX, y - 34f));
+
+        _explanationText.SetText(players.Count == 0
+            ? "You can let them change rules here later."
+            : "Allow lets a player change rules and use commands."
+        );
+        _explanationText.SetPosition(new Vector2(CenterX, y - 68f));
+        y -= 114f;
 
         for (var i = 0; i < MaxPlayers; i++) {
             var visible = i < players.Count;
             _playerTexts[i].SetActive(visible);
+            _allowButtons[i].SetActive(visible);
             _kickButtons[i].SetActive(visible);
 
             if (!visible) {
                 continue;
             }
 
-            var (id, name) = players[i];
-            _playerTexts[i].SetText(name);
+            SetY(_playerTexts[i], y);
+            SetY(_allowButtons[i], y);
+            SetY(_kickButtons[i], y);
+            y -= RowHeight;
+
+            var (id, name, isAllowed) = players[i];
+            _playerTexts[i].SetTextOnOneLine(name);
+            _allowButtons[i].SetText(isAllowed ? "Allowed" : "Allow");
+            _allowButtons[i].SetTextColor(isAllowed ? PanelStyle.PositiveColor : Color.white);
+            _allowButtons[i].SetOnPress(() => {
+                PermissionEvent?.Invoke(id, !isAllowed);
+                Refresh();
+            });
             _kickButtons[i].SetText(_confirmKickId == id ? "Sure?" : "Kick");
+            _kickButtons[i].SetTextColor(_confirmKickId == id ? PanelStyle.NegativeColor : Color.white);
             _kickButtons[i].SetOnPress(() => {
                 if (_confirmKickId == id) {
                     _confirmKickId = null;
@@ -184,27 +272,44 @@ internal class HostInterface {
                 Refresh();
             });
         }
+
+        var hiddenCount = players.Count - MaxPlayers;
+        _moreText.SetActive(hiddenCount > 0);
+        if (hiddenCount > 0) {
+            _moreText.SetText($"And {hiddenCount} more");
+            _moreText.SetPosition(new Vector2(CenterX, y));
+            y -= RowHeight;
+        }
+
+        // The area behind it ends below the last row
+        var height = TopY - y - (players.Count == 0 ? 20f : 12f);
+        _background.SetSize(new Vector2(Width, height));
+        _background.SetPosition(new Vector2(CenterX, TopY - height / 2f));
+        return;
+
+        static void SetY(IComponent component, float y) =>
+            component.SetPosition(new Vector2(component.GetPosition().x, y));
     }
 
-    private static ITextComponent CreateText(
+    private static TextComponent CreateText(
         ComponentGroup group,
-        float x,
-        float y,
+        Vector2 position,
         float width,
         string text,
-        TextAnchor alignment
-    ) => new TextComponent(
+        int fontSize,
+        TextAnchor alignment = TextAnchor.MiddleCenter
+    ) => new(
         group,
-        new Vector2(x, y),
-        new Vector2(width, 30f),
+        position,
+        new Vector2(width, 36f),
         text,
-        UiManager.SubTextFontSize,
+        fontSize,
         alignment: alignment
     );
 
-    private static ButtonComponent CreateButton(ComponentGroup group, float x, float y, float width, string text) => new(
+    private static ButtonComponent CreateButton(ComponentGroup group, Vector2 position, float width, string text) => new(
         group,
-        new Vector2(x, y),
+        position,
         new Vector2(width, ButtonComponent.DefaultHeight),
         text,
         TextureManager.ButtonBg,

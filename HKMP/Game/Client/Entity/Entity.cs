@@ -1,7 +1,9 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Reflection;
 using Hkmp.Collection;
 using Hkmp.Fsm;
 using Hkmp.Game.Client.Entity.Action;
@@ -355,6 +357,7 @@ internal class Entity {
             );
             _components[EntityComponentType.Death] = hmComponent;
             _components[EntityComponentType.Invincibility] = hmComponent;
+            _components[EntityComponentType.Health] = hmComponent;
 
             // Check if the object from the health manager is in any of the colosseum trial scenes and remove the
             // geo drops from them if so
@@ -601,6 +604,11 @@ internal class Entity {
                 }
 
                 _lastIsActive = false;
+
+                // The host object is not used while another player simulates the entity
+                if (_isControlled) {
+                    return;
+                }
 
                 _netClient.UpdateManager.UpdateEntityIsActive(
                     Id,
@@ -888,6 +896,22 @@ internal class Entity {
     /// Initializes the entity when the client user is the scene host.
     /// </summary>
     public void InitializeHost() {
+        // The game removes some objects when loading the room, for example a boss that was already defeated
+        if (Object.Host == null) {
+            if (Object.Client != null) {
+                Object.Client.SetActive(false);
+            }
+
+            _lastIsActive = false;
+            _netClient.UpdateManager.UpdateEntityIsActive(Id, false);
+
+            SetNotControlled();
+            _isSceneHostDetermined = true;
+
+            ActivateGameObject.DoActivateGameObject -= OnDoActivateGameObject;
+            return;
+        }
+
         Object.Host.SetActive(_originalIsActive);
 
         // Also update the last active variable to account for this potential change
@@ -909,6 +933,17 @@ internal class Entity {
         
         // Deregister the hook for updating the active value of the host object
         ActivateGameObject.DoActivateGameObject -= OnDoActivateGameObject;
+    }
+
+    /// <summary>
+    /// Mark the entity and its components as simulated by the local player.
+    /// </summary>
+    private void SetNotControlled() {
+        _isControlled = false;
+
+        foreach (var component in _components.Values) {
+            component.IsControlled = false;
+        }
     }
 
     /// <summary>
@@ -934,13 +969,18 @@ internal class Entity {
                 Object.Host.SetActive(false);
             }
             
-            _isControlled = false;
+            SetNotControlled();
 
-            foreach (var component in _components.Values) {
-                component.IsControlled = false;
-            }
+            Logger.Debug("  Client object null, disabling host object and returning");
+            return;
+        }
 
-            Logger.Debug("  Client object null, enabling host object and returning");
+        // If the game removed the host object, there is nothing to simulate
+        if (Object.Host == null) {
+            Object.Client.SetActive(false);
+            SetNotControlled();
+
+            Logger.Debug("  Host object null, disabling client object and returning");
             return;
         }
 
@@ -988,6 +1028,9 @@ internal class Entity {
             _animator.Host.playAutomatically = false;
         }
 
+        var interpolation = Object.Client.GetComponent<PositionInterpolation>();
+        var velocity = interpolation != null ? interpolation.Velocity : Vector3.zero;
+
         var clientActive = Object.Client.activeSelf;
         Object.Client.SetActive(false);
         Object.Host.SetActive(clientActive);
@@ -1002,6 +1045,9 @@ internal class Entity {
         if (rigidBody != null && Type != EntityType.MantisLord && Type != EntityType.CityElevator) {
             Logger.Debug("  Resetting isKinematic of Rigidbody to ensure physics work for host object");
             rigidBody.isKinematic = false;
+
+            // Let it keep moving, because some states only set the velocity when they start
+            rigidBody.velocity = velocity;
         }
 
         _lastIsActive = _hasParent ? Object.Host.activeSelf : Object.Host.activeInHierarchy;
@@ -1023,6 +1069,8 @@ internal class Entity {
                 LateUpdateAnimation(_animator.Host, clientAnimation, wrapMode);   
             }
         }
+
+        RestartWalking();
 
         Logger.Debug("  Restoring FSMs from snapshots");
 
@@ -1075,6 +1123,39 @@ internal class Entity {
             state.Actions = newActions;
             fsm.SetState(snapshot.CurrentState);
             state.Actions = oldActions;
+        }
+    }
+
+    /// <summary>
+    /// Makes enemies that walk along walls and floors walk again. The game only starts this once, and it stops for good when
+    /// the object is disabled, which is the case while another player simulates the enemy.
+    /// </summary>
+    private void RestartWalking() {
+        MonoBehaviour walker = Object.Host.GetComponent<Crawler>();
+        if (!walker) {
+            walker = Object.Host.GetComponent<Climber>();
+        }
+
+        if (!walker) {
+            return;
+        }
+
+        MonoBehaviourUtil.Instance.StartCoroutine(Restart());
+        return;
+
+        IEnumerator Restart() {
+            // If the object was never enabled before, the game starts it in the next frame
+            yield return null;
+            yield return null;
+
+            if (!walker || !walker.isActiveAndEnabled || _isControlled) {
+                yield break;
+            }
+
+            walker.StopAllCoroutines();
+            walker.GetType()
+                .GetMethod("Start", BindingFlags.Instance | BindingFlags.NonPublic)?
+                .Invoke(walker, null);
         }
     }
 

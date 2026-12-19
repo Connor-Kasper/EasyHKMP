@@ -57,9 +57,16 @@ internal class CopySaveCommand : IServerCommand {
             return;
         }
 
+        // The player that gets the save is disconnected
+        if (_serverManager.IsHostKey(toPlayer.AuthKey) && !_serverManager.IsHost(commandSender)) {
+            commandSender.SendMessage(ServerManager.HostOnlyMessage);
+            return;
+        }
+
         var toCopyData = new Dictionary<ushort, byte[]>(_serverSaveData.PlayerSaveData[fromPlayer.AuthKey]);
 
         _serverSaveData.PlayerSaveData[toPlayer.AuthKey] = toCopyData;
+        _serverSaveData.SharedItems.CopyPlayer(fromPlayer.AuthKey, toPlayer.AuthKey);
 
         _serverManager.DisconnectPlayer(toPlayer.Id, DisconnectReason.Kicked);
         

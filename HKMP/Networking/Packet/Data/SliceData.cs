@@ -65,9 +65,16 @@ internal class SliceData : IPacketData {
         var encodedNumSlices = packet.ReadByte();
         NumSlices = (ushort) (encodedNumSlices + 1);
 
+        if (SliceId >= NumSlices) {
+            throw new Exception($"Slice ID {SliceId} is not smaller than the number of slices: {NumSlices}");
+        }
+
         ushort length;
         if (SliceId == NumSlices - 1) {
             length = packet.ReadUShort();
+            if (length > ConnectionManager.MaxSliceSize) {
+                throw new Exception($"Length of data for slice exceeds maximum: {length}");
+            }
         } else {
             length = ConnectionManager.MaxSliceSize;
         }

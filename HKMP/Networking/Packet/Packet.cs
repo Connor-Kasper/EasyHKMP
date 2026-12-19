@@ -57,6 +57,10 @@ internal class Packet : IPacket {
     /// Inserts the length of the packet's content at the start of the buffer.
     /// </summary>
     public void WriteLength() {
+        if (_buffer.Count > ushort.MaxValue) {
+            throw new Exception($"Could not write length of packet: {_buffer.Count}");
+        }
+
         _buffer.InsertRange(
             0,
             BitConverter.GetBytes((ushort) _buffer.Count)

@@ -3,6 +3,7 @@ using System.Linq;
 using Hkmp.Api.Command.Server;
 using Hkmp.Api.Server;
 using Hkmp.Game.Server;
+using Hkmp.Networking;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Util;
 
@@ -50,22 +51,20 @@ internal class KickCommand : IServerCommand {
                 return;
             }
 
-            commandSender.SendMessage("Player with auth key has been kicked");
-            KickPlayer(playerWithAuthKey);
+            KickPlayer(commandSender, playerWithAuthKey, "Player with auth key has been kicked");
             return;
         }
 
         // Check if a player is connected that has the same IP as the given argument
-        if (CommandUtil.TryGetPlayerByIpAddress(players, identifier, out var playerWithIp)) {
-            commandSender.SendMessage($"Player with IP '{identifier}' has been kicked");
-            KickPlayer(playerWithIp);
+        if (PeerId.TryParseAddress(identifier, out var address) &&
+            CommandUtil.TryGetPlayerByIpAddress(players, address, out var playerWithIp)) {
+            KickPlayer(commandSender, playerWithIp, $"Player with IP '{identifier}' has been kicked");
             return;
         }
 
         // Check if a player is connected with the same name as the given argument
         if (CommandUtil.TryGetPlayerByName(_serverManager.Players, identifier, out var playerWithName)) {
-            commandSender.SendMessage($"Player '{playerWithName.Username}' has been kicked");
-            KickPlayer(playerWithName);
+            KickPlayer(commandSender, playerWithName, $"Player '{playerWithName.Username}' has been kicked");
             return;
         }
 
@@ -73,10 +72,18 @@ internal class KickCommand : IServerCommand {
     }
 
     /// <summary>
-    /// Disconnects the player with the given player data by kicking them.
+    /// Kick the given player, unless it is the host and someone else tries that.
     /// </summary>
-    /// <param name="player">The server player data instance for the player.</param>
-    private void KickPlayer(IServerPlayer player) {
+    /// <param name="commandSender">The sender of the command.</param>
+    /// <param name="player">The player to kick.</param>
+    /// <param name="message">The message for the sender if the player is kicked.</param>
+    private void KickPlayer(ICommandSender commandSender, IServerPlayer player, string message) {
+        if (_serverManager.IsHostKey(player.AuthKey) && !_serverManager.IsHost(commandSender)) {
+            commandSender.SendMessage(ServerManager.HostOnlyMessage);
+            return;
+        }
+
+        commandSender.SendMessage(message);
         _serverManager.InternalDisconnectPlayer(player.Id, DisconnectReason.Kicked);
     }
 }
