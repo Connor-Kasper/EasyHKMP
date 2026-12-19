@@ -670,6 +670,7 @@ internal class ClientManager : IClientManager {
         // Let the player manager know we disconnected
         _playerManager.OnDisconnect();
         SkinClient.Clear();
+        SkinClient.UseChosenSkin();
 
         // Clear the player data dictionary
         _playerData.Clear();
@@ -819,7 +820,7 @@ internal class ClientManager : IClientManager {
             _playerData[id] = new ClientPlayerData(id, username);
         }
 
-        SkinClient.SendChosenSkin();
+        SkinClient.UseChosenSkin();
         
         // Add the username to the player if we are in-game already
         if (HeroController.instance && HeroController.instance.gameObject) {
@@ -1341,7 +1342,7 @@ internal class ClientManager : IClientManager {
             
             SkinChangedEvent?.Invoke(0);
         } else if (allowSkinsChanged) {
-            SkinClient.SendChosenSkin();
+            SkinClient.UseChosenSkin();
         }
     }
 

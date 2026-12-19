@@ -111,8 +111,6 @@ internal class PlayerManager {
     /// Register the relevant hooks for player-related operations.
     /// </summary>
     public void RegisterHooks() {
-        _skinManager.RegisterHooks();
-        
         CustomHooks.HeroControllerStartAction += HeroControllerOnStart;
     }
 
@@ -120,8 +118,6 @@ internal class PlayerManager {
     /// Deregister the relevant hooks for player-related operations.
     /// </summary>
     public void DeregisterHooks() {
-        _skinManager.DeregisterHooks();
-        
         CustomHooks.HeroControllerStartAction -= HeroControllerOnStart;
     }
 
@@ -311,8 +307,8 @@ internal class PlayerManager {
         // Remove name
         RemoveNameFromLocalPlayer();
 
-        // Reset the skins of all players
-        _skinManager.ResetAll();
+        // Reset the skins of the other players. The local player keeps theirs
+        _skinManager.ResetOthers();
     }
 
     /// <summary>

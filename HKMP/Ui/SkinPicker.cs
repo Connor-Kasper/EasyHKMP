@@ -109,6 +109,11 @@ internal class SkinPicker {
     /// </summary>
     private float _shownPosition;
 
+    /// <summary>
+    /// The place on the wheel around which the previews are made first.
+    /// </summary>
+    private int _previewPosition;
+
     private Row _row;
     private int _slot;
 
@@ -142,9 +147,9 @@ internal class SkinPicker {
     public bool IsOpen { get; private set; }
 
     /// <summary>
-    /// Whether the player can use skins in the current game.
+    /// Whether the player can use skins in the current game. Alone, they always can.
     /// </summary>
-    private bool CanUseSkins => _netClient.IsConnected && _areSkinsAllowed.Invoke();
+    private bool CanUseSkins => !_netClient.IsConnected || _areSkinsAllowed.Invoke();
 
     /// <summary>
     /// The skin in the middle of the wheel, or null for the default skin.
@@ -232,18 +237,28 @@ internal class SkinPicker {
         var time = _sinceCheck;
         _sinceCheck = 0f;
 
-        if (!CanUseSkins || _opening == Opening.Automatic && _skinManager.Skins.Count < 2) {
-            // The rules of the server are only known in the world
-            if (!_netClient.IsConnected || HasControl()) {
-                GiveUp(_netClient.IsConnected ? "The host turned skins off." : "Skins are for games with friends.");
-            }
-
+        // It only opens by itself in a game with friends
+        if (_opening == Opening.Automatic && (!_netClient.IsConnected || _skinManager.Skins.Count < 2)) {
+            GiveUp(null);
             return;
         }
 
         if (!HasControl()) {
             _quietTime = 0f;
             return;
+        }
+
+        // The rules of the server are only known in the world
+        if (!CanUseSkins) {
+            GiveUp("The host turned skins off.");
+            return;
+        }
+
+        if (_opening == Opening.Automatic) {
+            // So they are there when the panel opens
+            FindSkins();
+            _previews.Start();
+            WantPreviews(_position);
         }
 
         var problem = GetProblem();
@@ -272,11 +287,13 @@ internal class SkinPicker {
             UiManager.InternalChatBox.AddMessage(reason);
         }
 
+        _previews.Stop();
+
         _opening = Opening.None;
     }
 
     /// <summary>
-    /// Whether the player is in the world and can move, or sits on a bench.
+    /// Whether the player is in the world and can move, sits on a bench or floats in water.
     /// </summary>
     private static bool HasControl() {
         var gameManager = GameManager.instance;
@@ -287,8 +304,17 @@ internal class SkinPicker {
                UIManager.instance.uiState == UIState.PLAYING &&
                !SceneUtil.IsNonGameplayScene(SceneUtil.GetCurrentSceneName()) &&
                hero.transitionState == HeroTransitionState.WAITING_TO_TRANSITION &&
-               (hero.acceptingInput || PlayerData.instance.GetBool(nameof(PlayerData.atBench))) &&
+               (hero.acceptingInput || PlayerData.instance.GetBool(nameof(PlayerData.atBench)) || IsFloating(hero)) &&
                !IsInTrouble(hero);
+    }
+
+    /// <summary>
+    /// Whether the player floats in deep water. The knight then doesn't accept input, because an FSM moves it instead, and
+    /// the game never sets <see cref="HeroControllerStates.swimming"/>.
+    /// </summary>
+    private static bool IsFloating(HeroController hero) {
+        var waterFsm = hero.gameObject.LocateMyFSM("Surface Water");
+        return waterFsm && waterFsm.ActiveStateName is "Idle" or "Swim Left" or "Swim Right";
     }
 
     /// <summary>
@@ -308,7 +334,7 @@ internal class SkinPicker {
         var isAtBench = PlayerData.instance.GetBool(nameof(PlayerData.atBench));
 
         if (UiManager.InternalChatBox.IsOpen || ChatBox.IsInventoryOpen() || ChatBox.IsGodHomeMenuOpen() ||
-            !isAtBench && !hero.cState.onGround || hero.cState.nailCharging) {
+            !isAtBench && !hero.cState.onGround && !IsFloating(hero) || hero.cState.nailCharging) {
             return "You can't change your skin right now.";
         }
 
@@ -329,8 +355,7 @@ internal class SkinPicker {
         _opening = Opening.None;
         IsOpen = true;
 
-        _skins = new InstalledSkin[] { null }.Concat(_skinManager.Skins).ToList();
-        _position = Mathf.Max(0, _skins.IndexOf(_skinClient.ChosenSkin));
+        FindSkins();
         _shownPosition = _position;
         _row = Row.Wheel;
         _slot = 0;
@@ -342,6 +367,7 @@ internal class SkinPicker {
         TakeControl();
         _input.Start();
         _previews.Start();
+        WantPreviews(_position);
 
         var missingName = _modSettings.Skin != null && _skinClient.ChosenSkin == null ? _modSettings.Skin : null;
         if (missingName != null) {
@@ -357,6 +383,25 @@ internal class SkinPicker {
         ShowRow();
         UpdateWheel(0f);
         _view.SetActive(true);
+    }
+
+    /// <summary>
+    /// Put the skins on the wheel, with the chosen one in the middle.
+    /// </summary>
+    private void FindSkins() {
+        _skins = new InstalledSkin[] { null }.Concat(_skinManager.Skins).ToList();
+        _position = Mathf.Max(0, _skins.IndexOf(_skinClient.ChosenSkin));
+    }
+
+    /// <summary>
+    /// Make the previews of all skins, from the given place of the wheel to both sides.
+    /// </summary>
+    private void WantPreviews(int middle) {
+        _previewPosition = middle;
+        _previews.SetWanted(Enumerable.Range(0, _skins.Count)
+            .Select(i => _skins[GetIndex(middle + (i % 2 == 0 ? -i / 2 : (i + 1) / 2))])
+            .Where(skin => skin != null)
+        );
     }
 
     /// <summary>
@@ -683,11 +728,11 @@ internal class SkinPicker {
         var isRound = count >= MinRoundCount;
         var middle = Mathf.RoundToInt(_shownPosition);
         var frame = _previews.GetFrame();
-        var shownSkins = new List<InstalledSkin>();
+        if (_position != _previewPosition) {
+            WantPreviews(_position);
+        }
 
-        // From the middle to the sides, so those that the player looks at are loaded first
-        foreach (var side in Enumerable.Range(-SkinPickerView.SideCount, 2 * SkinPickerView.SideCount + 1)
-                     .OrderBy(Mathf.Abs)) {
+        for (var side = -SkinPickerView.SideCount; side <= SkinPickerView.SideCount; side++) {
             var position = middle + side;
             var offset = position - _shownPosition;
 
@@ -702,9 +747,6 @@ internal class SkinPicker {
             var skin = _skins[GetIndex(position)];
             var isFailed = false;
             var sheet = skin == null ? _previews.DefaultSheet : _previews.GetSheet(skin, out isFailed);
-            if (skin != null && opacity > 0f) {
-                shownSkins.Add(skin);
-            }
 
             _view.SetKnight(
                 side + SkinPickerView.SideCount,
@@ -716,8 +758,6 @@ internal class SkinPicker {
                 opacity
             );
         }
-
-        _previews.SetShown(shownSkins);
 
         var selectedSkin = SelectedSkin;
         var isSelectedFailed = false;

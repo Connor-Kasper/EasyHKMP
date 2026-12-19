@@ -16,9 +16,15 @@ internal static class SkinArtist {
     private static readonly Paint White = new(255, 255, 255);
 
     /// <summary>
-    /// The thickness in pixels of the black line around the head.
+    /// The thickness in pixels of the black line around the head, which is the same as in the game.
     /// </summary>
-    private const float OutlineWidth = 3f;
+    private const float OutlineWidth = 3.4f;
+
+    /// <summary>
+    /// How far from a removed horn the line around the head is drawn again, in pixels. Over the last few, it changes to the
+    /// line of the game.
+    /// </summary>
+    private const float NewLineSize = 9f, NewLineFade = 4f;
 
     /// <summary>
     /// How far the soft edge of the head goes into its outline, in pixels.
@@ -53,6 +59,11 @@ internal static class SkinArtist {
         // The shadow forms stay black, only their eyes get the color
         if (pose == null && ShadowNames.Any(name => frame.Name.Contains(name))) {
             DrawShadow(frame, design);
+            return;
+        }
+
+        // The flashes in which the knight arrives in a dream are only light
+        if (pose == null && frame.Name.StartsWith("dream_teleport")) {
             return;
         }
 
@@ -199,19 +210,18 @@ internal static class SkinArtist {
         int width = frame.Width, height = frame.Height;
         var toHorn = HeadPose.GetDistance(pose.Horns, width, height, false);
         var toHead = HeadPose.GetDistance(pose.Head, width, height, false);
+        var edge = GetSmoothEdge(pose, toHead, width, height);
         for (var i = 0; i < width * height; i++) {
             var p = i * 4;
 
             // Blurred horns have a wider edge
-            if (pose.Head[i] || toHorn[i] > (pixels[p + 3] < 250 ? 8f : 4.5f) || IsCloak(pixels, p) && toHorn[i] > 1.5f) {
+            var isBlurred = pixels[p + 3] < 250 && (pixels[p] > 40 || edge[i] > OutlineWidth + 1f);
+            if (pose.Head[i] || toHorn[i] > (isBlurred ? 8f : 4.5f) || IsCloak(pixels, p) && toHorn[i] > 1.5f) {
                 continue;
             }
 
-            var line = System.Math.Max(0f, System.Math.Min(1f, OutlineWidth + 0.5f - toHead[i]));
-            if (toHead[i] <= OutlineWidth || toHorn[i] <= 4.5f || pixels[p + 3] < 250) {
-                pixels[p] = pixels[p + 1] = pixels[p + 2] = 0;
-                pixels[p + 3] = (byte) (255 * line);
-            }
+            pixels[p] = pixels[p + 1] = pixels[p + 2] = 0;
+            pixels[p + 3] = (byte) (255 * Limit(OutlineWidth + 0.5f - edge[i]));
         }
 
         // The tips of the horns are only black, and the line at their base goes into the head
@@ -219,9 +229,11 @@ internal static class SkinArtist {
         for (var i = 0; i < width * height; i++) {
             rest[i] = pixels[i * 4 + 3] > 0;
             if (pose.Head[i] && !pose.Eyes[i] && pose.GetUp(i, width) > 0.45f) {
-                Set(pixels, i * 4, White.Scale(pose.Light));
+                Set(pixels, i * 4, White.Scale(pose.Light * Limit(0.5f - edge[i])));
             }
         }
+
+        DrawLine(pixels, pose, toHorn, edge, width, height);
 
         foreach (var part in HeadPose.GetParts(rest, width, height)) {
             if (part.Count < 250 && part.Min(i => toHorn[i]) < 12f && part.All(i => !pose.Head[i] &&
@@ -232,6 +244,73 @@ internal static class SkinArtist {
             }
         }
     }
+
+    /// <summary>
+    /// Draw the line around the head where the horns were. Without this, it has steps that are different in each picture, so
+    /// it flickers while the knight moves.
+    /// </summary>
+    private static void DrawLine(byte[] pixels, HeadPose pose, float[] toHorn, float[] edge, int width, int height) {
+        // The nail and the hands have lines too, which stay as they are
+        var others = Scratch.GetFlags(width * height);
+        for (var i = 0; i < width * height; i++) {
+            others[i] = pixels[i * 4 + 3] > 150 && pixels[i * 4 + 2] > 60 && edge[i] > 1.5f;
+        }
+
+        var toOther = HeadPose.GetDistance(others, width, height, false);
+        for (var i = 0; i < width * height; i++) {
+            var p = i * 4;
+            if (toHorn[i] >= NewLineSize || edge[i] < -2f || edge[i] > OutlineWidth + (toOther[i] > 5f ? 4f : 1f) || pose.Eyes[i] || IsCloak(pixels, p)) {
+                continue;
+            }
+
+            var part = Limit((NewLineSize - toHorn[i]) / NewLineFade);
+            var light = 255f * pose.Light * Limit(0.5f - edge[i]);
+            var opacity = 255f * Limit(OutlineWidth + 0.5f - edge[i]);
+
+            // Transparent pixels have no color that could be mixed
+            var color = pixels[p + 3] == 0 ? light : pixels[p] + (light - pixels[p]) * part;
+            pixels[p] = pixels[p + 1] = pixels[p + 2] = GetByte(color);
+            pixels[p + 3] = GetByte(pixels[p + 3] + (opacity - pixels[p + 3]) * part);
+        }
+    }
+
+    /// <summary>
+    /// Get the distance of each pixel to the edge of the head, which is negative inside. The edge is smooth and between the
+    /// pixels, not along them.
+    /// </summary>
+    private static float[] GetSmoothEdge(HeadPose pose, float[] toHead, int width, int height) {
+        var size = width * height;
+        var depth = HeadPose.GetDistance(pose.Head, width, height, true);
+        var edge = Scratch.GetNumbers(size);
+        for (var i = 0; i < size; i++) {
+            edge[i] = pose.Head[i] ? 0.5f - depth[i] : toHead[i] - 0.5f;
+        }
+
+        // The average of the pixels around each one, first in the rows and then in the columns
+        const int radius = 2;
+        var other = Scratch.GetNumbers(size);
+        for (var pass = 0; pass < 2; pass++) {
+            Smooth(edge, other, 1, width);
+            Smooth(other, edge, width, height);
+        }
+
+        return edge;
+
+        void Smooth(float[] from, float[] to, int step, int length) {
+            for (var i = 0; i < size; i++) {
+                var position = i / step % length;
+                var sum = 0f;
+                for (var offset = -radius; offset <= radius; offset++) {
+                    var otherPosition = System.Math.Max(0, System.Math.Min(length - 1, position + offset));
+                    sum += from[i + (otherPosition - position) * step];
+                }
+
+                to[i] = sum / (2 * radius + 1);
+            }
+        }
+    }
+
+    private static float Limit(float value) => System.Math.Max(0f, System.Math.Min(1f, value));
 
     /// <summary>
     /// Change the colors of the head, the horns and the eyes.

@@ -15,6 +15,7 @@ namespace Hkmp.Game.Client.Skin;
 
 /// <summary>
 /// Tells the server which skin the player chose, gives it the files if someone needs them, and gets the skins of others.
+/// Without a server, the player just wears the skin that they chose.
 /// </summary>
 internal class SkinClient {
     /// <summary>
@@ -114,9 +115,9 @@ internal class SkinClient {
     private string _knownHash;
 
     /// <summary>
-    /// When to tell the server about a newly chosen skin, or null if there is none.
+    /// When to use a newly chosen skin, or null if there is none.
     /// </summary>
-    private long? _sendTime;
+    private long? _useTime;
 
     /// <summary>
     /// When the server was last asked for pieces.
@@ -139,7 +140,7 @@ internal class SkinClient {
     public InstalledSkin ChosenSkin => _skinManager.Skins.FirstOrDefault(skin => skin.Name == _modSettings.Skin);
 
     /// <summary>
-    /// Whether the player is in a game with skins.
+    /// Whether the player is in a multiplayer game with skins.
     /// </summary>
     private bool IsActive => _netClient.IsConnected && _areSkinsAllowed.Invoke();
 
@@ -163,8 +164,10 @@ internal class SkinClient {
     public void Initialize() {
         _skinManager.MissingEvent += OnMissing;
         _skinManager.HashedEvent += SendHash;
-        _skinManager.ReloadedEvent += SendChosenSkin;
+        _skinManager.ReloadedEvent += UseChosenSkin;
         MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
+
+        UseChosenSkin();
     }
 
     /// <summary>
@@ -178,18 +181,24 @@ internal class SkinClient {
             _skinManager.Preload(skin.Files);
         }
 
-        _sendTime = _stopwatch.ElapsedMilliseconds + delay;
+        _useTime = _stopwatch.ElapsedMilliseconds + delay;
     }
 
     /// <summary>
-    /// Tell the server which skin the player chose, if it has another one.
+    /// Let the player wear the skin that they chose. In a multiplayer game, the server is told about it if it has another
+    /// one, and then decides about it.
     /// </summary>
-    public void SendChosenSkin() {
+    public void UseChosenSkin() {
         var skin = ChosenSkin;
         var id = skin?.Id ?? 0;
 
+        if (!IsActive) {
+            _skinManager.UpdateLocalPlayerSkin(_netClient.IsConnected ? (byte) 0 : id);
+            return;
+        }
+
         // If the hash is not known yet, it is sent later
-        if (IsActive && (id != _knownId || skin?.Hash != null && skin.Hash != _knownHash)) {
+        if (id != _knownId || skin?.Hash != null && skin.Hash != _knownHash) {
             _netClient.UpdateManager.AddPlayerSettingUpdate(skinId: id, skinHash: skin?.Hash);
         }
     }
@@ -360,9 +369,9 @@ internal class SkinClient {
     private void OnUpdate() {
         var time = _stopwatch.ElapsedMilliseconds;
 
-        if (time >= _sendTime) {
-            _sendTime = null;
-            SendChosenSkin();
+        if (time >= _useTime) {
+            _useTime = null;
+            UseChosenSkin();
         }
 
         if (_readHash != null && time - _lastUploadTime > KeepTime) {

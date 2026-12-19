@@ -99,7 +99,7 @@ internal class SkinMenu {
                         RefreshSetting = (s, _) => s.optionList.SetOptionTo(GetIndex()),
                         CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(returnMenu),
                         Description = new DescriptionInfo {
-                            Text = "Friends see it too, also if they don't have it"
+                            Text = "Works alone too, and friends see it without having it"
                         }
                     },
                     out _skinOption
@@ -108,7 +108,7 @@ internal class SkinMenu {
                 AddButton(
                     "OpenSkinPicker",
                     "Open Skin Picker",
-                    "Shows your skins on the knight, in a game with friends",
+                    "Shows your skins on the knight, while you are in a world",
                     OpenSkinPicker
                 );
                 c.AddHorizontalOption(

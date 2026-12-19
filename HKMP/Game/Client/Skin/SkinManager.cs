@@ -79,6 +79,16 @@ internal class SkinManager {
     private tk2dSpriteDefinition[] _knightSprites, _sprintSprites;
 
     /// <summary>
+    /// Whether the local player got a skin since they last had the default one.
+    /// </summary>
+    private bool _isLocalChanged;
+
+    /// <summary>
+    /// The skin of the local player while they arrive in a dream.
+    /// </summary>
+    private readonly ArrivalSkin _arrivalSkin = new();
+
+    /// <summary>
     /// Whether the hashes of the skins in the Skins folder are still being calculated.
     /// </summary>
     private bool _isHashing;
@@ -129,26 +139,16 @@ internal class SkinManager {
     public event Action<string> MissingEvent;
 
     /// <summary>
-    /// Initialize the skin manager by finding all the skins.
+    /// Initialize the skin manager by finding all the skins and registering hooks. These stay, because the local player can
+    /// wear a skin without being in a multiplayer game.
     /// </summary>
     public void Initialize() {
         FindSkins();
-    }
 
-    /// <summary>
-    /// Register hooks for skin-related operations.
-    /// </summary>
-    public void RegisterHooks() {
         // Only when the local player object is created can we retrieve the default materials from it,
         // so we register this on HeroController Start
         CustomHooks.HeroControllerStartAction += HeroControllerOnStart;
-    }
-
-    /// <summary>
-    /// Deregister hooks for skin-related operations.
-    /// </summary>
-    public void DeregisterHooks() {
-        CustomHooks.HeroControllerStartAction -= HeroControllerOnStart;
+        _arrivalSkin.RegisterHooks();
     }
 
     /// <summary>
@@ -339,6 +339,13 @@ internal class SkinManager {
     /// </summary>
     public void ResetAll() {
         LocalSkin = null;
+        ResetOthers();
+    }
+
+    /// <summary>
+    /// Reset all other players to the default skin.
+    /// </summary>
+    public void ResetOthers() {
         foreach (var playerObject in _playerHashes.Keys.ToList()) {
             _playerHashes[playerObject] = null;
         }
@@ -421,13 +428,24 @@ internal class SkinManager {
     /// Apply the skin of the local player.
     /// </summary>
     private void ApplyLocal() {
+        _arrivalSkin.SetSkin(LocalSkin?.Files);
+
         // There is none in the main menu. The skin is applied when they enter the world
         if (HeroController.instance == null) {
             return;
         }
 
         StoreDefaultPlayerSkin();
-        Apply(HeroController.instance.gameObject, LocalSkin == null ? null : Load(LocalSkin.Files));
+
+        // Another mod can have changed the knight of a player who doesn't use our skins
+        var playerObject = HeroController.instance.gameObject;
+        if (LocalSkin == null && !_isLocalChanged) {
+            _shownSkins[playerObject] = null;
+            return;
+        }
+
+        _isLocalChanged = LocalSkin != null;
+        Apply(playerObject, LocalSkin == null ? null : Load(LocalSkin.Files));
     }
 
     /// <summary>

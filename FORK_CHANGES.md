@@ -25,7 +25,9 @@ Changes made in December 2026:
   opened and read again from the menu. Zip files in it are unpacked. A skin that is too large to be sent is shown to
   players who have the same files.
 - Twelve built-in characters and six cloak colors. Each player's computer draws them onto the textures of its own game, for
-  all animations, so nothing has to be sent for them and no textures of the game are distributed.
+  all animations, so nothing has to be sent for them and no textures of the game are distributed. This includes the knight
+  that arrives in dreams and pantheons, which is another object in the game.
+- Skins also work without a multiplayer game.
 - A skin picker with previews and four presets opens when a player joins a game, or from the menu. It
   closes at once when the player is hurt or leaves the room, because the game goes on in the meantime.
 - An installer that also installs the Modding API and backs up saves.

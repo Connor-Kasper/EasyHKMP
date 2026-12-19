@@ -33,6 +33,12 @@ internal static class SkinLoader {
     private const string SprintTextureFileName = "Sprint.png";
 
     /// <summary>
+    /// The name of the texture file for the knight that arrives in a dream. Only the player with the skin sees it, so it is
+    /// not sent to others.
+    /// </summary>
+    private const string ArrivalTextureFileName = "DreamArrival.png";
+
+    /// <summary>
     /// The name of the file that contains the ID for a skin.
     /// </summary>
     private const string IdFileName = "id.txt";
@@ -174,11 +180,13 @@ internal static class SkinLoader {
                 Directory.CreateDirectory(skinFolder);
                 Extract(knight.Entry, Path.Combine(skinFolder, KnightTextureFileName));
 
-                var sprint = images
-                    .FirstOrDefault(image => image.Folder == knight.Folder && IsNamed(image.Name, SprintTextureFileName))
-                    .Entry;
-                if (sprint != null) {
-                    Extract(sprint, Path.Combine(skinFolder, SprintTextureFileName));
+                foreach (var name in new[] { SprintTextureFileName, ArrivalTextureFileName }) {
+                    var entry = images
+                        .FirstOrDefault(image => image.Folder == knight.Folder && IsNamed(image.Name, name))
+                        .Entry;
+                    if (entry != null) {
+                        Extract(entry, Path.Combine(skinFolder, name));
+                    }
                 }
             }
 
@@ -263,6 +271,14 @@ internal static class SkinLoader {
         files = knightPath == null ? null : new SkinFiles(knightPath, FindFile(path, SprintTextureFileName));
         return files != null;
     }
+
+    /// <summary>
+    /// Find the texture for the knight that arrives in a dream.
+    /// </summary>
+    /// <param name="files">The files of a skin that is not built in.</param>
+    /// <returns>The full path, or null if the skin has none.</returns>
+    public static string FindArrivalTexture(SkinFiles files) =>
+        FindFile(Path.GetDirectoryName(files.KnightPath)!, ArrivalTextureFileName);
 
     /// <summary>
     /// Find a file in a folder, also if the case of its name is different.

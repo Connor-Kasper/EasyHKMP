@@ -142,7 +142,7 @@ The client settings contain the following entries:
 - **Team Selection**: Allows the player to change their current team.
   This setting can only be changed when it is enabled server-side.
 - **Skins**: Opens a page for choosing and adding skins, see [Skins](#skins).
-  This only has effect if skins are enabled on the server.
+  In a multiplayer game, this only has effect if skins are enabled on the server.
 - **Display ping**: Whether a ping display is enabled in the top-left side of the in-game screen.
   This will display the current RTT (round trip time) of the client-server connection.
 
@@ -166,7 +166,7 @@ All names for the settings are case insensitive, but are written in case for cla
   Teams can be selected from the client settings menu.
   - Aliases: `teams`
 - `AllowSkins`: Whether player skins are allowed.
-  If disabled, players will not be able to use a skin locally, nor will it be transmitted to other players.
+  If disabled, players will not be able to use a skin on the server, nor will it be transmitted to other players.
   - Aliases: `skins`
 - `AllowParries`: Whether Nail slashes and Nail Arts can be parried. Only applicable when `IsPvpEnabled` is true.
   - Aliases: `parries`
@@ -194,13 +194,14 @@ Following is a list of the setting names for these along with their aliases in t
 Skins can be installed by dropping a folder into the skins directory (`<steam>/Hollow Knight/hollow_knight_Data/Managed/Mods/HKMP/Skins`).
 If this directory structure is not present yet, it should be generated once you have launched the game at least once with HKMP installed.
 This folder can be named anything, but the files should be texture sheets that Hollow Knight also normally uses.
-The folder needs at least a `Knight.png`, and can also have a `Sprint.png`. Skins that are one folder deeper are found too.
+The folder needs at least a `Knight.png`, and can also have a `Sprint.png`, and a `DreamArrival.png` for the moment in which you arrive in a dream or a pantheon. Only you see that one. Skins that are one folder deeper are found too.
 You can also drop a zip file with a skin in there, it is unpacked when the game starts or when you press `Reload Skins`.
 
 The menu of the mod has a page for this under `Your Settings`, `Skins`. It opens the folder, reads it again after you added skins, and lets you choose a skin by name.
 The choice is used in every game from then on.
 
-The skin picker opens when you enter a multiplayer world. It shows twelve built-in characters, six cloak colors and your own skins, and has four slots for presets.
+Skins also work when you play alone: open the skin picker from the pause menu, or choose a skin on that page.
+The skin picker opens by itself when you enter a multiplayer world. It shows twelve built-in characters, six cloak colors and your own skins, and has four slots for presets.
 It can be turned off in the picker itself or on the same page, which can also open it later. It doesn't open near enemies or in a pantheon.
 
 Other players see your skin even if they don't have it: they receive it through the host while you play, which can take a few minutes for large skins.

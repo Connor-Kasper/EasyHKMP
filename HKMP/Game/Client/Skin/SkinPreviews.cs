@@ -11,8 +11,9 @@ using Object = UnityEngine.Object;
 namespace Hkmp.Game.Client.Skin;
 
 /// <summary>
-/// Small images of the knight who stands in a skin. The texture of a skin is large, so only one is loaded at a time, the
-/// frames of the animation are copied out of it, and it is unloaded again.
+/// Small images of the knight who stands in a skin. They are made for all skins, so the player can go through them quickly.
+/// The texture of a skin in the Skins folder is large, so only one is loaded at a time, the frames of the animation are
+/// copied out of it, and it is unloaded again.
 /// </summary>
 internal class SkinPreviews {
     /// <summary>
@@ -21,9 +22,19 @@ internal class SkinPreviews {
     private const int FrameHeight = 256;
 
     /// <summary>
-    /// The number of previews that are kept. Those that were not shown for the longest time are removed.
+    /// The number of previews that are kept. With more skins, those that are the farthest away are removed.
     /// </summary>
-    private const int MaxPreviews = 12;
+    private const int MaxPreviews = 60;
+
+    /// <summary>
+    /// The time in seconds for which the previews are kept after they were shown.
+    /// </summary>
+    private const float KeepTime = 300f;
+
+    /// <summary>
+    /// The number of previews that are made at the same time. The game needs the other processors.
+    /// </summary>
+    private static readonly int MaxLoading = Mathf.Clamp(SystemInfo.processorCount - 2, 1, 3);
 
     /// <summary>
     /// The skin manager instance.
@@ -33,12 +44,17 @@ internal class SkinPreviews {
     /// <summary>
     /// The previews by the files of the skins. The sheet is null if the texture of the skin can't be loaded.
     /// </summary>
-    private readonly Dictionary<SkinFiles, Preview> _previews = new();
+    private readonly Dictionary<SkinFiles, Texture> _previews = new();
 
     /// <summary>
-    /// The skins that are shown, with the most important one first.
+    /// The skins whose previews are being made.
     /// </summary>
-    private List<SkinFiles> _shownSkins = [];
+    private readonly List<SkinFiles> _loadingSkins = [];
+
+    /// <summary>
+    /// The skins that need a preview, with the most important one first.
+    /// </summary>
+    private List<SkinFiles> _wantedSkins = [];
 
     /// <summary>
     /// The frames of the animation, or null if they are not known yet.
@@ -66,9 +82,14 @@ internal class SkinPreviews {
     private Material _material;
 
     /// <summary>
-    /// Whether a texture is being loaded.
+    /// How often the previews were started or stopped, to notice whether that happened in the meantime.
     /// </summary>
-    private bool _isLoading;
+    private int _useCount;
+
+    /// <summary>
+    /// How often all previews were removed, for the same reason.
+    /// </summary>
+    private int _clearCount;
 
     /// <summary>
     /// The width of a preview as part of its height.
@@ -81,18 +102,34 @@ internal class SkinPreviews {
     public Texture DefaultSheet { get; private set; }
 
     /// <summary>
-    /// The same preview in the size of the texture, on which the built-in skins are drawn.
+    /// The pixels of the same preview in the size of the texture, on which the built-in skins are drawn. Null if it is not
+    /// available.
     /// </summary>
-    private RenderTexture _originalSheet;
+    private byte[] _originalPixels;
+
+    /// <summary>
+    /// The width of that preview.
+    /// </summary>
+    private int _originalWidth;
 
     public SkinPreviews(SkinManager skinManager) {
         _skinManager = skinManager;
+
+        // The files can be different now
+        _skinManager.ReloadedEvent += Clear;
     }
 
     /// <summary>
     /// Start to show previews, for which the player needs to be in the world.
     /// </summary>
     public void Start() {
+        _useCount++;
+
+        // The system can throw away textures that were drawn
+        if (IsLost(DefaultSheet) || _previews.Values.Any(IsLost)) {
+            Clear();
+        }
+
         if (_frames == null) {
             FindFrames();
         }
@@ -104,44 +141,70 @@ internal class SkinPreviews {
             var frame = _frames[0];
             var size = Vector2.Scale(frame.uvs[2] - frame.uvs[0], new Vector2(texture.width, texture.height)).magnitude;
             var pixelsPerUnit = size / Vector3.Distance(frame.positions[2], frame.positions[0]);
-            _originalSheet = CreateSheet(texture, Mathf.CeilToInt(_bounds.size.y * pixelsPerUnit));
+            SetOriginal(CreateSheet(texture, Mathf.CeilToInt(_bounds.size.y * pixelsPerUnit)));
+        }
+    }
+
+    /// <summary>
+    /// Read the pixels of the normal knight, on which the built-in skins are drawn.
+    /// </summary>
+    /// <param name="sheet">The image of the knight, which is destroyed.</param>
+    private void SetOriginal(RenderTexture sheet) {
+        var texture = new Texture2D(sheet.width, sheet.height, TextureFormat.RGBA32, false);
+        var activeTexture = RenderTexture.active;
+        RenderTexture.active = sheet;
+        texture.ReadPixels(new Rect(0f, 0f, sheet.width, sheet.height), 0, 0, false);
+        RenderTexture.active = activeTexture;
+
+        _originalPixels = texture.GetRawTextureData();
+        _originalWidth = sheet.width;
+        Object.Destroy(texture);
+        Object.Destroy(sheet);
+    }
+
+    private static bool IsLost(Texture texture) => texture is RenderTexture sheet && sheet && !sheet.IsCreated();
+
+    /// <summary>
+    /// Stop to make previews. Those that exist are kept for a while, so they are there at once the next time.
+    /// </summary>
+    public void Stop() {
+        _useCount++;
+        _wantedSkins = [];
+        MonoBehaviourUtil.Instance.StartCoroutine(ClearLater());
+    }
+
+    private IEnumerator ClearLater() {
+        var useCount = _useCount;
+        yield return new WaitForSecondsRealtime(KeepTime);
+        if (useCount == _useCount) {
+            Clear();
         }
     }
 
     /// <summary>
     /// Free the memory of all previews.
     /// </summary>
-    public void Stop() {
-        _shownSkins = [];
+    private void Clear() {
+        _clearCount++;
+        _wantedSkins = [];
 
-        foreach (var preview in _previews.Values) {
-            Object.Destroy(preview.Sheet);
+        foreach (var sheet in _previews.Values) {
+            Object.Destroy(sheet);
         }
 
         _previews.Clear();
         Object.Destroy(DefaultSheet);
         DefaultSheet = null;
-        Object.Destroy(_originalSheet);
-        _originalSheet = null;
+        _originalPixels = null;
     }
 
     /// <summary>
-    /// Set which skins are shown now, so their previews are made.
+    /// Set which skins need previews, so those that are missing are made.
     /// </summary>
     /// <param name="skins">The skins, with the most important one first.</param>
-    public void SetShown(IEnumerable<InstalledSkin> skins) {
-        _shownSkins = skins.Select(skin => skin.Files).ToList();
-
-        foreach (var files in _shownSkins) {
-            if (_previews.TryGetValue(files, out var preview)) {
-                preview.LastUse = Time.realtimeSinceStartup;
-            }
-        }
-
-        if (!_isLoading && _frames != null && GetNext() != null) {
-            _isLoading = true;
-            MonoBehaviourUtil.Instance.StartCoroutine(LoadPreviews());
-        }
+    public void SetWanted(IEnumerable<InstalledSkin> skins) {
+        _wantedSkins = skins.Select(skin => skin.Files).Take(MaxPreviews).ToList();
+        LoadNext();
     }
 
     /// <summary>
@@ -151,9 +214,8 @@ internal class SkinPreviews {
     /// <param name="isFailed">Whether the skin can't be shown.</param>
     /// <returns>The texture, or null if it is not available yet.</returns>
     public Texture GetSheet(InstalledSkin skin, out bool isFailed) {
-        var isKnown = _previews.TryGetValue(skin.Files, out var preview);
-        isFailed = isKnown && !preview.Sheet;
-        return isKnown && preview.Sheet ? preview.Sheet : null;
+        isFailed = _previews.TryGetValue(skin.Files, out var sheet) && !sheet;
+        return sheet ? sheet : null;
     }
 
     /// <summary>
@@ -169,33 +231,37 @@ internal class SkinPreviews {
     }
 
     /// <summary>
-    /// Get the first shown skin without a preview.
+    /// Get the first skin whose preview can be started now.
     /// </summary>
-    private SkinFiles GetNext() => _shownSkins.FirstOrDefault(files => !_previews.ContainsKey(files));
+    private SkinFiles GetNext() => _wantedSkins.FirstOrDefault(files =>
+        !_previews.ContainsKey(files) && !_loadingSkins.Contains(files) &&
+        (files.IsBuiltIn || _loadingSkins.All(other => other.IsBuiltIn))
+    );
 
     /// <summary>
-    /// Make the previews of the shown skins one after the other.
+    /// Start to make the next previews, if there are not enough already.
     /// </summary>
-    private IEnumerator LoadPreviews() {
-        while (GetNext() is { } files) {
-            if (files.IsBuiltIn) {
-                Texture2D sheet = null;
-                if (_originalSheet) {
-                    yield return BuiltInSkins.Create(_originalSheet, _frames.Length, files, texture => sheet = texture);
-                }
+    private void LoadNext() {
+        while (_frames != null && _loadingSkins.Count < MaxLoading && GetNext() is { } files) {
+            _loadingSkins.Add(files);
+            MonoBehaviourUtil.Instance.StartCoroutine(LoadPreview(files));
+        }
+    }
 
-                // It can be closed in the meantime
-                if (_shownSkins.Count > 0 && !_previews.ContainsKey(files)) {
-                    _previews[files] = new Preview { Sheet = sheet, LastUse = Time.realtimeSinceStartup };
-                    RemoveOld();
-                } else {
-                    Object.Destroy(sheet);
-                }
+    /// <summary>
+    /// Make the preview of a skin.
+    /// </summary>
+    private IEnumerator LoadPreview(SkinFiles files) {
+        var clearCount = _clearCount;
+        Texture sheet = null;
 
-                yield return null;
-                continue;
+        if (files.IsBuiltIn) {
+            if (_originalPixels != null) {
+                yield return BuiltInSkins.Create(
+                    _originalPixels, _originalWidth, _frames.Length, files, texture => sheet = texture
+                );
             }
-
+        } else {
             // Use the texture that a player wears, if there is one
             var texture = _skinManager.GetLoadedKnightTexture(files);
             Texture2D ownTexture = null;
@@ -205,39 +271,41 @@ internal class SkinPreviews {
                 texture = ownTexture;
             }
 
-            // It can be closed in the meantime
-            if (_shownSkins.Count > 0 && !_previews.ContainsKey(files)) {
-                _previews[files] = new Preview {
-                    Sheet = texture ? CreateSheet(texture, FrameHeight) : null,
-                    LastUse = Time.realtimeSinceStartup
-                };
-                RemoveOld();
-
-                // The player looks at this one, so they can choose it next
-                if (ownTexture && _shownSkins[0] == files && _skinManager.Preload(files, ownTexture)) {
-                    ownTexture = null;
-                }
+            if (texture) {
+                sheet = CreateSheet(texture, FrameHeight);
             }
 
-            Object.Destroy(ownTexture);
-            yield return null;
+            // If the player looks at this one, they can choose it next
+            if (!ownTexture || _wantedSkins.FirstOrDefault() != files || !_skinManager.Preload(files, ownTexture)) {
+                Object.Destroy(ownTexture);
+            }
         }
 
-        _isLoading = false;
+        // Everything can be removed in the meantime
+        if (clearCount == _clearCount) {
+            _previews[files] = sheet;
+            RemoveOld();
+        } else {
+            Object.Destroy(sheet);
+        }
+
+        yield return null;
+
+        _loadingSkins.Remove(files);
+        LoadNext();
     }
 
     /// <summary>
-    /// Free the memory of previews that were not shown for a long time.
+    /// Free the memory of previews if there are too many.
     /// </summary>
     private void RemoveOld() {
-        foreach (var pair in _previews
-                     .Where(pair => !_shownSkins.Contains(pair.Key))
-                     .OrderByDescending(pair => pair.Value.LastUse)
-                     .Skip(MaxPreviews - _shownSkins.Count)
-                     .ToList()
-                ) {
-            Object.Destroy(pair.Value.Sheet);
-            _previews.Remove(pair.Key);
+        if (_previews.Count <= MaxPreviews) {
+            return;
+        }
+
+        foreach (var files in _previews.Keys.Where(files => !_wantedSkins.Contains(files)).ToList()) {
+            Object.Destroy(_previews[files]);
+            _previews.Remove(files);
         }
     }
 
@@ -297,20 +365,5 @@ internal class SkinPreviews {
         _material.mainTexture = null;
 
         return sheet;
-    }
-
-    /// <summary>
-    /// The preview of one skin.
-    /// </summary>
-    private class Preview {
-        /// <summary>
-        /// The frames next to each other, or null if the skin can't be shown.
-        /// </summary>
-        public Texture Sheet { get; set; }
-
-        /// <summary>
-        /// The time at which it was shown last.
-        /// </summary>
-        public float LastUse { get; set; }
     }
 }

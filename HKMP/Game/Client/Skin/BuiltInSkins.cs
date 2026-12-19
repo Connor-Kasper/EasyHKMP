@@ -50,20 +50,17 @@ internal static class BuiltInSkins {
     /// <summary>
     /// Make a small image of a skin. Most of the work is done on another thread.
     /// </summary>
-    /// <param name="image">The image of the normal knight, with frames of the same size next to each other.</param>
+    /// <param name="original">The pixels of the image of the normal knight, with frames of the same size next to each other.
+    /// </param>
+    /// <param name="imageWidth">The width of that image.</param>
     /// <param name="frameCount">The number of frames.</param>
     /// <param name="files">The skin.</param>
     /// <param name="onCreated">Called with the image.</param>
-    public static IEnumerator Create(RenderTexture image, int frameCount, SkinFiles files, Action<Texture2D> onCreated) {
-        var result = new Texture2D(image.width, image.height, TextureFormat.RGBA32, false);
-        var activeTexture = RenderTexture.active;
-        RenderTexture.active = image;
-        result.ReadPixels(new Rect(0f, 0f, image.width, image.height), 0, 0, false);
-        RenderTexture.active = activeTexture;
-
-        var pixels = result.GetRawTextureData();
-        // These can only be read on this thread
-        int imageWidth = image.width, imageHeight = image.height;
+    public static IEnumerator Create(
+        byte[] original, int imageWidth, int frameCount, SkinFiles files, Action<Texture2D> onCreated
+    ) {
+        var pixels = (byte[]) original.Clone();
+        var imageHeight = pixels.Length / 4 / imageWidth;
         var width = imageWidth / frameCount;
         var task = Task.Run(() => {
             for (var i = 0; i < (files.Design == null ? 1 : frameCount); i++) {
@@ -79,6 +76,7 @@ internal static class BuiltInSkins {
             Logger.Error($"Could not draw the preview of a built-in skin:\n{task.Exception}");
         }
 
+        var result = new Texture2D(imageWidth, imageHeight, TextureFormat.RGBA32, false);
         result.LoadRawTextureData(pixels);
         result.Apply(false, true);
         onCreated.Invoke(result);
