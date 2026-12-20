@@ -128,7 +128,7 @@ internal class SkinPickerView : Component.Component {
     /// <summary>
     /// Add something to show as a child of an object. The positions are counted from the bottom left.
     /// </summary>
-    private static T AddGraphic<T>(GameObject parent, Rect rect) where T : Graphic {
+    public static T AddGraphic<T>(GameObject parent, Rect rect) where T : Graphic {
         var child = new GameObject(typeof(T).Name);
         var transform = child.AddComponent<RectTransform>();
         transform.SetParent(parent.transform, false);
@@ -144,7 +144,7 @@ internal class SkinPickerView : Component.Component {
     /// <summary>
     /// Add a text that gets smaller if it does not fit.
     /// </summary>
-    private static Text AddText(GameObject parent, Rect rect, int fontSize) {
+    public static Text AddText(GameObject parent, Rect rect, int fontSize) {
         var text = AddGraphic<Text>(parent, rect);
         text.font = UiFonts.UIFontRegular;
         text.fontSize = fontSize;

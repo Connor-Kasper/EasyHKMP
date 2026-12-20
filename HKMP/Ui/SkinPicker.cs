@@ -69,6 +69,8 @@ internal class SkinPicker {
     /// </summary>
     private const float MaxReleaseTime = 0.5f;
 
+    private const string SkinsOffText = "The host turned skins off.";
+
     private readonly NetClient _netClient;
     private readonly SkinManager _skinManager;
     private readonly SkinClient _skinClient;
@@ -93,6 +95,17 @@ internal class SkinPicker {
     private readonly MenuInput _input = new();
     private readonly ComponentGroup _group;
     private readonly SkinPickerView _view;
+
+    /// <summary>
+    /// The button that opens the panel from the pause menu, and whether it is visible.
+    /// </summary>
+    private readonly SkinButton _button;
+    private bool _isButtonShown;
+
+    /// <summary>
+    /// The skin whose preview was requested for the button, or null for the default skin.
+    /// </summary>
+    private InstalledSkin _buttonSkin;
 
     /// <summary>
     /// The skins on the wheel. The first one is null, which is the default skin.
@@ -177,6 +190,9 @@ internal class SkinPicker {
         _group = new ComponentGroup(parent: parentGroup);
         _view = new SkinPickerView(_group);
 
+        _button = new SkinButton(new ComponentGroup(), OnButtonPressed);
+        _button.SetActive(false);
+
         // The file with the settings can be changed by hand
         var presets = _modSettings.SkinPresets ?? [];
         Array.Resize(ref presets, PresetCount);
@@ -199,6 +215,65 @@ internal class SkinPicker {
     }
 
     /// <summary>
+    /// Continue the game and open the panel.
+    /// </summary>
+    public void OpenFromPauseMenu() {
+        if (UIManager.instance.uiState != UIState.PAUSED) {
+            return;
+        }
+
+        UIManager.instance.TogglePauseGame();
+        Open();
+    }
+
+    /// <summary>
+    /// Open the panel, or stay in the pause menu and show why that is not possible.
+    /// </summary>
+    private void OnButtonPressed() {
+        var problem = CanUseSkins ? GetLastingProblem() : SkinsOffText;
+        if (problem == null) {
+            OpenFromPauseMenu();
+        } else {
+            _button.SetProblem(problem);
+        }
+    }
+
+    /// <summary>
+    /// Show the skin of the player in the pause menu, but not over the menus that open from it.
+    /// </summary>
+    private void UpdateButton() {
+        var uiManager = UIManager.instance;
+        var isShown = uiManager && uiManager.uiState == UIState.PAUSED &&
+                      uiManager.menuState == MainMenuState.PAUSE_MENU && HeroController.instance;
+        var skin = isShown && CanUseSkins ? _skinClient.ChosenSkin : null;
+
+        if (isShown != _isButtonShown) {
+            _isButtonShown = isShown;
+            _button.SetActive(isShown);
+
+            if (isShown) {
+                _previews.Start();
+                _buttonSkin = null;
+            } else {
+                _previews.Stop();
+            }
+        }
+
+        if (!isShown) {
+            return;
+        }
+
+        if (skin != _buttonSkin) {
+            _buttonSkin = skin;
+            _previews.SetWanted(skin == null ? [] : [skin]);
+        }
+
+        var isFailed = false;
+        var sheet = skin == null ? _previews.DefaultSheet : _previews.GetSheet(skin, out isFailed);
+        _button.SetKnight(isFailed ? _previews.DefaultSheet : sheet, _previews.GetFrame(), _previews.AspectRatio);
+    }
+
+    /// <summary>
     /// Open the panel as soon as it is possible.
     /// </summary>
     private void StartOpening(Opening opening) {
@@ -209,6 +284,8 @@ internal class SkinPicker {
     }
 
     private void OnUpdate() {
+        UpdateButton();
+
         if (_releaseTime != null && (Time.unscaledTime >= _releaseTime || !_input.IsButtonHeld())) {
             ReturnControl();
         }
@@ -250,7 +327,7 @@ internal class SkinPicker {
 
         // The rules of the server are only known in the world
         if (!CanUseSkins) {
-            GiveUp("The host turned skins off.");
+            GiveUp(SkinsOffText);
             return;
         }
 
@@ -338,11 +415,19 @@ internal class SkinPicker {
             return "You can't change your skin right now.";
         }
 
+        return GetLastingProblem();
+    }
+
+    /// <summary>
+    /// Get the reason for which the panel can't open where the player is.
+    /// </summary>
+    /// <returns>The text for the player, or null if it can open.</returns>
+    private static string GetLastingProblem() {
         if (BossSequenceController.IsInSequence) {
             return "You can't change your skin in a pantheon.";
         }
 
-        var position = hero.transform.position;
+        var position = HeroController.instance.transform.position;
         var isEnemyNear = Object.FindObjectsOfType<HealthManager>().Any(enemy => {
             var distance = enemy.transform.position - position;
             return enemy.hp > 0 && !enemy.isDead &&
@@ -623,7 +708,7 @@ internal class SkinPicker {
         _modSettings.OpenSkinPicker = !_modSettings.OpenSkinPicker;
         _view.SetOption(_modSettings.OpenSkinPicker);
         _view.SetMessage(
-            _modSettings.OpenSkinPicker ? null : "You can open it in the mod menu: Your Settings, Skins.", false
+            _modSettings.OpenSkinPicker ? null : "You can open it from the pause menu.", false
         );
     }
 

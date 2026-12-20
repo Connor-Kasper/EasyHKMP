@@ -64,6 +64,7 @@ Changes made in December 2026:
 - Some items that were not saved per player in the host's world are saved now, such as the tram pass.
 - The health of other players is shown above their heads and in a list, with the masks of the game's own health bar. Each player chooses where, and the host can turn it
   off for everyone.
+- The pause menu shows the own skin in the top right corner. Clicking it opens the skin picker.
 - Emotes, on a wheel that is open while a key or controller button is held. The host can turn them off.
   The knight acts them out until the player moves or is hurt.
 - Fixed: a player who left in the first room of the game, before its opening credits were shown, could not move after

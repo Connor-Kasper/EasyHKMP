@@ -7,7 +7,6 @@ using Hkmp.Game.Settings;
 using Hkmp.Ui;
 using Modding.Menu;
 using Modding.Menu.Config;
-using GlobalEnums;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -109,7 +108,7 @@ internal class SkinMenu {
                     "OpenSkinPicker",
                     "Open Skin Picker",
                     "Shows your skins on the knight, while you are in a world",
-                    OpenSkinPicker
+                    _skinPicker.OpenFromPauseMenu
                 );
                 c.AddHorizontalOption(
                     "OpenSkinPickerOption",
@@ -167,18 +166,6 @@ internal class SkinMenu {
     public void Open() {
         Update();
         UIManager.instance.UIGoToDynamicMenu(_menu);
-    }
-
-    /// <summary>
-    /// Continue the game and open the skin picker.
-    /// </summary>
-    private void OpenSkinPicker() {
-        if (UIManager.instance.uiState != UIState.PAUSED) {
-            return;
-        }
-
-        UIManager.instance.TogglePauseGame();
-        _skinPicker.Open();
     }
 
     /// <summary>
