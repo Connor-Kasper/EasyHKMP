@@ -39,13 +39,22 @@ internal class SkinManager {
     private static readonly string[] CommonClips = [
         "Idle", "Run", "Airborne", "Land", "Turn", "Dash", "Slash", "SlashAlt", "UpSlash", "DownSlash", "Double Jump",
         "Wall Slide", "Walljump", "Shadow Dash", "Recoil", "Stun", "Focus", "Sprint", "Fireball Antic", "Fireball1 Cast",
-        "Fireball2 Cast", "Scream", "Quake Antic", "Quake Fall", "Quake Land", "LookUp", "LookDown", "Enter", "Exit", "Sit"
+        "Fireball2 Cast", "Scream", "Quake Antic", "Quake Fall", "Quake Land", "LookUp", "LookDown", "Enter", "Exit", "Sit",
+        // Those of the emotes
+        "Collect Heart Piece End", "Roar Lock", "Sit Lean", "Prostrate", "Challenge Start", "Sit Fall Asleep"
     ];
 
     /// <summary>
     /// The starts of the names of the sprites that are drawn after those, because the nail is used a lot.
     /// </summary>
     private static readonly string[] CommonSprites = ["slashes_effect", "up_slash_effect", "down_slash_effect"];
+
+    private static readonly int MainTexture = Shader.PropertyToID("_MainTex");
+
+    /// <summary>
+    /// The pictures of our own player.
+    /// </summary>
+    private tk2dSpriteCollectionData _knightCollection;
 
     /// <summary>
     /// The skins with textures by their files.
@@ -148,6 +157,7 @@ internal class SkinManager {
         // Only when the local player object is created can we retrieve the default materials from it,
         // so we register this on HeroController Start
         CustomHooks.HeroControllerStartAction += HeroControllerOnStart;
+        On.tk2dSprite.Awake += OnSpriteAwake;
         _arrivalSkin.RegisterHooks();
     }
 
@@ -260,6 +270,23 @@ internal class SkinManager {
         StoreDefaultPlayerSkin();
         InitializeSpritesOnLocalPlayer(HeroController.instance.gameObject);
         ApplyLocal();
+    }
+
+    /// <summary>
+    /// Callback method for when something that is drawn appears. The nail arts of some bosses, such as Oro and Mato, use the
+    /// pictures of the knight, so they would get the colors of our own skin. Let them keep the normal texture.
+    /// </summary>
+    private void OnSpriteAwake(On.tk2dSprite.orig_Awake orig, tk2dSprite self) {
+        orig(self);
+
+        if (_knightCollection == null || self.Collection != _knightCollection ||
+            self.GetComponentsInParent<HealthManager>(true).Length == 0) {
+            return;
+        }
+
+        var properties = new MaterialPropertyBlock();
+        properties.SetTexture(MainTexture, _defaultPlayerSkin.KnightTexture);
+        self.GetComponent<Renderer>().SetPropertyBlock(properties);
     }
 
     /// <summary>
@@ -606,7 +633,8 @@ internal class SkinManager {
         while (!skin.IsDestroyed && !(knight.IsComplete && sprint.IsComplete)) {
             var clips = GetCurrentClips(files, hash);
             foreach (var clip in clips) {
-                Prefer(clip);
+                knight.PreferNow(clip);
+                sprint.PreferNow(clip);
             }
 
             // If nobody wears it yet, the rest can wait
@@ -776,6 +804,7 @@ internal class SkinManager {
             KnightTexture = knightTexture,
             SprintTexture = sprintTexture
         };
+        _knightCollection = spriteAnimator.GetClipByName("Idle").frames[0].spriteCollection;
         _knightSprites = GetSprites("Idle", knightTexture);
         _sprintSprites = GetSprites("Sprint", sprintTexture);
         return;

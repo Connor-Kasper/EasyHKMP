@@ -28,6 +28,7 @@ Changes made in December 2026:
   all animations, so nothing has to be sent for them and no textures of the game are distributed. This includes the knight
   that arrives in dreams and pantheons, which is another object in the game.
 - Skins also work without a multiplayer game.
+- Nail art effects of bosses, such as Oro and Mato, use the knight's pictures. They keep their normal colors with any skin.
 - A skin picker with previews and four presets opens when a player joins a game, or from the menu. It
   closes at once when the player is hurt or leaves the room, because the game goes on in the meantime.
 - An installer that also installs the Modding API and backs up saves.

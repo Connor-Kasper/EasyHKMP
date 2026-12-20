@@ -48,6 +48,11 @@ internal class SkinDrawing {
     private static readonly Queue<Action> Work = new();
 
     /// <summary>
+    /// The same for pictures that a player shows right now. They are drawn before all others, with the same lock.
+    /// </summary>
+    private static readonly Queue<Action> WorkNow = new();
+
+    /// <summary>
     /// The number of threads that draw right now.
     /// </summary>
     private static int _threads;
@@ -86,6 +91,11 @@ internal class SkinDrawing {
     /// The animations whose pictures were already preferred.
     /// </summary>
     private readonly HashSet<tk2dSpriteAnimationClip> _preferredClips = [];
+
+    /// <summary>
+    /// The animations that a player was already in.
+    /// </summary>
+    private readonly HashSet<tk2dSpriteAnimationClip> _shownClips = [];
 
     /// <summary>
     /// The pictures at the start of <see cref="_waiting"/> that are needed soon.
@@ -155,6 +165,31 @@ internal class SkinDrawing {
     }
 
     /// <summary>
+    /// Draw the pictures of an animation that a player is in, also before those that were already started.
+    /// </summary>
+    public void PreferNow(tk2dSpriteAnimationClip clip) {
+        if (clip?.frames == null || !_shownClips.Add(clip)) {
+            return;
+        }
+
+        for (var i = clip.frames.Length - 1; i >= 0; i--) {
+            var picture = GetPicture(GetSprite(clip.frames[i]), false);
+            if (picture == null || picture.State == State.Done) {
+                continue;
+            }
+
+            Prefer(picture);
+            lock (Work) {
+                if (!picture.IsNow && picture.Draw != null) {
+                    WorkNow.Enqueue(picture.Draw);
+                }
+
+                picture.IsNow = true;
+            }
+        }
+    }
+
+    /// <summary>
     /// Draw the pictures whose sprites have the given start of their name before all others.
     /// </summary>
     public void Prefer(string spriteName) {
@@ -203,8 +238,12 @@ internal class SkinDrawing {
             Write(picture);
         }
 
-        for (var i = 0; i < MaxReadsPerFrame && _numOpen < MaxOpen && _waiting.Count > 0; i++) {
+        for (var i = 0; i < MaxReadsPerFrame && _waiting.Count > 0; i++) {
             var picture = _waiting.First.Value;
+            if (_numOpen >= MaxOpen && !picture.IsNow) {
+                break;
+            }
+
             if (picture.IsUrgent) {
                 _numUrgent--;
             } else if (_numOpen > 0 || Time.unscaledTime < _nextSlowTime) {
@@ -358,7 +397,16 @@ internal class SkinDrawing {
     /// </summary>
     private void StartDrawing(Picture picture) {
         lock (Work) {
-            Work.Enqueue(() => {
+            picture.Draw = () => {
+                // It can be in both queues
+                lock (Work) {
+                    if (picture.IsTaken) {
+                        return;
+                    }
+
+                    picture.IsTaken = true;
+                }
+
                 if (_isDestroyed) {
                     return;
                 }
@@ -372,7 +420,8 @@ internal class SkinDrawing {
                 lock (_drawn) {
                     _drawn.Enqueue(picture);
                 }
-            });
+            };
+            (picture.IsNow ? WorkNow : Work).Enqueue(picture.Draw);
 
             if (_threads < MaxThreads) {
                 _threads++;
@@ -388,12 +437,12 @@ internal class SkinDrawing {
         while (true) {
             Action action;
             lock (Work) {
-                if (Work.Count == 0) {
+                if (WorkNow.Count == 0 && Work.Count == 0) {
                     _threads--;
                     return;
                 }
 
-                action = Work.Dequeue();
+                action = (WorkNow.Count > 0 ? WorkNow : Work).Dequeue();
             }
 
             action.Invoke();
@@ -436,6 +485,7 @@ internal class SkinDrawing {
 
         _usedTextures.Add(texture);
         picture.Pixels = null;
+        picture.Draw = null;
         picture.State = State.Done;
         _numOpen--;
         return;
@@ -490,5 +540,20 @@ internal class SkinDrawing {
         /// Whether it is needed soon.
         /// </summary>
         public bool IsUrgent { get; set; }
+
+        /// <summary>
+        /// Whether a player shows it right now. Like the next two, only used with the lock of <see cref="Work"/> when it is open.
+        /// </summary>
+        public bool IsNow { get; set; }
+
+        /// <summary>
+        /// Whether a thread has started to draw it.
+        /// </summary>
+        public bool IsTaken { get; set; }
+
+        /// <summary>
+        /// What draws it, while the picture is open.
+        /// </summary>
+        public Action Draw { get; set; }
     }
 }

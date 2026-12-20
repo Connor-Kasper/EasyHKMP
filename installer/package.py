@@ -24,6 +24,8 @@ for folder, (version, references) in builds.items():
         sys.exit(f"Not packaged: {references} is not from version {version}.")
 
     build = root / "HKMP" / "bin" / version
+    # So that an older build is never packaged
+    (build / "HKMP.dll").unlink(missing_ok=True)
     result = subprocess.run([
         "dotnet", "build", root / "HKMP" / "HKMP.csproj", "-c", "Release", "-v", "q", "-nologo", "--no-incremental",
         f"-p:References={references}", f"-p:OutputDirectory={build}"
