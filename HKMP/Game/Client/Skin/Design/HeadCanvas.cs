@@ -168,6 +168,14 @@ internal class HeadCanvas {
             corners[i] = (p.X, p.Y, isSharp);
         }
 
+        return GetLine(corners);
+    }
+
+    /// <summary>
+    /// Get a smooth outline through the given corners as short lines.
+    /// </summary>
+    public static List<(float X, float Y)> GetLine((float X, float Y, bool IsSharp)[] corners) {
+        var count = corners.Length;
         const int steps = 5;
         var line = new List<(float X, float Y)>();
         for (var i = 0; i < count; i++) {
@@ -189,7 +197,7 @@ internal class HeadCanvas {
     /// <summary>
     /// Get the distances of pixels to the edge of a shape, which are negative inside. They are only exact near the edge.
     /// </summary>
-    private static float[] GetDistances(List<(float X, float Y)> line, int minX, int minY, int width, int height, float margin) {
+    public static float[] GetDistances(List<(float X, float Y)> line, int minX, int minY, int width, int height, float margin) {
         var result = Scratch.GetNumbers(width * height);
         var isInside = Scratch.GetFlags(width * height);
         for (var i = 0; i < width * height; i++) {

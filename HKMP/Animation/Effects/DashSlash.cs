@@ -1,3 +1,4 @@
+using Hkmp.Game.Client.Skin;
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
@@ -36,6 +37,7 @@ internal class DashSlash : ParryableEffect {
             playerObject.transform.parent
         );
         dashSlash.layer = 17;
+        DashLook.Dress(dashSlash, playerObject);
 
         // Since we anchor the dash slash on the player container instead of the player object
         // (to prevent it from flipping when the knight turns around) we need to adjust the scale based

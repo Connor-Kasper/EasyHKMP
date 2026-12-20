@@ -1,6 +1,7 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
 using System;
 using System.Collections.Generic;
+using Hkmp.Game.Client.Entity;
 using Hkmp.Game.Client.Save;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;
@@ -31,6 +32,7 @@ internal class RoomManager {
     private readonly ScuttlerSync _scuttlerSync;
     private readonly ShadeSync _shadeSync;
     private readonly BattleGates _battleGates = new();
+    private readonly HelperHits _helperHits;
 
     /// <summary>
     /// Handles the rule Shared Geo.
@@ -45,6 +47,7 @@ internal class RoomManager {
     public RoomManager(
         NetClient netClient,
         SaveManager saveManager,
+        EntityManager entityManager,
         Func<ushort, GameObject> getPlayerObject,
         Func<IEnumerable<ushort>> getPlayersInRoom,
         Func<ushort, string> getName,
@@ -59,6 +62,7 @@ internal class RoomManager {
         GeoSync = new GeoSync(Send, getPlayersInRoom);
         ItemSync = new ItemSync(Send, saveManager.SendPlayerData, saveManager.SendTaken, saveManager.SetTaken);
         _shadeSync = new ShadeSync(Send, getPlayerObject, getPlayersInRoom, getName, addLabel);
+        _helperHits = new HelperHits(Send, entityManager, getPlayerObject);
     }
 
     /// <summary>
@@ -73,6 +77,7 @@ internal class RoomManager {
         _roomObjects.RegisterHooks();
         _movementEffects.RegisterHooks();
         _scuttlerSync.RegisterHooks();
+        _helperHits.RegisterHooks();
 
         GeoSync.LocalId = localId;
         GeoSync.RegisterHooks();
@@ -98,6 +103,7 @@ internal class RoomManager {
         _roomObjects.DeregisterHooks();
         _movementEffects.DeregisterHooks();
         _scuttlerSync.DeregisterHooks();
+        _helperHits.DeregisterHooks();
         _shadeSync.Stop();
         _battleGates.Stop();
         GeoSync.DeregisterHooks();
@@ -220,6 +226,9 @@ internal class RoomManager {
                     break;
                 case RoomEventType.GeoGone:
                     GeoSync.ApplyGone(roomEvent);
+                    break;
+                case RoomEventType.HelperHit:
+                    _helperHits.Apply(roomEvent);
                     break;
                 case RoomEventType.ItemGrant:
                     ItemSync.ApplyGrant(roomEvent);

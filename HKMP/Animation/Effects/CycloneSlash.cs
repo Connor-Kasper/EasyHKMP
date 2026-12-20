@@ -1,3 +1,4 @@
+using Hkmp.Game.Client.Skin;
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
@@ -48,6 +49,7 @@ internal class CycloneSlash : ParryableEffect {
             playerAttacks.transform
         );
         cycloneSlash.layer = 17;
+        DashLook.Dress(cycloneSlash, playerObject);
 
         var hitLComponent = cycloneSlash.FindGameObjectInChildren("Hit L");
         ChangeAttackDirection(hitLComponent, 0f);

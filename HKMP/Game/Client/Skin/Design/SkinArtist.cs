@@ -56,6 +56,11 @@ internal static class SkinArtist {
             return;
         }
 
+        if (DashArtist.IsLight(frame.Name)) {
+            DashArtist.DrawLight(frame, design.Dash);
+            return;
+        }
+
         // The shadow forms stay black, only their eyes get the color
         if (pose == null && ShadowNames.Any(name => frame.Name.Contains(name))) {
             DrawShadow(frame, design);

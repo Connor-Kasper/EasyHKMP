@@ -17,6 +17,11 @@ internal class PlayerSkin {
     public Texture SprintTexture { get; set; }
 
     /// <summary>
+    /// The look of the crystal dash, or null if it is the normal one.
+    /// </summary>
+    public DashLook Dash { get; set; }
+
+    /// <summary>
     /// Whether the textures are still being loaded.
     /// </summary>
     public bool IsLoading { get; set; }
@@ -45,6 +50,7 @@ internal class PlayerSkin {
             drawing.Destroy();
         }
 
+        Dash?.Destroy();
         Object.Destroy(KnightTexture);
         Object.Destroy(SprintTexture);
     }

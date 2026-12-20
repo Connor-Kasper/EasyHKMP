@@ -31,6 +31,11 @@ internal class ClientPlayerData : IClientPlayer {
     /// </summary>
     public string SkinHash { get; set; }
 
+    /// <summary>
+    /// The number of the last visit of this player to a scene that we know of. Each player counts their own visits.
+    /// </summary>
+    public ushort SceneVisit { get; set; }
+
     public ClientPlayerData(
         ushort id,
         string username

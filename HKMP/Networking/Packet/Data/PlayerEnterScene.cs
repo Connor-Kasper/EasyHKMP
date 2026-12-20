@@ -44,6 +44,12 @@ internal class ClientPlayerEnterScene : GenericClientData {
     public ushort AnimationClipId { get; set; }
 
     /// <summary>
+    /// The number of the visit of the player to the scene. A player can enter the same scene again, so the name does not tell
+    /// whether something is about this visit or the one before it.
+    /// </summary>
+    public ushort Visit { get; set; }
+
+    /// <summary>
     /// Construct the client player enter scene data.
     /// </summary>
     public ClientPlayerEnterScene() {
@@ -63,6 +69,7 @@ internal class ClientPlayerEnterScene : GenericClientData {
         Hkmp.Game.SkinSharing.SkinHash.Write(packet, SkinHash);
 
         packet.Write(AnimationClipId);
+        packet.Write(Visit);
     }
 
     /// <inheritdoc />
@@ -76,6 +83,7 @@ internal class ClientPlayerEnterScene : GenericClientData {
         SkinId = packet.ReadByte();
         SkinHash = Hkmp.Game.SkinSharing.SkinHash.Read(packet);
         AnimationClipId = packet.ReadUShort();
+        Visit = packet.ReadUShort();
     }
 }
 
@@ -93,6 +101,12 @@ internal class ClientPlayerAlreadyInScene : IPacketData {
     /// The tag of the scene that this is about, see <see cref="Hkmp.Util.SceneTag"/>.
     /// </summary>
     public ushort Scene { get; set; }
+
+    /// <summary>
+    /// The number of the visit of the player to the scene. A player can enter the same scene again, so the name does not tell
+    /// whether something is about this visit or the one before it.
+    /// </summary>
+    public ushort Visit { get; set; }
 
     /// <summary>
     /// List of client player enter scene data instances.
@@ -132,6 +146,7 @@ internal class ClientPlayerAlreadyInScene : IPacketData {
     /// <inheritdoc />
     public void WriteData(IPacket packet) {
         packet.Write(Scene);
+        packet.Write(Visit);
 
         var length = System.Math.Min(byte.MaxValue, PlayerEnterSceneList.Count);
 
@@ -171,6 +186,7 @@ internal class ClientPlayerAlreadyInScene : IPacketData {
     /// <inheritdoc />
     public void ReadData(IPacket packet) {
         Scene = packet.ReadUShort();
+        Visit = packet.ReadUShort();
 
         int length = packet.ReadByte();
         for (var i = 0; i < length; i++) {
@@ -240,6 +256,12 @@ internal class ServerPlayerEnterScene : IPacketData {
     public string NewSceneName { get; set; }
 
     /// <summary>
+    /// The number of the visit of the player to the scene. A player can enter the same scene again, so the name does not tell
+    /// whether something is about this visit or the one before it.
+    /// </summary>
+    public ushort Visit { get; set; }
+
+    /// <summary>
     /// The position of the player.
     /// </summary>
     public Vector2 Position { get; set; }
@@ -257,6 +279,7 @@ internal class ServerPlayerEnterScene : IPacketData {
     /// <inheritdoc />
     public void WriteData(IPacket packet) {
         packet.Write(NewSceneName);
+        packet.Write(Visit);
 
         packet.Write(Position);
         packet.Write(Scale);
@@ -267,6 +290,7 @@ internal class ServerPlayerEnterScene : IPacketData {
     /// <inheritdoc />
     public void ReadData(IPacket packet) {
         NewSceneName = packet.ReadString();
+        Visit = packet.ReadUShort();
 
         Position = packet.ReadVector2();
         Scale = packet.ReadBool();

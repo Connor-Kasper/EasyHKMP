@@ -113,6 +113,31 @@ internal class EntityManager {
     }
 
     /// <summary>
+    /// Get the ID of the enemy of which the given object is our copy, while another player simulates it.
+    /// </summary>
+    public bool TryGetIdOfCopy(GameObject gameObject, out ushort id) {
+        id = 0;
+        if (IsSceneHost || !IsSceneHostDetermined) {
+            return false;
+        }
+
+        foreach (var pair in _entities) {
+            if (pair.Value.Object.Client == gameObject) {
+                id = pair.Key;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Get the object of the enemy with the given ID, or null if we do not simulate it.
+    /// </summary>
+    public GameObject GetSimulated(ushort id) =>
+        IsSceneHost && IsSceneHostDetermined && _entities.TryGetValue(id, out var entity) ? entity.Object.Host : null;
+
+    /// <summary>
     /// Register the hooks for entity-related operations.
     /// </summary>
     public void RegisterHooks() {

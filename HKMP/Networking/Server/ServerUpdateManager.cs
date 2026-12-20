@@ -159,6 +159,7 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// <param name="skinId">The ID of the skin of the player.</param>
     /// <param name="skinHash">The hash of the skin of the player, or null.</param>
     /// <param name="animationClipId">The ID of the animation clip of the player.</param>
+    /// <param name="visit">The number of the visit to the scene.</param>
     public void AddPlayerEnterSceneData(
         ushort id,
         string username,
@@ -167,7 +168,8 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
         Team team,
         byte skinId,
         string skinHash,
-        ushort animationClipId
+        ushort animationClipId,
+        ushort visit
     ) {
         lock (Lock) {
             var playerEnterScene =
@@ -180,6 +182,7 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
             playerEnterScene.SkinId = skinId;
             playerEnterScene.SkinHash = skinHash;
             playerEnterScene.AnimationClipId = animationClipId;
+            playerEnterScene.Visit = visit;
         }
     }
 
@@ -187,6 +190,7 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// Add player already in scene data to the current packet.
     /// </summary>
     /// <param name="scene">The tag of the scene that the player entered.</param>
+    /// <param name="visit">The number of the visit to the scene.</param>
     /// <param name="playerEnterSceneList">An enumerable of ClientPlayerEnterScene instances to add.</param>
     /// <param name="entitySpawnList">An enumerable of EntitySpawn instances to add.</param> 
     /// <param name="entityUpdateList">An enumerable of EntityUpdate instances to add.</param>
@@ -194,6 +198,7 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// <param name="sceneHost">Whether the player is the scene host.</param>
     public void AddPlayerAlreadyInSceneData(
         ushort scene,
+        ushort visit,
         IEnumerable<ClientPlayerEnterScene> playerEnterSceneList,
         IEnumerable<EntitySpawn> entitySpawnList = null,
         IEnumerable<EntityUpdate> entityUpdateList = null,
@@ -203,6 +208,7 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
         lock (Lock) {
             var alreadyInScene = new ClientPlayerAlreadyInScene {
                 Scene = scene,
+                Visit = visit,
                 SceneHost = sceneHost
             };
             alreadyInScene.PlayerEnterSceneList.AddRange(playerEnterSceneList);
@@ -228,11 +234,13 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// </summary>
     /// <param name="id">The ID of the player that left the scene.</param>
     /// <param name="sceneName">The name of the scene that the player left.</param>
-    public void AddPlayerLeaveSceneData(ushort id, string sceneName) {
+    /// <param name="visit">The number of the visit to the scene.</param>
+    public void AddPlayerLeaveSceneData(ushort id, string sceneName, ushort visit) {
         lock (Lock) {
             var playerLeaveScene = FindOrCreatePacketData<ClientPlayerLeaveScene>(id, ClientUpdatePacketId.PlayerLeaveScene);
             playerLeaveScene.Id = id;
             playerLeaveScene.SceneName = sceneName;
+            playerLeaveScene.Visit = visit;
         }
     }
 
@@ -495,10 +503,12 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// Set that the receiving player should become scene host of their current scene.
     /// </summary>
     /// <param name="sceneName">The name of the scene in which the player becomes scene host.</param>
-    public void SetSceneHostTransfer(string sceneName) {
+    /// <param name="visit">The number of the visit of that player to the scene.</param>
+    public void SetSceneHostTransfer(string sceneName, ushort visit) {
         lock (Lock) {
             CurrentUpdatePacket.SetSendingPacketData(ClientUpdatePacketId.SceneHostTransfer, new HostTransfer {
-                SceneName = sceneName
+                SceneName = sceneName,
+                Visit = visit
             });
         }
     }

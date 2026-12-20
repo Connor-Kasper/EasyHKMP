@@ -9,6 +9,7 @@ internal class CrystalDashGroundCharge : CrystalDashChargeBase {
     /// <inheritdoc/>
     public override void Play(GameObject playerObject, bool[] effectInfo) {
         Play(playerObject, "Ground Charge", 11);
+        CrystalDashCrystals.Create(playerObject, false);
     }
 
     /// <inheritdoc/>

@@ -1,4 +1,5 @@
-﻿using Hkmp.Util;
+﻿using Hkmp.Game.Client.Skin;
+using Hkmp.Util;
 using UnityEngine;
 
 namespace Hkmp.Animation.Effects;
@@ -32,6 +33,7 @@ internal class NailArtCharged : AnimationEffect {
         // Give it a name, so we can reference it when it needs to be destroyed
         artCharged.name = "Nail Art Charged";
         // Set is to active to activate the animation
+        DashLook.Dress(artCharged, playerObject);
         artCharged.SetActive(true);
 
         // Also play the animation

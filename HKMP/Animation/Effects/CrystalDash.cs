@@ -1,3 +1,4 @@
+using Hkmp.Game.Client.Skin;
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
@@ -23,6 +24,7 @@ internal class CrystalDash : AnimationEffect {
                 sdBurstObject,
                 playerEffects.transform
             );
+            DashLook.Dress(sdBurst, playerObject);
             sdBurst.SetActive(true);
 
             // Make sure to destroy it once the FSM state machine is also done
@@ -37,6 +39,7 @@ internal class CrystalDash : AnimationEffect {
                 sdTrailObject,
                 playerEffects.transform
             );
+            DashLook.Dress(sdTrail, playerObject);
             sdTrail.SetActive(true);
 
             // Give it a name, so we reference it later when it needs to be destroyed
@@ -66,6 +69,7 @@ internal class CrystalDash : AnimationEffect {
                     sdBurstGlowObject,
                     playerEffects.transform
                 );
+                DashLook.Dress(sdBurstGlow, playerObject);
                 sdBurstGlow.SetActive(true);
             }
         }
@@ -97,13 +101,16 @@ internal class CrystalDash : AnimationEffect {
         // Play the audio source
         superDashAudioObject.GetComponent<AudioSource>().Play();
 
-        var particleEmitAction = superDashFsm.GetFirstAction<PlayParticleEmitter>("G Left");
+        // The pieces come out of the ground or the wall. The game uses the same ones for both directions
+        var isOnGround = Physics2D.Raycast(playerObject.transform.position, Vector2.down, 2f, 1 << 8 | 1 << 25).collider;
+        var particleEmitAction = superDashFsm.GetFirstAction<PlayParticleEmitter>(isOnGround ? "G Left" : "Direction Wall");
         var particleEmitter = Object.Instantiate(
             particleEmitAction.gameObject.GameObject.Value,
             playerEffects.transform
         );
+        DashLook.Dress(particleEmitter, playerObject);
         particleEmitter.name = "Dash Particle Emitter";
-        particleEmitter.GetComponent<ParticleSystem>().Emit(100);
+        particleEmitter.GetComponent<ParticleSystem>().Play();
 
         Object.Destroy(particleEmitter, 2.0f);
     }

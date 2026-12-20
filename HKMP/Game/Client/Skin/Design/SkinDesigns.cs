@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Hkmp.Game.Client.Skin.Design.Dashes;
 
 namespace Hkmp.Game.Client.Skin.Design;
 
@@ -49,6 +50,7 @@ internal static class SkinDesigns {
     private static SkinDesign GetEmber() {
         Paint dark = new(70, 14, 20), red = new(176, 30, 34), orange = new(255, 140, 40), yellow = new(255, 224, 110);
         return new SkinDesign {
+            Dash = EmberDash.Get(),
             HeadTop = new Paint(120, 26, 30), HeadBottom = new Paint(250, 236, 226),
             EyeEdge = new Paint(255, 96, 20), EyeMiddle = yellow, EyeGlow = 4f, Lid = 0.2f, LidSlope = 0.45f,
             Cloak = (distance, angle) => {
@@ -78,6 +80,7 @@ internal static class SkinDesigns {
     private static SkinDesign GetFrostbite() {
         Paint deep = new(38, 74, 140), ice = new(120, 196, 240), snow = new(240, 250, 255);
         return new SkinDesign {
+            Dash = FrostbiteDash.Get(),
             HeadTop = new Paint(172, 218, 246), HeadBottom = snow,
             EyeEdge = new Paint(30, 120, 230), EyeMiddle = new Paint(190, 250, 255), EyeGlow = 4f, Lid = 0.12f, LidSlope = 0.2f,
             Cloak = (distance, angle) => {
@@ -104,6 +107,7 @@ internal static class SkinDesigns {
     private static SkinDesign GetSporeling() {
         Paint cap = new(206, 74, 92), capDark = new(146, 40, 72), cream = new(252, 238, 214), teal = new(70, 150, 140);
         return new SkinDesign {
+            Dash = SporelingDash.Get(),
             HeadTop = new Paint(246, 226, 204), HeadBottom = new Paint(255, 248, 238),
             EyeEdge = new Paint(30, 22, 34), EyeMiddle = new Paint(96, 62, 92),
             Cloak = (distance, angle) => {
@@ -132,6 +136,7 @@ internal static class SkinDesigns {
     private static SkinDesign GetMossling() {
         Paint dark = new(34, 78, 44), green = new(84, 152, 62), light = new(176, 214, 96);
         return new SkinDesign {
+            Dash = MosslingDash.Get(),
             HeadTop = new Paint(150, 196, 110), HeadBottom = new Paint(246, 250, 226),
             EyeEdge = new Paint(54, 36, 14), EyeMiddle = new Paint(255, 176, 50), Lid = 0.05f, LidSlope = -0.25f,
             Cloak = (distance, angle) => {
@@ -167,6 +172,7 @@ internal static class SkinDesigns {
     private static SkinDesign GetFoxfire() {
         Paint orange = new(232, 118, 40), deep = new(160, 60, 26), cream = new(255, 246, 232), blue = new(80, 170, 255);
         return new SkinDesign {
+            Dash = FoxfireDash.Get(),
             HeadTop = new Paint(240, 128, 46), HeadBottom = cream,
             EyeEdge = new Paint(24, 70, 170), EyeMiddle = new Paint(150, 230, 255), EyeGlow = 3f, Lid = 0.18f, LidSlope = 0.3f,
             Cloak = (distance, angle) => {
@@ -196,6 +202,7 @@ internal static class SkinDesigns {
     private static SkinDesign GetShadeborn() {
         Paint black = new(14, 10, 24), violet = new(96, 60, 170), pale = new(196, 170, 255);
         return new SkinDesign {
+            Dash = ShadebornDash.Get(),
             HeadTop = new Paint(26, 20, 42), HeadBottom = new Paint(74, 54, 122),
             EyeEdge = new Paint(170, 130, 255), EyeMiddle = White, EyeGlow = 6f, Lid = 0.1f, LidSlope = 0.35f,
             Cloak = (distance, angle) => {
@@ -219,6 +226,7 @@ internal static class SkinDesigns {
     private static SkinDesign GetGilded() {
         Paint gold = new(244, 190, 66), shine = new(255, 240, 170), royal = new(86, 34, 120), ruby = new(226, 40, 70);
         return new SkinDesign {
+            Dash = GildedDash.Get(),
             HeadTop = new Paint(255, 250, 236), HeadBottom = new Paint(244, 232, 210),
             EyeEdge = new Paint(60, 24, 84), EyeMiddle = new Paint(176, 110, 220), Lid = 0.15f, LidSlope = 0f,
             Cloak = (distance, angle) => distance < 0.45f ? new Paint(250, 246, 240).Scale(1.2f)
@@ -247,6 +255,7 @@ internal static class SkinDesigns {
     private static SkinDesign GetStargazer() {
         Paint night = new(26, 28, 84), dusk = new(96, 60, 168), star = new(255, 246, 190), moon = new(255, 226, 130);
         return new SkinDesign {
+            Dash = StargazerDash.Get(),
             HeadTop = new Paint(60, 62, 140), HeadBottom = new Paint(214, 216, 250),
             EyeEdge = new Paint(250, 200, 90), EyeMiddle = new Paint(255, 250, 220), EyeGlow = 3f, LidSlope = -0.15f, Lid = 0.05f,
             Cloak = (distance, angle) => {
@@ -280,6 +289,7 @@ internal static class SkinDesigns {
     private static SkinDesign GetHoneyguard() {
         Paint honey = new(250, 180, 40), brown = new(62, 36, 22), fluff = new(255, 236, 190);
         return new SkinDesign {
+            Dash = HoneyguardDash.Get(),
             HeadTop = new Paint(250, 190, 60), HeadBottom = new Paint(255, 240, 200),
             EyeEdge = new Paint(40, 20, 14), EyeMiddle = new Paint(130, 64, 30), Lid = 0f,
             Cloak = (distance, angle) => distance < 0.5f ? fluff.Scale(1.2f)
@@ -302,6 +312,7 @@ internal static class SkinDesigns {
     private static SkinDesign GetWaxwick() {
         Paint wax = new(255, 240, 206), shade = new(226, 186, 130), flame = new(255, 160, 40), core = new(255, 250, 200);
         return new SkinDesign {
+            Dash = WaxwickDash.Get(),
             HeadTop = new Paint(255, 238, 204), HeadBottom = new Paint(236, 206, 160),
             EyeEdge = new Paint(220, 90, 20), EyeMiddle = new Paint(255, 220, 120), EyeGlow = 4f, Lid = 0.22f, LidSlope = -0.2f,
             Cloak = (distance, angle) => {
@@ -327,6 +338,7 @@ internal static class SkinDesigns {
     private static SkinDesign GetNeedle() {
         Paint red = new(190, 34, 62), deep = new(104, 16, 48), pale = new(250, 244, 246);
         return new SkinDesign {
+            Dash = NeedleDash.Get(),
             HeadTop = pale, HeadBottom = White,
             EyeEdge = new Paint(14, 10, 16), EyeMiddle = new Paint(60, 20, 36), Lid = 0.24f, LidSlope = 0.5f,
             Cloak = (distance, angle) => distance < 0.5f ? pale.Scale(1.1f)
@@ -347,6 +359,7 @@ internal static class SkinDesigns {
     private static SkinDesign GetThornrose() {
         Paint rose = new(226, 60, 110), petal = new(255, 150, 186), leaf = new(64, 124, 66), vine = new(44, 84, 50);
         return new SkinDesign {
+            Dash = ThornroseDash.Get(),
             HeadTop = new Paint(255, 222, 232), HeadBottom = White,
             EyeEdge = new Paint(96, 16, 50), EyeMiddle = new Paint(240, 90, 140), Lid = 0.12f, LidSlope = 0.1f,
             Cloak = (distance, angle) => {

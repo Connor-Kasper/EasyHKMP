@@ -1,4 +1,5 @@
 using System.Collections;
+using Hkmp.Game.Client.Skin;
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
@@ -66,6 +67,8 @@ internal abstract class CrystalDashChargeBase : AnimationEffect {
             playerEffects.transform
         );
 
+        DashLook.Dress(chargeEffect, playerObject);
+
         // Assign a name, so we can reference it later
         chargeEffect.name = "Charge Effect";
         chargeEffect.GetComponent<MeshRenderer>().enabled = true;
@@ -87,6 +90,7 @@ internal abstract class CrystalDashChargeBase : AnimationEffect {
             playerEffects.transform
         );
 
+        DashLook.Dress(blingEffect, playerObject);
         blingEffect.SetActive(true);
 
         // It's a short effect, so we can destroy it quickly

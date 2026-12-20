@@ -1,6 +1,7 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
 using System.Collections.Generic;
 using Hkmp.Game.Client;
+using Hkmp.Game.Client.Skin.Design;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Ui.Component;
 using Hkmp.Ui.Resources;
@@ -34,14 +35,14 @@ internal class HealthList {
     /// <summary>
     /// Show the given players.
     /// </summary>
-    /// <param name="players">The name, the health and whether they are in our room, for each player.</param>
-    public void SetRows(IReadOnlyList<(string Name, PlayerHealth Health, bool IsHere)> players) {
+    /// <param name="players">The name, the health, the look of the masks and whether they are in our room, for each player.</param>
+    public void SetRows(IReadOnlyList<(string Name, PlayerHealth Health, MaskLook Look, bool IsHere)> players) {
         // The game hides its own health for the inventory and cutscenes
         var isHudOut = players.Count > 0 && IsHudOut();
 
         for (var i = 0; i < MaxRows; i++) {
             if (i < players.Count && !isHudOut) {
-                _rows[i].Show(players[i].Name, players[i].Health, players[i].IsHere);
+                _rows[i].Show(players[i].Name, players[i].Health, players[i].Look, players[i].IsHere);
             } else {
                 _rows[i].Hide();
             }
@@ -82,6 +83,7 @@ internal class HealthList {
         private readonly Text _name;
         private readonly List<Image> _masks = [];
         private PlayerHealth _health;
+        private MaskLook _look;
 
         public Row(ComponentGroup group, Vector2 position) : base(group, position, new Vector2(Width, Height)) {
             _name = Add<Text>(new Vector2(0f, 37f), new Vector2(Width, 34f));
@@ -110,16 +112,17 @@ internal class HealthList {
             return graphic;
         }
 
-        public void Show(string name, PlayerHealth health, bool isHere) {
+        public void Show(string name, PlayerHealth health, MaskLook look, bool isHere) {
             // Somebody in another room is less bright
             var brightness = isHere ? 1f : 0.65f;
             _name.text = name;
             _name.color = new Color(1f, 1f, 1f, brightness);
 
-            if (_health != health) {
+            if (_health != health || _look != look) {
                 _health = health;
+                _look = look;
 
-                var pictures = FriendHealth.GetMasks(health, MaxMasks);
+                var pictures = FriendHealth.GetMasks(health, look, MaxMasks);
                 while (_masks.Count < pictures.Count) {
                     _masks.Add(Add<Image>(
                         new Vector2(_masks.Count * MaskDistance - MaskMargin, -MaskMargin), new Vector2(MaskSize, MaskSize)

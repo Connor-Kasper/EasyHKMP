@@ -9,6 +9,7 @@ internal class CrystalDashWallCharge : CrystalDashChargeBase {
     /// <inheritdoc/>
     public override void Play(GameObject playerObject, bool[] effectInfo) {
         Play(playerObject, "Wall Charge", 16);
+        CrystalDashCrystals.Create(playerObject, true);
     }
 
     /// <inheritdoc/>

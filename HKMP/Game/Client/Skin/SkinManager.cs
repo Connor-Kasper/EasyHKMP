@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Hkmp.Game.SkinSharing;
+using Hkmp.Ui.Resources;
 using Hkmp.Util;
 using UnityEngine;
 using Logger = Hkmp.Logging.Logger;
@@ -45,9 +46,17 @@ internal class SkinManager {
     ];
 
     /// <summary>
-    /// The starts of the names of the sprites that are drawn after those, because the nail is used a lot.
+    /// The starts of the names of the sprites that are drawn after those, because the nail is used a lot, and the
+    /// crystal dash is too short to draw its pictures when it is used.
     /// </summary>
-    private static readonly string[] CommonSprites = ["slashes_effect", "up_slash_effect", "down_slash_effect"];
+    private static readonly string[] CommonSprites = [
+        "superdash", "dash_burst", "charge_v01", "bling0", "air_break", "slashes_effect", "up_slash_effect", "down_slash_effect"
+    ];
+
+    /// <summary>
+    /// The name of the crystals that grow while our own player charges the crystal dash.
+    /// </summary>
+    private const string CrystalName = "SD Crystal(Clone)";
 
     private static readonly int MainTexture = Shader.PropertyToID("_MainTex");
 
@@ -279,6 +288,11 @@ internal class SkinManager {
     private void OnSpriteAwake(On.tk2dSprite.orig_Awake orig, tk2dSprite self) {
         orig(self);
 
+        if (self.name == CrystalName) {
+            self.gameObject.AddComponent<DashCrystal>();
+            return;
+        }
+
         if (_knightCollection == null || self.Collection != _knightCollection ||
             self.GetComponentsInParent<HealthManager>(true).Length == 0) {
             return;
@@ -463,6 +477,7 @@ internal class SkinManager {
         }
 
         StoreDefaultPlayerSkin();
+        OwnMasks.SetLook(BuiltInSkins.GetMaskLook(LocalSkin?.Hash));
 
         // Another mod can have changed the knight of a player who doesn't use our skins
         var playerObject = HeroController.instance.gameObject;
@@ -508,6 +523,7 @@ internal class SkinManager {
         }
 
         _shownSkins[playerObject] = skin;
+        DashLook.Set(playerObject, skin?.Dash);
         SetTexture(spriteAnimator, "Idle", skin?.KnightTexture, _defaultPlayerSkin.KnightTexture);
         SetTexture(spriteAnimator, "Sprint", skin?.SprintTexture, _defaultPlayerSkin.SprintTexture);
     }
@@ -616,6 +632,9 @@ internal class SkinManager {
         var knight = new SkinDrawing(_defaultPlayerSkin.KnightTexture, _knightSprites, files);
         var sprint = new SkinDrawing(_defaultPlayerSkin.SprintTexture, _sprintSprites, files);
         skin.Drawings = [knight, sprint];
+        if (files.Design != null) {
+            skin.Dash = new DashLook(files.Design.Dash);
+        }
 
         var ownAnimator = HeroController.instance.GetComponent<tk2dSpriteAnimator>();
         var idleClip = ownAnimator.GetClipByName("Idle");
@@ -643,7 +662,7 @@ internal class SkinManager {
                 sprint.Update();
             }
 
-            if (skin.IsLoading && clips.Append(idleClip).All(clip => knight.IsDrawn(clip) && sprint.IsDrawn(clip))) {
+            if (skin.IsLoading && skin.Dash is null or { IsReady: true } && clips.Append(idleClip).All(clip => knight.IsDrawn(clip) && sprint.IsDrawn(clip))) {
                 skin.KnightTexture = knight.Texture;
                 skin.SprintTexture = sprint.Texture;
                 OnLoaded(files, skin);

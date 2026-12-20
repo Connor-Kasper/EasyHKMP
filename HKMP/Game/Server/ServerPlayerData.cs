@@ -79,6 +79,11 @@ internal class ServerPlayerData : IServerPlayer {
     public bool KnowsSkins { get; set; }
     
     /// <summary>
+    /// The number of the last visit of this player to a scene that we know of. Each player counts their own visits.
+    /// </summary>
+    public ushort SceneVisit { get; set; }
+
+    /// <summary>
     /// Whether this player is the host of their current scene.
     /// </summary>
     public bool IsSceneHost { get; set; }

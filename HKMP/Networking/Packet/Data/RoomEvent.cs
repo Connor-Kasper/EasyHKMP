@@ -60,6 +60,9 @@ internal enum RoomEventType : byte {
     /// <summary>A player got or spent shared Geo without picking up a piece. Only for the server.</summary>
     GeoChange = 16,
 
+    /// <summary>A helper of the player, such as Grimmchild, hit an enemy that another player simulates.</summary>
+    HelperHit = 17,
+
     /// <summary>A player took something that is counted, with the rule Shared Items. Only for the server.</summary>
     ItemFound = 30,
 

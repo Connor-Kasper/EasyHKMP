@@ -36,6 +36,21 @@ internal static class BuiltInSkins {
         Create(250, "Rose", new Color32(218, 112, 152, 255))
     ];
 
+    /// <summary>
+    /// The looks of the health masks of those that have their own, by the hash of the skin.
+    /// </summary>
+    private static readonly Dictionary<string, MaskLook> MaskLooks = Skins
+        .Where(skin => skin.Files.Design != null && MaskLook.Get(skin.Name) != null)
+        .ToDictionary(skin => skin.Hash, skin => MaskLook.Get(skin.Name));
+
+    /// <summary>
+    /// Get the look of the health masks of a player.
+    /// </summary>
+    /// <param name="skinHash">The hash of the skin of the player, or null.</param>
+    /// <returns>The look, or null if the masks are the normal ones.</returns>
+    public static MaskLook GetMaskLook(string skinHash) =>
+        skinHash != null && MaskLooks.TryGetValue(skinHash, out var look) ? look : null;
+
     private static InstalledSkin Create(byte id, string name, Color32 color) =>
         Create(id, name, "color", new SkinFiles(color));
 

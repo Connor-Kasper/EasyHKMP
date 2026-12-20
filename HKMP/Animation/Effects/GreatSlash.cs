@@ -1,3 +1,4 @@
+using Hkmp.Game.Client.Skin;
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
@@ -37,6 +38,7 @@ internal class GreatSlash : ParryableEffect {
             playerAttacks.transform
         );
         greatSlash.layer = 17;
+        DashLook.Dress(greatSlash, playerObject);
         
         // Check which direction the knight is facing for the damages_enemy FSM
         var facingRight = playerObject.transform.localScale.x > 0;

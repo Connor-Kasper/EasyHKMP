@@ -161,6 +161,11 @@ internal class ClientManager : IClientManager {
     private string _lastScene;
 
     /// <summary>
+    /// The number of our visit to the current scene. Others send it back, so we know whether something is about this visit.
+    /// </summary>
+    private ushort _sceneVisit;
+
+    /// <summary>
     /// Whether full synchronisation is enabled for the server we are connected to.
     /// </summary>
     private bool _fullSynchronisation;
@@ -287,6 +292,7 @@ internal class ClientManager : IClientManager {
         _roomManager = new RoomManager(
             netClient,
             _saveManager,
+            _entityManager,
             id => _playerData.TryGetValue(id, out var player) && player.IsInLocalScene ? player.PlayerObject : null,
             () => _playerData.Values.Where(player => player.IsInLocalScene).Select(player => player.Id),
             id => _playerData.TryGetValue(id, out var player) ? player.Username : "",
@@ -947,6 +953,11 @@ internal class ClientManager : IClientManager {
             return;
         }
 
+        if (alreadyInScene.Visit != _sceneVisit) {
+            Logger.Info("  This is about our last visit to the scene, ignoring");
+            return;
+        }
+
         foreach (var playerEnterScene in alreadyInScene.PlayerEnterSceneList) {
             Logger.Info($"Updating already in scene player with ID: {playerEnterScene.Id}");
             OnPlayerEnterScene(playerEnterScene);
@@ -1003,6 +1014,7 @@ internal class ClientManager : IClientManager {
         }
 
         playerData.IsInLocalScene = true;
+        playerData.SceneVisit = enterSceneData.Visit;
 
         _playerManager.SpawnPlayer(
             playerData,
@@ -1040,6 +1052,12 @@ internal class ClientManager : IClientManager {
 
         if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name != data.SceneName) {
             Logger.Info($"Player is leaving other scene than we are currently in ({data.SceneName}), ignoring");
+            return;
+        }
+
+        // If a player enters the scene again right away, this can arrive after they are back
+        if (playerData.IsInLocalScene && playerData.SceneVisit != data.Visit) {
+            Logger.Info("Player has entered the scene again since then, ignoring");
             return;
         }
 
@@ -1161,6 +1179,12 @@ internal class ClientManager : IClientManager {
         var currentScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
         if (currentScene != hostTransfer.SceneName) {
             Logger.Info($"  Current scene ({currentScene}) does not match scene for host transfer, ignoring");
+            return;
+        }
+
+        // If everyone loads the same scene again, someone else may already be the scene host of the new visit
+        if (hostTransfer.Visit != _sceneVisit) {
+            Logger.Info("  The host transfer is for our last visit to the scene, ignoring");
             return;
         }
         
@@ -1363,6 +1387,11 @@ internal class ClientManager : IClientManager {
             playerData.IsInLocalScene = false;
         }
 
+        var lastVisit = _sceneVisit;
+        unchecked {
+            _sceneVisit++;
+        }
+
         // If we are not connected, there is nothing to send to
         if (!_netClient.IsConnected) {
             return;
@@ -1374,7 +1403,7 @@ internal class ClientManager : IClientManager {
         // If the old scene is a gameplay scene, we need to notify the server that we left
         if (!SceneUtil.IsNonGameplayScene(oldScene.name) && oldScene.name == _lastScene) {
             Logger.Debug("Left scene, sending to server");
-            _netClient.UpdateManager.SetLeftScene(oldScene.name);
+            _netClient.UpdateManager.SetLeftScene(oldScene.name, lastVisit);
         }
     }
 
@@ -1449,6 +1478,7 @@ internal class ClientManager : IClientManager {
 
         _netClient.UpdateManager.SetEnterSceneData(
             SceneUtil.GetCurrentSceneName(),
+            _sceneVisit,
             position,
             scale.x > 0,
             animationClipId

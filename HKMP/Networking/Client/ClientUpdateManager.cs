@@ -345,11 +345,13 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
     /// Set enter scene data in the current packet.
     /// </summary>
     /// <param name="sceneName">The name of the entered scene.</param>
+    /// <param name="visit">The number of the visit to the scene.</param>
     /// <param name="position">The position of the player.</param>
     /// <param name="scale">The scale of the player.</param>
     /// <param name="animationClipId">The animation clip ID of the player.</param>
     public void SetEnterSceneData(
         string sceneName,
+        ushort visit,
         Vector2 position,
         bool scale,
         ushort animationClipId
@@ -359,6 +361,7 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
                 ServerUpdatePacketId.PlayerEnterScene,
                 new ServerPlayerEnterScene {
                     NewSceneName = sceneName,
+                    Visit = visit,
                     Position = position,
                     Scale = scale,
                     AnimationClipId = animationClipId
@@ -371,12 +374,14 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
     /// Set that the player has left the given scene in the current packet.
     /// </summary>
     /// <param name="sceneName">The name of the scene that the player left.</param>
-    public void SetLeftScene(string sceneName) {
+    /// <param name="visit">The number of the visit to the scene.</param>
+    public void SetLeftScene(string sceneName, ushort visit) {
         lock (Lock) {
             CurrentUpdatePacket.SetSendingPacketData(
                 ServerUpdatePacketId.PlayerLeaveScene, 
                 new ServerPlayerLeaveScene {
-                    SceneName = sceneName
+                    SceneName = sceneName,
+                    Visit = visit
                 }
             );
         }

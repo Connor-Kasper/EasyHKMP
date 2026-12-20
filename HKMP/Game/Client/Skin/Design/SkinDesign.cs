@@ -44,6 +44,11 @@ internal class SkinDesign {
     public Paint Slash = new(255, 255, 255);
 
     /// <summary>
+    /// How the crystal dash looks.
+    /// </summary>
+    public DashDesign Dash = new();
+
+    /// <summary>
     /// Whether the skin has the normal horns.
     /// </summary>
     public bool HasHorns;

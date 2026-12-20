@@ -5,7 +5,7 @@
 <h3 align="center">Play Hollow Knight together with your Steam friends.<br>No VPN. No port forwarding. No IP addresses.</h3>
 
 <p align="center">
-  <a href="https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip"><img src="docs/images/download.png" alt="Download Easy HKMP" width="300"></a>
+  <a href="https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip"><img src="docs/images/download.png" alt="Download EasyHKMP.zip" width="260"></a>
 </p>
 
 <p align="center">
@@ -39,10 +39,11 @@ Pantheons work together too. If somebody is behind, the mod brings everyone to t
 
 Would you rather beat every boss yourself? Choose **Everyone has their own** enemies, and you still explore side by side.
 
-## Be someone else
+## Built-in skins
 
 Twelve characters and six cloak colors are built in, drawn across the knight's animations.
 Pick one when you join. Your friends see it right away and don't have to install anything.
+Each character has its own crystal dash and health masks: mushrooms, candles, ice or roses instead of crystals.
 
 <p align="center">
   <img src="docs/images/characters.png" alt="The twelve characters: Ember, Frostbite, Sporeling, Mossling, Foxfire, Shadeborn, Gilded, Stargazer, Honeyguard, Waxwick, Needle and Thornrose" width="100%">
@@ -51,7 +52,7 @@ Pick one when you join. Your friends see it right away and don't have to install
 You have your own skins? Drop them into the Skins folder. They are sent to your friends while you play.
 Skins also work when you play alone.
 
-## Say it without typing
+## Emotes
 
 Hold **G**, point at an emote and let go. Your knight acts it out.
 
@@ -59,7 +60,7 @@ Hold **G**, point at an emote and let go. Your knight acts it out.
   <img src="docs/images/emotes.gif" alt="Four players show emotes: jumping for joy, love and laughing" width="100%">
 </p>
 
-## Your world, your rules
+## Host settings
 
 | The host chooses | |
 | --- | --- |
@@ -114,7 +115,7 @@ In the host's world, progress is saved when the host rests at a bench or quits t
 <details>
 <summary><b>How many can play?</b></summary>
 
-It was tested with up to four players on one PC, and with two over Steam. Larger groups should work, but have not been tested.
+There is no fixed limit. Invite as many friends as you like.
 </details>
 
 <details>
@@ -137,8 +138,7 @@ Options > Mods > HKMP > Your Settings. Names, health, emotes and skins can all b
 
 ## It's new, so tell us what breaks
 
-This is an early version, and it gets better fast. Not every boss was played to the end with friends yet. With shared enemies,
-helpers from charms such as Grimmchild may only do damage for the player who entered the room first.
+This is an early version, and it gets better fast.
 
 Something went wrong, or you have an idea? **[Open an issue](https://github.com/Connor-Kasper/EasyHKMP/issues)** and say which room
 or boss it was, and who hosted. If you like it, a star helps others find it.

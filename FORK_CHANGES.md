@@ -18,6 +18,8 @@ Changes made in December 2026:
 - In the host's world (the default), the host's save also stores where each player last stood, and players continue there.
   The save files of joining players are never written to, and their own progress does not carry over.
 - Fixed: other players did not take over the enemies of a room when the player controlling them disconnected.
+- Fixed: if players loaded the same room again at the same moment, more than one could control its enemies, and others did
+  not see a boss.
 - Fixed: playing without shared saves could overwrite the co-op characters stored with a save file.
 - Simpler settings: buttons for co-op and PvP rules, a reset button and a separate damage menu.
 - Friends see each other's skins without having the files: the host passes them on in the background, and they are kept in
@@ -28,6 +30,14 @@ Changes made in December 2026:
   all animations, so nothing has to be sent for them and no textures of the game are distributed. This includes the knight
   that arrives in dreams and pantheons, which is another object in the game.
 - Skins also work without a multiplayer game.
+- The health masks of a built-in character have a thin colored edge and a small mark, in the own health bar and for friends.
+- Each built-in character has its own crystal dash: the light has its color, and some let ice, mushrooms, plants, honeycombs,
+  candles, needles or roses grow instead of crystals. These are drawn on each player's computer too.
+- Friends now see the crystals of a crystal dash, also without a character.
+- Fixed: Grimmchild, Weaverlings, the hatchlings of Glowing Womb and Dreamshield only hurt shared enemies for the player
+  who simulates them.
+- Fixed: the nail slashes and the crystal dash of a friend had the colors of the own skin instead of theirs.
+  They are drawn onto copies of the masks of the running game.
 - Nail art effects of bosses, such as Oro and Mato, use the knight's pictures. They keep their normal colors with any skin.
 - A skin picker with previews and four presets opens when a player joins a game, or from the menu. It
   closes at once when the player is hurt or leaves the room, because the game goes on in the meantime.

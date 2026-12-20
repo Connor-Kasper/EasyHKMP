@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Hkmp.Game.Client.Skin;
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
@@ -61,6 +62,7 @@ internal abstract class SlashBase : ParryableEffect {
         // and use the attack gameObject as transform reference
         var slash = Object.Instantiate(prefab, playerAttacks.transform);
         slash.layer = 17;
+        DashLook.Dress(slash, playerObject);
         
         float direction;
         if (type is SlashType.Wall or SlashType.Normal or SlashType.Alt) {

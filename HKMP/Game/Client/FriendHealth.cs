@@ -2,6 +2,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Hkmp.Game.Client.Skin;
+using Hkmp.Game.Client.Skin.Design;
 using Hkmp.Game.Settings;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;
@@ -160,7 +162,7 @@ internal class FriendHealth {
             : _playerData.Values
                 .Where(player => _others.ContainsKey(player.Id))
                 .OrderBy(player => player.Id)
-                .Select(player => (player.Username, _others[player.Id], player.IsInLocalScene))
+                .Select(player => (player.Username, _others[player.Id], GetLook(player.Id), player.IsInLocalScene))
                 .ToList()
         );
     }
@@ -225,9 +227,15 @@ internal class FriendHealth {
                 _rows[pair.Key] = row = new MaskRow(container);
             }
 
-            row.Show(pair.Value);
+            row.Show(pair.Value, GetLook(pair.Key));
         }
     }
+
+    /// <summary>
+    /// Get the look of the masks of a player. A character changes them a little.
+    /// </summary>
+    private MaskLook GetLook(ushort id) =>
+        _playerData.TryGetValue(id, out var player) ? BuiltInSkins.GetMaskLook(player.SkinHash) : null;
 
     private bool IsVisible(ushort id) =>
         _playerData.TryGetValue(id, out var player) && player.IsInLocalScene && player.PlayerContainer;
@@ -236,13 +244,14 @@ internal class FriendHealth {
     /// The pictures for the given health: full masks, empty masks and lifeblood, like the game shows them.
     /// </summary>
     /// <param name="health">The health.</param>
+    /// <param name="look">The look of the full masks, or null for the normal ones.</param>
     /// <param name="max">The most pictures. Empty masks are left out first.</param>
-    public static List<Sprite> GetMasks(PlayerHealth health, int max) {
+    public static List<Sprite> GetMasks(PlayerHealth health, MaskLook look, int max) {
         var full = System.Math.Min((int) health.Health, max);
         var lifeblood = System.Math.Min((int) health.Lifeblood, max - full);
         var empty = System.Math.Min(System.Math.Max(0, health.MaxHealth - health.Health), max - full - lifeblood);
 
-        return Enumerable.Repeat(GameMasks.Full, full)
+        return Enumerable.Repeat(GameMasks.GetFull(look), full)
             .Concat(Enumerable.Repeat(GameMasks.Empty, empty))
             .Concat(Enumerable.Repeat(GameMasks.Lifeblood, lifeblood))
             .ToList();
@@ -261,6 +270,7 @@ internal class FriendHealth {
         private readonly GameObject _object;
         private readonly List<SpriteRenderer> _masks = [];
         private PlayerHealth _health;
+        private MaskLook _look;
 
         public MaskRow(GameObject container) {
             _container = container;
@@ -274,14 +284,15 @@ internal class FriendHealth {
 
         public bool IsOn(GameObject container) => IsAlive && _container == container;
 
-        public void Show(PlayerHealth health) {
-            if (_health == health) {
+        public void Show(PlayerHealth health, MaskLook look) {
+            if (_health == health && _look == look) {
                 return;
             }
 
             _health = health;
+            _look = look;
 
-            var pictures = GetMasks(health, MaxMasks);
+            var pictures = GetMasks(health, look, MaxMasks);
             while (_masks.Count < pictures.Count) {
                 var mask = new GameObject("Mask");
                 mask.transform.SetParent(_object.transform, false);

@@ -624,15 +624,20 @@ internal abstract class ServerManager : IServerManager {
         Logger.Info($"Received EnterScene data from ({id}, {playerData.Username}), new scene: {newSceneName}");
 
         // The leave scene data may arrive later, and is not sent for some scenes. If the player is still the scene host of
-        // the old scene, the status would otherwise be mixed up with the new scene
-        if (playerData.CurrentScene.Length > 0 && playerData.CurrentScene != newSceneName) {
-            OnClientLeaveScene(id, new ServerPlayerLeaveScene { SceneName = playerData.CurrentScene });
+        // the old scene, the status would otherwise be mixed up with the new scene. That scene can also be the same one, entered again
+        if (playerData.CurrentScene.Length > 0 &&
+            (playerData.CurrentScene != newSceneName || playerData.SceneVisit != playerEnterScene.Visit)) {
+            OnClientLeaveScene(id, new ServerPlayerLeaveScene {
+                SceneName = playerData.CurrentScene,
+                Visit = playerData.SceneVisit
+            });
         }
 
         // Store it in their PlayerData object
         // The position goes first, so the old position can't be stored as a location in the new scene
         playerData.Position = playerEnterScene.Position;
         playerData.CurrentScene = newSceneName;
+        playerData.SceneVisit = playerEnterScene.Visit;
         playerData.Scale = playerEnterScene.Scale;
         playerData.AnimationId = playerEnterScene.AnimationClipId;
 
@@ -688,6 +693,7 @@ internal abstract class ServerManager : IServerManager {
         if (string.IsNullOrEmpty(playerData.CurrentScene)) {
             _netServer.GetUpdateManagerForClient(playerData.Id)?.AddPlayerAlreadyInSceneData(
                 sceneTag,
+                playerData.SceneVisit,
                 enterSceneList
             );
         }
@@ -713,7 +719,8 @@ internal abstract class ServerManager : IServerManager {
                     playerData.Team,
                     playerData.SkinId,
                     playerData.SkinHash,
-                    playerData.AnimationId
+                    playerData.AnimationId,
+                    playerData.SceneVisit
                 );
 
                 Logger.Debug($"Sending that {idPlayerDataPair.Key} is already in scene to {playerData.Id}");
@@ -730,7 +737,8 @@ internal abstract class ServerManager : IServerManager {
                     Team = otherPlayerData.Team,
                     SkinId = otherPlayerData.SkinId,
                     SkinHash = otherPlayerData.SkinHash,
-                    AnimationClipId = otherPlayerData.AnimationId
+                    AnimationClipId = otherPlayerData.AnimationId,
+                    Visit = otherPlayerData.SceneVisit
                 });
             }
         }
@@ -825,6 +833,7 @@ internal abstract class ServerManager : IServerManager {
 
         _netServer.GetUpdateManagerForClient(playerData.Id)?.AddPlayerAlreadyInSceneData(
             sceneTag,
+            playerData.SceneVisit,
             enterSceneList,
             entitySpawnList,
             entityUpdateList,
@@ -845,8 +854,9 @@ internal abstract class ServerManager : IServerManager {
         }
 
         // This was already handled when the player entered their current scene
-        if (playerData.CurrentScene.Length > 0 && playerData.CurrentScene != playerLeaveScene.SceneName) {
-            Logger.Info($"Received LeaveScene data from {id} for '{playerLeaveScene.SceneName}', but player is in another scene");
+        if (playerData.CurrentScene.Length > 0 &&
+            (playerData.CurrentScene != playerLeaveScene.SceneName || playerData.SceneVisit != playerLeaveScene.Visit)) {
+            Logger.Info($"Received LeaveScene data from {id} for '{playerLeaveScene.SceneName}', but player has left it already");
             return;
         }
 
@@ -1328,7 +1338,7 @@ internal abstract class ServerManager : IServerManager {
                 // We check if the player is the scene host, which will never be the case if FullSync is disabled
                 if (playerData.IsSceneHost) {
                     // If the leaving player was the scene host, we can make this player the new scene host
-                    updateManager.SetSceneHostTransfer(sceneName);
+                    updateManager.SetSceneHostTransfer(sceneName, otherPlayerData.SceneVisit);
 
                     // Reset the scene host variable in the leaving player, so only a single other player
                     // becomes the scene host
@@ -1342,7 +1352,7 @@ internal abstract class ServerManager : IServerManager {
 
                 // All players are already told about a disconnect in ProcessPlayerDisconnect
                 if (!disconnected) {
-                    updateManager.AddPlayerLeaveSceneData(id, sceneName);
+                    updateManager.AddPlayerLeaveSceneData(id, sceneName, playerData.SceneVisit);
                 }
             }
         }
