@@ -4,7 +4,9 @@ param(
     # For testing: use this game folder, without looking at Steam
     [string] $GamePath,
     [string] $SavePath = (Join-Path $env:USERPROFILE 'AppData\LocalLow\Team Cherry\Hollow Knight'),
-    [string] $BackupRoot = [Environment]::GetFolderPath('MyDocuments')
+    [string] $BackupRoot = [Environment]::GetFolderPath('MyDocuments'),
+    # Where Lumafly keeps its settings and its list of installed mods
+    [string] $LumaflyPath = (Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'HKModInstaller')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -68,6 +70,84 @@ function Find-Version([string] $GameDll) {
         # Preceded by its length, so that a longer version with the same start does not count
         $stored = [char] ($version.Game.Length * 2 + 1) + (($version.Game.ToCharArray() | ForEach-Object { "$_`0" }) -join '')
         if ($text.IndexOf($stored, [StringComparison]::Ordinal) -ge 0) { return $version }
+    }
+}
+
+function Get-NormalPath([string] $Path) { [IO.Path]::GetFullPath(($Path -replace '/', '\')).TrimEnd('\') }
+
+function Get-AssemblyName([string] $Path) { try { [Reflection.AssemblyName]::GetAssemblyName($Path).Name } catch { } }
+
+# Moves other copies of HKMP in the Mods folder, such as the regular HKMP in a folder of its own, to Mods\Disabled. With two
+# copies, the Modding API starts neither of them. It only loads the files directly in each folder, and nothing in Disabled.
+function Move-OtherHkmp([string] $Mods) {
+    $disabled = Join-Path $Mods 'Disabled'
+    foreach ($folder in Get-ChildItem -LiteralPath $Mods -Directory | Where-Object { $_.Name -notin 'HKMP', 'Disabled' }) {
+        $dlls = @(Get-ChildItem -LiteralPath $folder.FullName -Filter '*.dll' -File)
+        $copies = @($dlls | Where-Object { (Get-AssemblyName $_.FullName) -eq 'HKMP' })
+        if (-not $copies) { continue }
+
+        $onlyHkmp = @($dlls | Where-Object { $_ -notin $copies -and $_.Name -notlike 'BouncyCastle*' }).Count -eq 0
+        # A copy taken out of another mod's folder gets a name of its own, so Lumafly doesn't take it for that mod
+        $name = if ($onlyHkmp) { $folder.Name } else { "HKMP (from $($folder.Name))" }
+        $target = Join-Path $disabled $name
+        for ($i = 2; Test-Path -LiteralPath $target; $i++) { $target = Join-Path $disabled "$name ($i)" }
+        New-Item -ItemType Directory -Path $disabled -Force | Out-Null
+        if ($onlyHkmp) {
+            # A folder with only HKMP in it
+            Move-Item -LiteralPath $folder.FullName -Destination $target
+        } else {
+            # A folder of another mod that also contains HKMP: only HKMP is moved
+            New-Item -ItemType Directory -Path $target | Out-Null
+            $copies | Move-Item -Destination $target
+        }
+        Write-Host "Moved another copy of HKMP from Mods\$($folder.Name) to $(Join-Path 'Mods\Disabled' (Split-Path $target -Leaf))"
+    }
+}
+
+# Lumafly replaces the mods it installed from its list with their newest version when "Update all" is clicked or an add-on is
+# installed. If it has HKMP written down as one of those, it is written down as another version of HKMP instead: Lumafly's own
+# way of keeping such a version, which it then only replaces when the player clicks Update, Reset or Reinstall on HKMP.
+function Register-WithLumafly([string] $Managed, [string] $Backup) {
+    $list = Join-Path $LumaflyPath 'InstalledMods.json'
+    $settings = Join-Path $LumaflyPath 'HKInstallerSettings.json'
+    $read = { param($Path) Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json }
+    $needed = {
+        if (-not (Test-Path -LiteralPath $list) -or -not (Test-Path -LiteralPath $settings)) { return $false }
+        $folder = (& $read $settings).ManagedFolder
+        if (-not $folder -or (Get-NormalPath $folder) -ne (Get-NormalPath $Managed)) { return $false }
+        return $null -ne (& $read $list).Mods.HKMP
+    }
+
+    try {
+        if (-not (& $needed)) { return }
+        $isOpen = { Get-Process Lumafly -ErrorAction SilentlyContinue }
+        if (& $isOpen) {
+            Write-Step 'Please close Lumafly. This window then continues by itself.'
+            while (& $isOpen) { Start-Sleep -Seconds 1 }
+            # Lumafly saves its list when it closes
+            Start-Sleep -Seconds 2
+            if (-not (& $needed)) { return }
+        }
+
+        Write-Step 'Telling Lumafly to keep Easy HKMP'
+        $mods = & $read $list
+        New-Item -ItemType Directory -Path $Backup -Force | Out-Null
+        Copy-Item -LiteralPath $list -Destination (Join-Path $Backup 'Lumafly InstalledMods.json')
+
+        $pinned = [bool] $mods.Mods.HKMP.Pinned
+        $mods.Mods.PSObject.Properties.Remove('HKMP')
+        if ($null -eq $mods.NotInModlinksMods) {
+            $mods | Add-Member -NotePropertyName NotInModlinksMods -NotePropertyValue ([pscustomobject] @{}) -Force
+        }
+        $entry = [pscustomobject] [ordered] @{ Installed = $true; ModlinksMod = $true; Enabled = $true; Pinned = $pinned }
+        $mods.NotInModlinksMods | Add-Member -NotePropertyName HKMP -NotePropertyValue $entry -Force
+
+        [IO.File]::WriteAllText("$list.new", ($mods | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
+        Move-Item -LiteralPath "$list.new" -Destination $list -Force
+        Write-Host 'Done. Lumafly now lists HKMP as a custom version and leaves it alone when updating other mods.'
+        Write-Host "Its old list is in: $Backup"
+    } catch {
+        Write-Host "Could not read or change Lumafly's list of mods. If you use Lumafly, don't click Update on HKMP there."
     }
 }
 
@@ -177,6 +257,9 @@ function Install-Everything {
     foreach ($file in Get-ChildItem -LiteralPath $source -File) {
         if ((Get-Sha256 $file.FullName) -ne (Get-Sha256 (Join-Path $target $file.Name))) { throw "$($file.Name) was not copied correctly." }
     }
+
+    Move-OtherHkmp (Join-Path $managed 'Mods')
+    Register-WithLumafly $managed $backup
 
     Write-Host "`nDone! Start Hollow Knight from Steam and choose Start Multiplayer." -ForegroundColor Green
 }

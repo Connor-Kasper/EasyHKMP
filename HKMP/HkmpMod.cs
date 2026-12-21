@@ -38,7 +38,22 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
     /// Construct the HKMP mod.
     /// </summary>
     public HkmpMod() : base("HKMP") {
+        // The Modding API creates the mod twice when another copy of HKMP is loaded, and then starts neither
+        if (!_checkedOtherCopies) {
+            _checkedOtherCopies = true;
+            _otherCopyMessage = OtherHkmp.CheckAtStart(Log);
+        }
     }
+
+    /// <summary>
+    /// Whether other copies of HKMP were looked for.
+    /// </summary>
+    private static bool _checkedOtherCopies;
+
+    /// <summary>
+    /// The message about another copy of HKMP, or null.
+    /// </summary>
+    private static GameObject _otherCopyMessage;
 
     /// <inheritdoc />
     public override string GetVersion() {
@@ -68,6 +83,22 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
         gameObject.AddComponent<MonoBehaviourUtil>();
 
         Updater.RemoveOldFiles();
+
+        if (_otherCopyMessage != null) {
+            Object.Destroy(_otherCopyMessage);
+        }
+
+        var modDir = System.IO.Path.GetDirectoryName(typeof(HkmpMod).Assembly.Location);
+        var lumaflyDir = System.IO.Path.Combine(
+            System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData), "HKModInstaller"
+        );
+        System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+            try {
+                Logger.Info(OtherHkmp.RegisterWithLumafly(lumaflyDir, modDir, OtherHkmp.IsLumaflyOpen));
+            } catch (System.Exception e) {
+                Logger.Warn($"Could not check Lumafly's list of mods: {e.Message}");
+            }
+        });
 
         _gameManager = new Game.GameManager(_modSettings);
 

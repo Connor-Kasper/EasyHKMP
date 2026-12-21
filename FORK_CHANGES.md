@@ -205,5 +205,13 @@ Changes made in December 2026:
   player walking out of a range (on enemies with a rigidbody, like Brooding Mawlek's arms and most husks) made the enemy
   forget the simulating player standing in it. Line of sight no longer looks for the simulating player across the room
   just because another player is in the range.
+- Easy HKMP now also works for players who have the regular HKMP from Lumafly. Lumafly put the regular HKMP back over
+  Easy HKMP when "Update all" was clicked or an HKMP add-on was installed, once its list has a newer HKMP. The installer
+  (and the mod at each start, when Lumafly is closed and manages this game) now writes Easy HKMP down in Lumafly's list
+  of mods (InstalledMods.json, a backup is kept) as a custom version of HKMP, Lumafly's own way of keeping one, so only
+  clicking Update, Reset or Reinstall on HKMP itself replaces it. HKMP add-ons keep working with it, because it is still
+  called HKMP. With a second copy of HKMP in another folder of Mods, the Modding API started neither ("Duplicate mod
+  detected"): the installer now moves such copies to Mods\Disabled, and the title screen tells players with such a copy
+  what to do.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.
