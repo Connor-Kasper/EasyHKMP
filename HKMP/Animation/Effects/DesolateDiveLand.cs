@@ -1,4 +1,5 @@
 using System.Collections;
+using Hkmp.Game.Client.Skin;
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
@@ -12,12 +13,13 @@ namespace Hkmp.Animation.Effects;
 internal class DesolateDiveLand : DamageAnimationEffect {
     /// <inheritdoc/>
     public override void Play(GameObject playerObject, bool[] effectInfo) {
+        RemoteNail.TakeSpellInfo(playerObject, effectInfo);
         MonoBehaviourUtil.Instance.StartCoroutine(PlayEffectInCoroutine(playerObject));
     }
 
     /// <inheritdoc/>
     public override bool[] GetEffectInfo() {
-        return null;
+        return RemoteNail.GetSpellInfo();
     }
 
     /// <summary>
@@ -52,7 +54,9 @@ internal class DesolateDiveLand : DamageAnimationEffect {
             qSlamObject,
             playerSpells.transform
         );
+        RemoteNail.PreventBounce(quakeSlam);
         quakeSlam.SetActive(true);
+        SpellLook.Dress(quakeSlam, playerObject);
         quakeSlam.layer = 9;
 
         var hitL = quakeSlam.FindGameObjectInChildren("Hit L");
@@ -76,6 +80,7 @@ internal class DesolateDiveLand : DamageAnimationEffect {
             playerSpells.transform
         );
         quakePillar.SetActive(true);
+        SpellLook.Dress(quakePillar, playerObject);
 
         // Wait a second
         yield return new WaitForSeconds(1.0f);

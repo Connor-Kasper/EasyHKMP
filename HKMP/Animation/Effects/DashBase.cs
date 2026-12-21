@@ -135,6 +135,8 @@ internal abstract class DashBase : DamageAnimationEffect {
                     playerAttacks.transform
                 );
                 sharpShadowObject.name = "Sharp Shadow";
+                RemoteNail.SetDamage(sharpShadowObject, effectInfo);
+                RemoteNail.PreventBounce(sharpShadowObject);
                 sharpShadowObject.SetActive(true);
                 sharpShadowObject.layer = 17;
 

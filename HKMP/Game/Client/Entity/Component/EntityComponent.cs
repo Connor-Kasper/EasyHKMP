@@ -97,5 +97,22 @@ internal enum EntityComponentType : ushort {
     FlipPlatform,
     DreamPlatform,
     HazardRespawn,
-    Health
+    Health,
+    ChildVisibility,
+    /// <summary>
+    /// An FSM action from before the player entered the room, with its age in milliseconds in front.
+    /// </summary>
+    RecentFsm,
+    /// <summary>
+    /// The layer and depth of the object, see <see cref="TransformComponent"/>.
+    /// </summary>
+    Transform,
+    /// <summary>
+    /// The states of the FSMs of objects that hold the entity, see <see cref="ParentFsmComponent"/>.
+    /// </summary>
+    ParentFsm,
+    /// <summary>
+    /// The clips that the animated children of an entity play.
+    /// </summary>
+    ChildAnimation
 }

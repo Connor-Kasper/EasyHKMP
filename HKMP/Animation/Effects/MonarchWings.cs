@@ -1,4 +1,5 @@
-﻿using Hkmp.Util;
+﻿using Hkmp.Game.Client.Skin;
+using Hkmp.Util;
 using UnityEngine;
 
 namespace Hkmp.Animation.Effects;
@@ -18,6 +19,7 @@ internal class MonarchWings : AnimationEffect {
             playerEffects.transform
         );
         doubleJumpWings.SetActive(true);
+        SpellLook.Dress(doubleJumpWings, playerObject);
 
         // Find and spawn the flash object
         var doubleJumpFlashPrefab = HeroController.instance.dJumpFlashPrefab;

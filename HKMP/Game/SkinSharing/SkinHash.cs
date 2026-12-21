@@ -20,6 +20,18 @@ internal static class SkinHash {
     public static string ToText(byte[] bytes) => BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
 
     /// <summary>
+    /// Turn the text of a hash into its bytes.
+    /// </summary>
+    public static byte[] ToBytes(string hash) {
+        var bytes = new byte[Size];
+        for (var i = 0; i < Size; i++) {
+            bytes[i] = Convert.ToByte(hash.Substring(i * 2, 2), 16);
+        }
+
+        return bytes;
+    }
+
+    /// <summary>
     /// Whether the given text is a hash. Only those are used in names of files.
     /// </summary>
     public static bool IsValid(string hash) {
@@ -67,8 +79,8 @@ internal static class SkinHash {
             return;
         }
 
-        for (var i = 0; i < Size; i++) {
-            packet.Write(Convert.ToByte(hash.Substring(i * 2, 2), 16));
+        foreach (var value in ToBytes(hash)) {
+            packet.Write(value);
         }
     }
 

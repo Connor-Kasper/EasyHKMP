@@ -22,9 +22,14 @@ internal class SkinRequest : IPacketData {
     public bool DropReliableDataIfNewerExists => true;
 
     /// <summary>
-    /// The hash of the skin.
+    /// The hash of the skin, or of its spells.
     /// </summary>
     public string Hash { get; set; }
+
+    /// <summary>
+    /// The hash of the skin whose spells these are, or null if the skin itself is needed.
+    /// </summary>
+    public string SpellsOf { get; set; }
 
     /// <summary>
     /// The indices of the pieces. Can be empty, which tells that the player still waits for earlier ones.
@@ -34,6 +39,7 @@ internal class SkinRequest : IPacketData {
     /// <inheritdoc />
     public void WriteData(IPacket packet) {
         SkinHash.Write(packet, Hash);
+        SkinHash.Write(packet, SpellsOf);
 
         var count = (byte) System.Math.Min(byte.MaxValue, Indices.Count);
         packet.Write(count);
@@ -45,6 +51,7 @@ internal class SkinRequest : IPacketData {
     /// <inheritdoc />
     public void ReadData(IPacket packet) {
         Hash = SkinHash.Read(packet);
+        SpellsOf = SkinHash.Read(packet);
 
         var count = packet.ReadByte();
         for (var i = 0; i < count; i++) {

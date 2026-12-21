@@ -37,34 +37,16 @@ internal class HealthList {
     /// </summary>
     /// <param name="players">The name, the health, the look of the masks and whether they are in our room, for each player.</param>
     public void SetRows(IReadOnlyList<(string Name, PlayerHealth Health, MaskLook Look, bool IsHere)> players) {
-        // The game hides its own health for the inventory and cutscenes
-        var isHudOut = players.Count > 0 && IsHudOut();
+        // The game hides its own health for the inventory and cutscenes, and covers it with its fades
+        var opacity = players.Count > 0 ? HudVisibility.GetOpacity() : 0f;
 
         for (var i = 0; i < MaxRows; i++) {
-            if (i < players.Count && !isHudOut) {
-                _rows[i].Show(players[i].Name, players[i].Health, players[i].Look, players[i].IsHere);
+            if (i < players.Count && opacity > 0.01f) {
+                _rows[i].Show(players[i].Name, players[i].Health, players[i].Look, players[i].IsHere, opacity);
             } else {
                 _rows[i].Hide();
             }
         }
-    }
-
-    private static PlayMakerFSM _hud;
-
-    private static bool IsHudOut() {
-        if (!_hud) {
-            var cameras = GameCameras.instance;
-            if (!cameras || !cameras.hudCanvas) {
-                return true;
-            }
-
-            _hud = PlayMakerFSM.FindFsmOnGameObject(cameras.hudCanvas, "Slide Out");
-            if (!_hud) {
-                return false;
-            }
-        }
-
-        return _hud.ActiveStateName.Contains("Out");
     }
 
     /// <summary>
@@ -112,9 +94,9 @@ internal class HealthList {
             return graphic;
         }
 
-        public void Show(string name, PlayerHealth health, MaskLook look, bool isHere) {
+        public void Show(string name, PlayerHealth health, MaskLook look, bool isHere, float opacity) {
             // Somebody in another room is less bright
-            var brightness = isHere ? 1f : 0.65f;
+            var brightness = (isHere ? 1f : 0.65f) * opacity;
             _name.text = name;
             _name.color = new Color(1f, 1f, 1f, brightness);
 

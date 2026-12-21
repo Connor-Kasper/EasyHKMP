@@ -60,8 +60,6 @@ internal class ConnectInterface {
     /// </summary>
     private const float FieldWidth = 340f;
 
-    private const float BackWidth = 160f;
-
     /// <summary>
     /// The maximum number of hosting friends to show.
     /// </summary>
@@ -135,7 +133,6 @@ internal class ConnectInterface {
 
     private ITextComponent _friendsText;
     private readonly ButtonComponent[] _friendButtons = new ButtonComponent[MaxFriends];
-    private ButtonComponent _friendsBackButton;
 
     private readonly ComponentGroup _feedbackGroup;
     private readonly ImageComponent _feedbackLine;
@@ -264,6 +261,19 @@ internal class ConnectInterface {
     /// Go back to the first page.
     /// </summary>
     public void ShowHomePage() => ShowPage(_homePage);
+
+    /// <summary>
+    /// Go back to the first page, for the back button of the menu below the panel.
+    /// </summary>
+    /// <returns>Whether another page was open, otherwise the menu should close.</returns>
+    public bool GoBack() {
+        if (_currentPage == _homePage) {
+            return false;
+        }
+
+        OpenPage(_homePage);
+        return true;
+    }
 
     /// <summary>
     /// Switch to a page when the player presses a button, which also hides messages about the previous page.
@@ -402,7 +412,7 @@ internal class ConnectInterface {
         y = CreateStartButton(_hostPage, y, "My Steam friends", () => HostOverSteam(HostMode.SteamFriends));
         y = CreateStartButton(_hostPage, y, "Only people I invite", () => HostOverSteam(HostMode.CodeOnly));
 
-        CreateBackButton(_hostPage, y - Spacing);
+        EndPage(_hostPage, y);
     }
 
     /// <summary>
@@ -449,7 +459,7 @@ internal class ConnectInterface {
             y -= ButtonComponent.DefaultHeight + Spacing;
         }
 
-        _friendsBackButton = CreateBackButton(_friendsPage, y);
+        EndPage(_friendsPage, y);
     }
 
     private void CreateCodePage() {
@@ -465,7 +475,7 @@ internal class ConnectInterface {
         y -= InputComponent.DefaultHeight + Spacing * 2f;
 
         y = CreateStartButton(_codePage, y, "Join", OnJoinCodePressed);
-        CreateBackButton(_codePage, y - Spacing);
+        EndPage(_codePage, y);
     }
 
     private void CreateDirectPage() {
@@ -497,7 +507,7 @@ internal class ConnectInterface {
 
         y = CreateStartButton(_directPage, y, "Join this address", OnJoinAddressPressed);
         y = CreateStartButton(_directPage, y, "Host on this port", OnHostPortPressed);
-        CreateBackButton(_directPage, y - Spacing);
+        EndPage(_directPage, y);
     }
 
     /// <summary>
@@ -614,13 +624,11 @@ internal class ConnectInterface {
     }
 
     /// <summary>
-    /// Create the button at the bottom of a page that goes back to the first page.
+    /// Store where a page ends. The back button of the menu below the panel goes back to the first page.
     /// </summary>
-    private ButtonComponent CreateBackButton(ComponentGroup page, float y) {
-        _pageBottoms[page] = y - ButtonComponent.DefaultHeight;
-
-        return CreateButtonComponent(page, y, BackWidth, "< Back", () => OpenPage(_homePage));
-    }
+    /// <param name="page">The page.</param>
+    /// <param name="y">The vertical position below the last component, like the methods above return.</param>
+    private void EndPage(ComponentGroup page, float y) => _pageBottoms[page] = y + Spacing;
 
     private static ButtonComponent CreateButtonComponent(
         ComponentGroup group,
@@ -799,11 +807,10 @@ internal class ConnectInterface {
             button.SetActive(true);
         }
 
-        // The button to go back is right below the last friend
-        var y = _friendButtons[0].GetPosition().y -
+        // The page ends right below the last friend
+        var y = _friendButtons[0].GetPosition().y + ButtonComponent.DefaultHeight / 2f -
                 System.Math.Min(friends.Count, MaxFriends) * (ButtonComponent.DefaultHeight + Spacing);
-        _friendsBackButton.SetPosition(new Vector2(CenterX, y));
-        _pageBottoms[_friendsPage] = y - ButtonComponent.DefaultHeight / 2f;
+        EndPage(_friendsPage, y);
 
         UpdateLayout();
     }

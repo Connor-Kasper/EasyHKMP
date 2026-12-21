@@ -18,6 +18,11 @@ internal class MonoBehaviourUtil : MonoBehaviour {
     /// </summary>
     public event Action OnUpdateEvent;
 
+    /// <summary>
+    /// Event that is executed each Unity frame after all updates, when objects are where they will be drawn.
+    /// </summary>
+    public event Action OnLateUpdateEvent;
+
     public void Awake() {
         if (Instance != null) {
             Destroy(this);
@@ -29,6 +34,10 @@ internal class MonoBehaviourUtil : MonoBehaviour {
 
     public void Update() {
         OnUpdateEvent?.Invoke();
+    }
+
+    public void LateUpdate() {
+        OnLateUpdateEvent?.Invoke();
     }
 
     /// <summary>

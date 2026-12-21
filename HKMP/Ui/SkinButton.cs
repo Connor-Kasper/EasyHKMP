@@ -8,19 +8,20 @@ using UnityEngine.UI;
 namespace Hkmp.Ui;
 
 /// <summary>
-/// The button in the top right corner of the pause menu that shows the skin of the player.
+/// The button at the top left of the pause menu that shows the skin of the player.
 /// </summary>
 internal class SkinButton : Component.Component {
-    public const float Width = 136f;
+    private const float Width = 136f;
 
     private const float Height = 172f;
     private const float KnightBottom = 46f;
     private const float KnightHeight = 112f;
 
     /// <summary>
-    /// The distance to the sides of the screen.
+    /// The distance to the left of the screen and to its top, where the health and Geo of the player are.
     /// </summary>
-    private const float Margin = 30f;
+    private const float Left = 30f;
+    private const float Top = 230f;
 
     private const float ProblemHeight = 92f;
 
@@ -38,7 +39,7 @@ internal class SkinButton : Component.Component {
 
     public SkinButton(ComponentGroup group, Action onPress) : base(
         group,
-        new Vector2(1920f - Margin - Width / 2f, 1080f - Margin - Height / 2f),
+        new Vector2(Left + Width / 2f, 1080f - Top - Height / 2f),
         new Vector2(Width, Height)
     ) {
         _background = GameObject.AddComponent<Image>();

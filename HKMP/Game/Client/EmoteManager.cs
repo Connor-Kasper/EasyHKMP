@@ -306,6 +306,9 @@ internal class EmoteManager {
 
         public void Destroy() {
             if (_object) {
+                // It is only gone at the end of the frame. A new emote of this frame has the same name, and the head labels
+                // find the first child with that name
+                _object.name = "Old Emote";
                 Object.Destroy(_object);
             }
         }

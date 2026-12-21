@@ -33,6 +33,7 @@ internal class DungTrail : AnimationEffect {
         );
         dungTrail.SetActive(true);
         RemoteNail.Mark(dungTrail, playerObject);
+        RemoteNail.PreventBounce(dungTrail);
 
         // Check whether we have already created a dung particle, and if so, we don't need to create another
         var playerEffects = playerObject.FindGameObjectInChildren("Effects");

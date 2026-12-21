@@ -240,5 +240,14 @@ internal enum EntityType {
     HeavyZoteling,
     AbsoluteRadiance,
     RadiancePlatform,
-    RadianceAbyss
+    RadianceAbyss,
+    FailedChampion,
+    MossyVagabond,
+    HuskMyla,
+    EntombedHusk,
+    RoyalRetainer,
+    MightyZoteling,
+    UumuuJellyfishSpawner,
+    UumuuJellyfish,
+    MarkothNail
 }

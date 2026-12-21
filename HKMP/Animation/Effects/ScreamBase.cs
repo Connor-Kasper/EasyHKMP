@@ -1,4 +1,5 @@
 using System.Collections;
+using Hkmp.Game.Client.Skin;
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
@@ -19,9 +20,12 @@ internal abstract class ScreamBase : DamageAnimationEffect {
     /// <param name="screamClipName">The name of the scream audio clip.</param>
     /// <param name="screamObjectName">The name of the scream object.</param>
     /// <param name="damage">The damage it should do.</param>
+    /// <param name="effectInfo">A boolean array containing effect info.</param>
     /// <returns>An enumerator for the coroutine.</returns>
     protected IEnumerator Play(GameObject playerObject, string screamClipName, string screamObjectName,
-        int damage) {
+        int damage, bool[] effectInfo) {
+        RemoteNail.TakeSpellInfo(playerObject, effectInfo);
+
         var spellControl = HeroController.instance.spellControl;
 
         var audioObject = AudioUtil.GetAudioSourceObject(playerObject);
@@ -44,7 +48,9 @@ internal abstract class ScreamBase : DamageAnimationEffect {
             scrHeadsObject,
             playerSpells.transform
         );
+        RemoteNail.PreventBounce(screamHeads);
         screamHeads.SetActive(true);
+        SpellLook.Dress(screamHeads, playerObject);
         screamHeads.layer = 9;
 
         // We don't want to deactivate this when the local player is being hit 
@@ -71,6 +77,6 @@ internal abstract class ScreamBase : DamageAnimationEffect {
 
     /// <inheritdoc/>
     public override bool[] GetEffectInfo() {
-        return null;
+        return RemoteNail.GetSpellInfo();
     }
 }

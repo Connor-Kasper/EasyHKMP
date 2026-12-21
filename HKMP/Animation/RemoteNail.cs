@@ -5,6 +5,7 @@ using Hkmp.Animation.Effects;
 using Hkmp.Game.Client.Entity;
 using Hkmp.Game.Client.Room;
 using Hkmp.Util;
+using HutongGames.PlayMaker.Actions;
 using Mono.Cecil.Cil;
 using MonoMod.Cil;
 using UnityEngine;
@@ -13,8 +14,8 @@ using Logger = Hkmp.Logging.Logger;
 namespace Hkmp.Animation;
 
 /// <summary>
-/// Remembers how hard the nail of another player hits. The nail swings that we show for other players are copies of our
-/// own, so without this, enemies would take the damage of our nail instead of theirs.
+/// Remembers how hard the nail and the spells of another player hit. The attacks that we show for other players are copies
+/// of our own, so without this, enemies would take the damage of our nail and charms instead of theirs.
 /// </summary>
 internal class RemoteNail : MonoBehaviour {
     /// <summary>
@@ -27,6 +28,22 @@ internal class RemoteNail : MonoBehaviour {
     /// </summary>
     private const string NailArtFsm = "nailart_damage";
     private const float FuryMultiplier = 1.75f;
+
+    /// <summary>
+    /// The FSM with which most attacks hurt enemies, its variable for the damage, and the FSM that gives Thorns of Agony the
+    /// damage of our own nail.
+    /// </summary>
+    private const string DamageFsm = "damages_enemy";
+    private const string DamageVariable = "damageDealt";
+    private const string ThornsFsm = "set_thorn_damage";
+
+    /// <summary>
+    /// The damage and the scale of the flukes of Flukenest, without and with Shaman Stone.
+    /// </summary>
+    private const int FlukeDamage = 4;
+    private const int StrongFlukeDamage = 5;
+    private static readonly Vector2 FlukeScale = new(0.7f, 0.9f);
+    private static readonly Vector2 StrongFlukeScale = new(0.9f, 1.2f);
 
     /// <summary>
     /// Whether attacks of other players go through the enemies in our game, because every player has their own enemies.
@@ -46,6 +63,12 @@ internal class RemoteNail : MonoBehaviour {
     private static bool _isRemoteHit;
 
     /// <summary>
+    /// Whether the hit of another player that is applied right now already has the damage of that player, because it was
+    /// sent by them.
+    /// </summary>
+    public static bool IsExactDamage { get; set; }
+
+    /// <summary>
     /// The damage of a nail swing of the player, including charms, or 0 if it is not known yet.
     /// </summary>
     private int _damage;
@@ -57,12 +80,18 @@ internal class RemoteNail : MonoBehaviour {
     private int _nailArtDamage;
 
     /// <summary>
+    /// Whether the player has the charm Shaman Stone.
+    /// </summary>
+    private bool _hasShamanStone;
+
+    /// <summary>
     /// Register the hooks for hits by other players.
     /// </summary>
     public static void RegisterHooks() {
         On.HealthManager.Hit += OnHit;
         On.SpellFluke.DoDamage += OnFlukeDamage;
         On.DamageEffectTicker.Update += OnCloudUpdate;
+        On.HutongGames.PlayMaker.Actions.PlayerDataBoolTest.OnEnter += OnCharmTest;
         On.HeroController.SoulGain += OnSoulGain;
         On.HeroController.RecoilLeft += OnRecoilLeft;
         On.HeroController.RecoilRight += OnRecoilRight;
@@ -78,6 +107,7 @@ internal class RemoteNail : MonoBehaviour {
         On.HealthManager.Hit -= OnHit;
         On.SpellFluke.DoDamage -= OnFlukeDamage;
         On.DamageEffectTicker.Update -= OnCloudUpdate;
+        On.HutongGames.PlayMaker.Actions.PlayerDataBoolTest.OnEnter -= OnCharmTest;
         On.HeroController.SoulGain -= OnSoulGain;
         On.HeroController.RecoilLeft -= OnRecoilLeft;
         On.HeroController.RecoilRight -= OnRecoilRight;
@@ -95,10 +125,17 @@ internal class RemoteNail : MonoBehaviour {
     /// Add the damage of our nail for the given effect to its effect info.
     /// </summary>
     public static bool[] AddDamage(bool[] effectInfo, IAnimationEffect effect) {
+        return AddDamage(effectInfo, IsNailArt(effect) ? GetLocalNailArtDamage() : GetLocalDamage());
+    }
+
+    /// <summary>
+    /// Add the given damage to an effect info, which can be null.
+    /// </summary>
+    private static bool[] AddDamage(bool[] effectInfo, int damage) {
         effectInfo ??= [];
 
         var length = effectInfo.Length;
-        var damage = Mathf.Clamp(IsNailArt(effect) ? GetLocalNailArtDamage() : GetLocalDamage(), 0, (1 << Bits) - 1);
+        damage = Mathf.Clamp(damage, 0, (1 << Bits) - 1);
 
         Array.Resize(ref effectInfo, length + Bits);
         for (var i = 0; i < Bits; i++) {
@@ -112,7 +149,85 @@ internal class RemoteNail : MonoBehaviour {
     /// Mark an attack that is not attached to the object of the player as an attack of that player.
     /// </summary>
     public static void Mark(GameObject attack, GameObject playerObject) {
-        attack.AddComponent<RemoteNail>()._damage = Get(playerObject)._damage;
+        var remoteNail = attack.AddComponent<RemoteNail>();
+        var player = Get(playerObject);
+        remoteNail._damage = player._damage;
+        remoteNail._hasShamanStone = player._hasShamanStone;
+    }
+
+    /// <summary>
+    /// Get the effect info of our spells that only depend on Shaman Stone.
+    /// </summary>
+    public static bool[] GetSpellInfo() => [PlayerData.instance.GetBool(nameof(PlayerData.equippedCharm_19))];
+
+    /// <summary>
+    /// Store whether the given player casts a spell with Shaman Stone.
+    /// </summary>
+    public static void SetShamanStone(GameObject playerObject, bool hasShamanStone) =>
+        Get(playerObject)._hasShamanStone = hasShamanStone;
+
+    /// <summary>
+    /// Store the effect info of a spell that only depends on Shaman Stone for the given player.
+    /// </summary>
+    public static void TakeSpellInfo(GameObject playerObject, bool[] effectInfo) =>
+        SetShamanStone(playerObject, effectInfo is { Length: > 0 } && effectInfo[0]);
+
+    /// <summary>
+    /// Get the effect info with the damage of our Thorns of Agony.
+    /// </summary>
+    public static bool[] GetThornsInfo() =>
+        AddDamage(null, PlayerData.instance.GetInt(nameof(PlayerData.nailDamage)));
+
+    /// <summary>
+    /// Get the effect info with the damage of our Sharp Shadow, which the game updates when the nail or charms change.
+    /// </summary>
+    public static bool[] GetSharpShadowInfo() {
+        var hero = HeroController.instance;
+        var sharpShadow = hero ? hero.transform.Find("Attacks/Sharp Shadow") : null;
+        var fsm = sharpShadow ? sharpShadow.gameObject.LocateMyFSM(DamageFsm) : null;
+        return AddDamage(null, fsm ? fsm.FsmVariables.GetFsmInt(DamageVariable).Value : 0);
+    }
+
+    /// <summary>
+    /// Let a copy of Thorns of Agony or Sharp Shadow do the damage in the given effect info. This needs to happen before the
+    /// copy becomes active.
+    /// </summary>
+    public static void SetDamage(GameObject attack, bool[] effectInfo) {
+        var damage = effectInfo is { Length: Bits } ? ReadDamage(effectInfo, 0) : 0;
+        if (damage == 0) {
+            return;
+        }
+
+        foreach (var fsm in attack.GetComponentsInChildren<PlayMakerFSM>(true)) {
+            if (fsm.FsmName == ThornsFsm) {
+                fsm.enabled = false;
+                Destroy(fsm);
+            } else if (fsm.FsmName == DamageFsm) {
+                fsm.FsmVariables.GetFsmInt(DamageVariable).Value = damage;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Give the flukes of another player the damage and size that they have for that player.
+    /// </summary>
+    public static void SetUpFluke(SpellFluke fluke, bool hasShamanStone) {
+        RoomObjects.Set(fluke, "damage", hasShamanStone ? StrongFlukeDamage : FlukeDamage);
+
+        var range = hasShamanStone ? StrongFlukeScale : FlukeScale;
+        var scale = UnityEngine.Random.Range(range.x, range.y);
+        fluke.transform.localScale = new Vector3(scale, scale, 0f);
+    }
+
+    /// <summary>
+    /// Make sure that our nail does not bounce off an attack of another player, like it does not bounce off our own.
+    /// </summary>
+    public static void PreventBounce(GameObject attack) {
+        foreach (var collider in attack.GetComponentsInChildren<Collider2D>(true)) {
+            if (!collider.GetComponent<NonBouncer>()) {
+                collider.gameObject.AddComponent<NonBouncer>();
+            }
+        }
     }
 
     /// <summary>
@@ -135,12 +250,7 @@ internal class RemoteNail : MonoBehaviour {
         }
 
         var length = effectInfo.Length - Bits;
-        var damage = 0;
-        for (var i = 0; i < Bits; i++) {
-            if (effectInfo[length + i]) {
-                damage |= 1 << i;
-            }
-        }
+        var damage = ReadDamage(effectInfo, length);
 
         var remoteNail = Get(playerObject);
         if (IsNailArt(effect)) {
@@ -154,6 +264,20 @@ internal class RemoteNail : MonoBehaviour {
     }
 
     /// <summary>
+    /// Read the damage that starts at the given index of an effect info.
+    /// </summary>
+    private static int ReadDamage(bool[] effectInfo, int start) {
+        var damage = 0;
+        for (var i = 0; i < Bits; i++) {
+            if (effectInfo[start + i]) {
+                damage |= 1 << i;
+            }
+        }
+
+        return damage;
+    }
+
+    /// <summary>
     /// Get the damage of our own nail swings, including charms.
     /// </summary>
     private static int GetLocalDamage() {
@@ -163,14 +287,14 @@ internal class RemoteNail : MonoBehaviour {
         }
 
         var slash = hero.transform.Find("Attacks/Slash");
-        var fsm = slash ? slash.gameObject.LocateMyFSM("damages_enemy") : null;
+        var fsm = slash ? slash.gameObject.LocateMyFSM(DamageFsm) : null;
         if (!fsm) {
             return PlayerData.instance.GetInt(nameof(PlayerData.nailDamage));
         }
 
         var variables = fsm.FsmVariables;
         return Mathf.RoundToInt(
-            variables.GetFsmInt("damageDealt").Value * variables.GetFsmFloat("Multiplier").Value
+            variables.GetFsmInt(DamageVariable).Value * variables.GetFsmFloat("Multiplier").Value
         );
     }
 
@@ -201,7 +325,7 @@ internal class RemoteNail : MonoBehaviour {
             return;
         }
 
-        if (hitInstance.AttackType is AttackTypes.Nail or AttackTypes.NailBeam) {
+        if (hitInstance.AttackType is AttackTypes.Nail or AttackTypes.NailBeam && !IsExactDamage) {
             var isNailArt = hitInstance.Source.LocateMyFSM(NailArtFsm);
             var remoteDamage = isNailArt ? remoteNail._nailArtDamage : remoteNail._damage;
             var localDamage = isNailArt ? GetLocalNailArtDamage() : GetLocalDamage();
@@ -254,6 +378,26 @@ internal class RemoteNail : MonoBehaviour {
             // They stay in the list until they leave the cloud, like other enemies
             enemies.AddRange(ignored);
         }
+    }
+
+    /// <summary>
+    /// Callback method for when an FSM asks whether a charm is equipped. Spells do this for Shaman Stone to choose their
+    /// damage, and for a spell of another player, the charms of that player count.
+    /// </summary>
+    private static void OnCharmTest(
+        On.HutongGames.PlayMaker.Actions.PlayerDataBoolTest.orig_OnEnter orig,
+        PlayerDataBoolTest self
+    ) {
+        var remoteNail = self.boolName.Value == nameof(PlayerData.equippedCharm_19) && self.Owner
+            ? self.Owner.GetComponentInParent<RemoteNail>()
+            : null;
+        if (!remoteNail) {
+            orig(self);
+            return;
+        }
+
+        self.Fsm.Event(remoteNail._hasShamanStone ? self.isTrue : self.isFalse);
+        self.Finish();
     }
 
     private static void OnSoulGain(On.HeroController.orig_SoulGain orig, HeroController self) {

@@ -63,6 +63,9 @@ internal enum RoomEventType : byte {
     /// <summary>A helper of the player, such as Grimmchild, hit an enemy that another player simulates.</summary>
     HelperHit = 17,
 
+    /// <summary>A player in the room wears Grimmchild, so a Grimmkin can appear.</summary>
+    GrimmchildWorn = 18,
+
     /// <summary>A player took something that is counted, with the rule Shared Items. Only for the server.</summary>
     ItemFound = 30,
 
@@ -73,7 +76,10 @@ internal enum RoomEventType : byte {
     ItemReceived = 32,
 
     /// <summary>Other players took these objects. Only sent by the server.</summary>
-    ItemsGone = 33
+    ItemsGone = 33,
+
+    /// <summary>Whether the player may change the Game Rules. Only sent by the server.</summary>
+    RulePermission = 40
 }
 
 /// <summary>
@@ -125,6 +131,11 @@ internal class RoomEvent : IPacketData {
     /// </summary>
     public bool IsItem => Type is RoomEventType.ItemFound or RoomEventType.ItemGrant or RoomEventType.ItemReceived
         or RoomEventType.ItemsGone;
+
+    /// <summary>
+    /// Whether only the server sends the event, about the player that gets it.
+    /// </summary>
+    public bool IsFromServer => Type is RoomEventType.RulePermission;
 
     /// <summary>
     /// The ID of the player that sent the event. Filled in by the server.

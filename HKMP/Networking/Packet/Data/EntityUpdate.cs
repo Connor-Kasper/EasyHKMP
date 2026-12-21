@@ -67,6 +67,10 @@ internal class EntityUpdate : BaseEntityUpdate {
     /// The wrap mode of the animation.
     /// </summary>
     public byte AnimationWrapMode { get; set; }
+    /// <summary>
+    /// The frame of the animation that the entity started or stopped on.
+    /// </summary>
+    public byte AnimationFrame { get; set; }
 
     /// <summary>
     /// Construct the entity update data.
@@ -111,6 +115,7 @@ internal class EntityUpdate : BaseEntityUpdate {
         if (UpdateTypes.Contains(EntityUpdateType.Animation)) {
             packet.Write(AnimationId);
             packet.Write(AnimationWrapMode);
+            packet.Write(AnimationFrame);
         }
     }
 
@@ -146,6 +151,7 @@ internal class EntityUpdate : BaseEntityUpdate {
         if (UpdateTypes.Contains(EntityUpdateType.Animation)) {
             AnimationId = packet.ReadByte();
             AnimationWrapMode = packet.ReadByte();
+            AnimationFrame = packet.ReadByte();
         }
     }
 
@@ -352,38 +358,41 @@ internal class EntityUpdate : BaseEntityUpdate {
         /// </summary>
         /// <param name="data">Another instance of ScaleData.</param>
         public void Merge(ScaleData data) {
+            // A flip after a whole scale keeps that scale's size, which a flip alone doesn't carry. Data to be sent has
+            // the whole new scale, read data only the new sign
+            var keepX = x && !xFlipped && data.x && data.xFlipped;
+            var keepY = y && !yFlipped && data.y && data.yFlipped;
+            var keepZ = z && !zFlipped && data.z && data.zFlipped;
+
             x |= data.x;
             y |= data.y;
             z |= data.z;
 
-            if (data.x) {
+            if (keepX) {
+                xScale = origin ? data.xScale : System.Math.Abs(xScale) * (data.xPos ? 1 : -1);
+            } else if (data.x) {
+                // Both, because data that was read has the sign of a flip and data that is to be sent has the scale
                 xFlipped = data.xFlipped;
-
-                if (data.xFlipped) {
-                    xPos = data.xPos;
-                } else {
-                    xScale = data.xScale;
-                }
+                xPos = data.xPos;
+                xScale = data.xScale;
             }
             
-            if (data.y) {
+            if (keepY) {
+                yScale = origin ? data.yScale : System.Math.Abs(yScale) * (data.yPos ? 1 : -1);
+            } else if (data.y) {
+                // Both, because data that was read has the sign of a flip and data that is to be sent has the scale
                 yFlipped = data.yFlipped;
-
-                if (data.yFlipped) {
-                    yPos = data.yPos;
-                } else {
-                    yScale = data.yScale;
-                }
+                yPos = data.yPos;
+                yScale = data.yScale;
             }
             
-            if (data.z) {
+            if (keepZ) {
+                zScale = origin ? data.zScale : System.Math.Abs(zScale) * (data.zPos ? 1 : -1);
+            } else if (data.z) {
+                // Both, because data that was read has the sign of a flip and data that is to be sent has the scale
                 zFlipped = data.zFlipped;
-
-                if (data.zFlipped) {
-                    zPos = data.zPos;
-                } else {
-                    zScale = data.zScale;
-                }
+                zPos = data.zPos;
+                zScale = data.zScale;
             }
         }
 

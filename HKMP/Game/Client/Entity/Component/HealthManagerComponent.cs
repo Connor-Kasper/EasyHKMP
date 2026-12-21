@@ -1,6 +1,7 @@
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Util;
+using Modding;
 using UnityEngine;
 using Logger = Hkmp.Logging.Logger;
 
@@ -40,7 +41,24 @@ internal class HealthManagerComponent : EntityComponent {
     private int? _lastHealth;
 
     /// <summary>
-    /// Event for when we hear while entering the room that the enemy already died there.
+    /// How often the enemy came back after it died, as far as we know. It is sent with its health and death, so that a late
+    /// or resent health from before a death does not bring the copy back. Only a newer life does that.
+    /// </summary>
+    private byte _life;
+
+    /// <summary>
+    /// The life in which the copy died, see <see cref="_life"/>.
+    /// </summary>
+    private byte _deathLife;
+
+    /// <summary>
+    /// Whether the health manager of the host object was dead in the last update in which we simulated the enemy.
+    /// </summary>
+    private bool _hostWasDead;
+
+    /// <summary>
+    /// Event for when we hear that the enemy died: while entering the room after it died there, or for a boss with its own
+    /// death, which the game only reports through its FSM.
     /// </summary>
     public event System.Action DiedEarlierEvent;
 
@@ -56,6 +74,7 @@ internal class HealthManagerComponent : EntityComponent {
         _lastInvincibleFromDirection = healthManager.Host.InvincibleFromDirection;
 
         On.HealthManager.Die += HealthManagerOnDie;
+        On.HealthManager.SendDeathEvent += HealthManagerOnSendDeathEvent;
         MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
     }
 
@@ -95,6 +114,12 @@ internal class HealthManagerComponent : EntityComponent {
 
         Logger.Info("HealthManager Die was called on host entity");
 
+        // An enemy with a special death only goes on to its next phase. Some FSMs make the enemy alive again right away,
+        // before the next update would see it dead, such as that of the Flukefeys
+        if (!self.GetIsDead() && !ReflectionHelper.GetField<HealthManager, bool>(self, "hasSpecialDeath")) {
+            _hostWasDead = true;
+        }
+
         orig(self, attackDirection, attackType, ignoreEvasion);
 
         var data = new EntityNetworkData {
@@ -111,6 +136,7 @@ internal class HealthManagerComponent : EntityComponent {
         data.Packet.Write((byte)attackType);
 
         data.Packet.Write(ignoreEvasion);
+        data.Packet.Write(_life);
 
         SendData(data);
 
@@ -123,9 +149,32 @@ internal class HealthManagerComponent : EntityComponent {
                 Type = EntityComponentType.Health
             };
             healthData.Packet.Write(DeadHealth);
+            healthData.Packet.Write(_life);
 
             SendData(healthData);
         }
+    }
+
+    /// <summary>
+    /// Bosses with their own death, such as Grimm, never call Die. Their FSM reports the death at the end of it, which also
+    /// ends a fight in Godhome. The others hear it as the health of a dead enemy, also when they enter the room later.
+    /// </summary>
+    private void HealthManagerOnSendDeathEvent(On.HealthManager.orig_SendDeathEvent orig, HealthManager self) {
+        orig(self);
+
+        if (self != _healthManager.Host || IsControlled || _lastHealth == DeadHealth) {
+            return;
+        }
+
+        _lastHealth = DeadHealth;
+
+        var healthData = new EntityNetworkData {
+            Type = EntityComponentType.Health
+        };
+        healthData.Packet.Write(DeadHealth);
+        healthData.Packet.Write(_life);
+
+        SendData(healthData);
     }
 
     /// <summary>
@@ -143,14 +192,25 @@ internal class HealthManagerComponent : EntityComponent {
             return;
         }
 
+        // Enemies that the game uses again after their death, such as the Flukefeys of Flukemarm, start a new life
+        var isDead = _healthManager.Host.GetIsDead();
+        if (isDead) {
+            _hostWasDead = true;
+        } else if (_hostWasDead) {
+            _hostWasDead = false;
+            _life++;
+            _lastHealth = null;
+        }
+
         var newHealth = _healthManager.Host.hp;
-        if (newHealth != _lastHealth && !_healthManager.Host.GetIsDead()) {
+        if (newHealth != _lastHealth && !isDead) {
             _lastHealth = newHealth;
 
             var healthData = new EntityNetworkData {
                 Type = EntityComponentType.Health
             };
             healthData.Packet.Write(newHealth);
+            healthData.Packet.Write(_life);
 
             SendData(healthData);
         }
@@ -194,15 +254,34 @@ internal class HealthManagerComponent : EntityComponent {
             var attackType = (AttackTypes) data.Packet.ReadByte();
             var ignoreEvasion = data.Packet.ReadBool();
 
+            // A death from an earlier life that arrived after the enemy came back
+            if (!ReadLife(data, attackDirection.HasValue ? 7 : 3)) {
+                return;
+            }
+
+            _deathLife = _life;
+
             // Set a boolean to indicate that the client health manager is allowed to execute the Die method
             if (_healthManager.Client != null) {
                 _allowDeath = true;
                 _healthManager.Client.Die(attackDirection, attackType, ignoreEvasion);
+                OrdealCounter.OnCopyDied(_healthManager.Client.gameObject);
             }
 
             RememberDeath();
         } else if (data.Type == EntityComponentType.Health) {
             var newHealth = data.Packet.ReadInt();
+            if (!ReadLife(data, 4)) {
+                return;
+            }
+
+            // Health is only sent while the enemy is alive, so a health of the life in which the copy died arrived late,
+            // or was resent after it was lost
+            var copyIsDead = _healthManager.Client != null && _healthManager.Client.GetIsDead();
+            if (copyIsDead && _life == _deathLife && newHealth != DeadHealth) {
+                return;
+            }
+
             _lastHealth = newHealth;
 
             if (_healthManager.Host != null) {
@@ -213,8 +292,12 @@ internal class HealthManagerComponent : EntityComponent {
                 _healthManager.Client.hp = newHealth;
             }
 
-            if (alreadyInSceneUpdate && newHealth == DeadHealth) {
+            if (newHealth == DeadHealth) {
                 DiedEarlierEvent?.Invoke();
+            } else if (newHealth > 0 && copyIsDead) {
+                // Enemies that the game uses again after their death, such as the Flukefeys of Flukemarm, are made alive
+                // by their FSM, which the copy does not run. Still dead, the copy could not be hit
+                _healthManager.Client.SetIsDead(false);
             }
         } else if (data.Type == EntityComponentType.Invincibility) {
             var newInvincible = data.Packet.ReadBool();
@@ -230,6 +313,27 @@ internal class HealthManagerComponent : EntityComponent {
                 _healthManager.Client.InvincibleFromDirection = newInvincibleFromDir;
             }
         }
+    }
+
+    /// <summary>
+    /// Read the life that is sent after the other values of a health or death, if it is there.
+    /// </summary>
+    /// <param name="data">The data, read up to the life.</param>
+    /// <param name="length">The length of the values in front of the life.</param>
+    /// <returns>False if the data is from an earlier life than one we already heard of, and should be ignored.</returns>
+    private bool ReadLife(EntityNetworkData data, int length) {
+        if (data.Packet.Length <= length) {
+            return true;
+        }
+
+        var life = data.Packet.ReadByte();
+        if ((sbyte) (life - _life) < 0) {
+            Logger.Info("  Data was from an earlier life of the enemy, ignoring it");
+            return false;
+        }
+
+        _life = life;
+        return true;
     }
 
     /// <summary>
@@ -257,6 +361,7 @@ internal class HealthManagerComponent : EntityComponent {
     /// <inheritdoc />
     public override void Destroy() {
         On.HealthManager.Die -= HealthManagerOnDie;
+        On.HealthManager.SendDeathEvent -= HealthManagerOnSendDeathEvent;
         MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdate;
     }
 }

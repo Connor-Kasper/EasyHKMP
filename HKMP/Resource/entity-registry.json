@@ -64,6 +64,11 @@
         "fsm_name": "chaser"
     },
     {
+        "base_object_name": "Buzzer Col",
+        "type": "Vengefly",
+        "fsm_name": "Col Buzzer"
+    },
+    {
         "base_object_name": "Zombie Runner",
         "type": "WanderingHusk",
         "fsm_name": "Zombie Swipe"
@@ -144,6 +149,21 @@
         ]
     },
     {
+        "base_object_name": "False Knight Dream",
+        "type": "FailedChampion",
+        "fsm_name": "FalseyControl",
+        "components": [
+            "Velocity", "Music"
+        ],
+        "children": [
+            {
+                "base_object_name": "Head",
+                "type": "FalseKnightHead",
+                "fsm_name": "Health Check"
+            }
+        ]
+    },
+    {
         "base_object_name": "FK Barrel Summon",
         "type": "FalseKnightBarrels",
         "fsm_name": "summon"
@@ -192,6 +212,35 @@
         "fsm_name": "Mawlek Control",
         "components": [
             "ZPosition", "GravityScale", "Music"
+        ],
+        "children": [
+            {
+                "base_object_name": "Mawlek Arm L",
+                "type": "BroodingMawlekArm",
+                "fsm_name": "Mawlek Arm Control"
+            },
+            {
+                "base_object_name": "Mawlek Arm R",
+                "type": "BroodingMawlekArm",
+                "fsm_name": "Mawlek Arm Control"
+            },
+            {
+                "base_object_name": "Mawlek Head",
+                "type": "BroodingMawlekHead",
+                "fsm_name": "Mawlek Head"
+            },
+            {
+                "base_object_name": "Dummy",
+                "type": "BroodingMawlekDummy"
+            }
+        ]
+    },
+    {
+        "base_object_name": "Mawlek Col",
+        "type": "BroodingMawlek",
+        "fsm_name": "Mawlek Control",
+        "components": [
+            "ZPosition", "GravityScale"
         ],
         "children": [
             {
@@ -296,6 +345,11 @@
         "fsm_name": "Moss Knight Control"
     },
     {
+        "base_object_name": "Moss Knight Fat",
+        "type": "MossyVagabond",
+        "fsm_name": "Attack"
+    },
+    {
         "base_object_name": "Lazy Flyer",
         "type": "Aluba",
         "fsm_name": "Lazy Flyer",
@@ -363,6 +417,16 @@
         ]
     },
     {
+        "base_object_name": "Jellyfish Spawner",
+        "type": "UumuuJellyfishSpawner",
+        "fsm_name": "Spawn"
+    },
+    {
+        "base_object_name": "Jellyfish GG",
+        "type": "UumuuJellyfish",
+        "fsm_name": "Jellyfish"
+    },
+    {
         "base_object_name": "Quirrel Land",
         "type": "UumuuQuirrel",
         "fsm_name": "Watch"
@@ -399,7 +463,7 @@
     {
         "base_object_name": "Mushroom Baby",
         "type": "Shrumeling",
-        "fsm_name": "Mushroom Mini"
+        "fsm_name": "Shroom Mini"
     },
     {
         "base_object_name": "Mushroom Roller",
@@ -703,6 +767,16 @@
         "components": [
             "Music"
         ]
+    },
+    {
+        "base_object_name": "Zombie Myla",
+        "type": "HuskMyla",
+        "fsm_name": "Zombie Miner"
+    },
+    {
+        "base_object_name": "Grave Zombie",
+        "type": "EntombedHusk",
+        "fsm_name": "Attack"
     },
     {
         "base_object_name": "Zombie Miner",
@@ -1213,7 +1287,23 @@
     {
         "base_object_name": "Markoth Shield",
         "type": "MarkothShield",
-        "fsm_name": "Control"
+        "fsm_name": "Control",
+        "components": [
+            "Rotation"
+        ]
+    },
+    {
+        "base_object_name": "Shot Markoth Nail",
+        "type": "MarkothNail",
+        "fsm_name": "Control",
+        "components": [
+            "Rotation"
+        ]
+    },
+    {
+        "base_object_name": "Enemy",
+        "type": "RoyalRetainer",
+        "fsm_name": "Bow"
     },
     {
         "base_object_name": "White Palace Fly",
@@ -1473,6 +1563,11 @@
     {
         "base_object_name": "Zote Turret",
         "type": "TurretZoteling",
+        "fsm_name": "Control"
+    },
+    {
+        "base_object_name": "Zote Crew Normal",
+        "type": "MightyZoteling",
         "fsm_name": "Control"
     },
     {

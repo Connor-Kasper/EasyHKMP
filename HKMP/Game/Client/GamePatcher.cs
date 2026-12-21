@@ -1,6 +1,7 @@
 using System;
 using System.Reflection;
 using GlobalEnums;
+using Hkmp.Game.Client.Save;
 using Hkmp.Networking.Client;
 using Modding;
 using Mono.Cecil.Cil;
@@ -52,8 +53,12 @@ internal class GamePatcher {
         _bridgeLeverIlHook = new ILHook(type.GetMethod("MoveNext", BindingFlags), BridgeLeverOnOpenBridge);
         
         On.HutongGames.PlayMaker.Actions.CallMethodProper.DoMethodCall += CallMethodProperOnDoMethodCall;
+
+        On.HutongGames.PlayMaker.Actions.BeginSceneTransition.OnEnter += BeginSceneTransitionOnEnter;
         
         IL.CameraLockArea.IsInApplicableGameState += CameraLockAreaOnIsInApplicableGameState;
+
+        On.CameraController.LockToArea += CameraControllerOnLockToArea;
 
         On.IgnoreHeroCollision.Ignore += IgnoreHeroCollisionOnIgnore;
         
@@ -75,8 +80,12 @@ internal class GamePatcher {
         _bridgeLeverIlHook?.Dispose();
         
         On.HutongGames.PlayMaker.Actions.CallMethodProper.DoMethodCall -= CallMethodProperOnDoMethodCall;
+
+        On.HutongGames.PlayMaker.Actions.BeginSceneTransition.OnEnter -= BeginSceneTransitionOnEnter;
         
         IL.CameraLockArea.IsInApplicableGameState -= CameraLockAreaOnIsInApplicableGameState;
+
+        On.CameraController.LockToArea -= CameraControllerOnLockToArea;
         
         On.IgnoreHeroCollision.Ignore -= IgnoreHeroCollisionOnIgnore;
 
@@ -429,6 +438,24 @@ internal class GamePatcher {
     }
     
     /// <summary>
+    /// Hook for the 'OnEnter' method in the 'BeginSceneTransition' FSM action. The large door of King's Pass counts the
+    /// hits of all players, and brings the player to the next room when it breaks. That is only for players close to it.
+    /// For others it is open.
+    /// </summary>
+    private void BeginSceneTransitionOnEnter(
+        On.HutongGames.PlayMaker.Actions.BeginSceneTransition.orig_OnEnter orig,
+        HutongGames.PlayMaker.Actions.BeginSceneTransition self
+    ) {
+        if (self.Fsm.Name == SaveChanges.MainGateFsm && _netClient.IsConnected &&
+            !SaveChanges.IsAtMainGate(self.Fsm.GameObject)) {
+            self.Fsm.SetState(SaveChanges.MainGateOpenState);
+            return;
+        }
+
+        orig(self);
+    }
+
+    /// <summary>
     /// Hook for the 'DoMethodCall' method in the 'CallMethodProper' FSM action. This is used for the Crystal Shot
     /// game object to ensure that knockback is not applied to the local player if a remote player hits the crystal.
     /// </summary>
@@ -485,6 +512,32 @@ internal class GamePatcher {
         }
     }
     
+    /// <summary>
+    /// On Hook for 'LockToArea' in 'CameraController'. When a room is entered, the game sets the camera to follow the
+    /// player once it is positioned, even if a camera area locked it in the meantime. Synced camera areas often lock
+    /// at that moment, so the camera followed the player while the area stayed in the list of areas, and looking down
+    /// moved it below the floor. The area calls this every frame while the player is in it, so it locks again.
+    /// </summary>
+    private static void CameraControllerOnLockToArea(
+        On.CameraController.orig_LockToArea orig,
+        CameraController self,
+        CameraLockArea lockArea
+    ) {
+        if (self.mode == CameraController.CameraMode.FOLLOWING) {
+            var lockZones = ReflectionHelper.GetField<CameraController, System.Collections.Generic.List<CameraLockArea>>(
+                self,
+                "lockZoneList"
+            );
+            var current = ReflectionHelper.GetField<CameraController, CameraLockArea>(self, "currentLockArea");
+            if (lockZones != null && lockZones.Contains(lockArea) &&
+                (current == null || current == lockArea || !current.maxPriority || lockArea.maxPriority)) {
+                lockZones.Remove(lockArea);
+            }
+        }
+
+        orig(self, lockArea);
+    }
+
     /// <summary>
     /// IL Hook for the 'IsInApplicableGameState' method in 'CameraLockArea'. This is used to add a check
     /// for being in the pause menu and connected to a server. Otherwise, the camera will sometimes not lock while

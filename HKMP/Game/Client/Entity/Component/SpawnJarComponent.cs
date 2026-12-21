@@ -133,8 +133,9 @@ internal class SpawnJarComponent : EntityComponent {
 
             yield return new WaitForSeconds(0.5f);
 
-            var body = jar.GetComponent<Rigidbody2D>();
-            body.angularVelocity = Random.Range(0, 2) > 0 ? -300f : 300f;
+            // Client objects have no Rigidbody2D (see EntityInitializer), so the jar is turned here like the game's
+            // angular velocity would turn it. Using the body made this stop before the jar became visible.
+            var spin = Random.Range(0, 2) > 0 ? -300f : 300f;
 
             jar.readyDust.Stop();
             jar.dustTrail.Play();
@@ -145,6 +146,13 @@ internal class SpawnJarComponent : EntityComponent {
             // The same while loop with a slightly higher threshold for breaking, because sometimes it doesn't reach
             // that position quite yet due to network instability
             while (jar.transform.position.y > jar.breakY + 0.1f) {
+                if (!jar.gameObject.activeInHierarchy) {
+                    sprite.enabled = false;
+                    jar.dustTrail.Stop();
+                    yield break;
+                }
+
+                jar.transform.Rotate(0f, 0f, spin * Time.deltaTime);
                 yield return null;
             }
             
@@ -156,8 +164,6 @@ internal class SpawnJarComponent : EntityComponent {
             jar.ptBreakS.Play();
             jar.ptBreakL.Play();
             jar.strikeNailR.Spawn(position);
-
-            body.angularVelocity = 0.0f;
 
             sprite.enabled = false;
             

@@ -59,14 +59,19 @@ internal static class EntityRegistry {
         var longestBaseName = 0;
         foundEntry = null;
 
+        // Asked once, because each time the game makes a new copy, and this is done for every spawned object
+        var name = gameObject.name;
+        PlayMakerFSM[] fsms = null;
+
         foreach (var entry in entries) {
-            if (!gameObject.name.Contains(entry.BaseObjectName)) {
+            if (!name.Contains(entry.BaseObjectName)) {
                 continue;
             }
 
             // If the entry has an FSM name defined and the child object does not have any FSM components
             // that match this name, we continue
-            if (entry.FsmName != null && !gameObject.GetComponents<PlayMakerFSM>().Any(
+            fsms ??= entry.FsmName == null ? null : gameObject.GetComponents<PlayMakerFSM>();
+            if (entry.FsmName != null && !fsms.Any(
                     childFsm => childFsm.Fsm.Name.Equals(entry.FsmName)
             )) {
                 continue;

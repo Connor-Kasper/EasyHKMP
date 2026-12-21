@@ -126,7 +126,7 @@ Following is a list of the setting names for these along with their aliases in t
 Skins can be installed by dropping a folder into the skins directory (`<steam>/Hollow Knight/hollow_knight_Data/Managed/Mods/HKMP/Skins`).
 If this directory structure is not present yet, it should be generated once you have launched the game at least once with HKMP installed.
 This folder can be named anything, but the files should be texture sheets that Hollow Knight also normally uses.
-The folder needs at least a `Knight.png`, and can also have a `Sprint.png`, and a `DreamArrival.png` for the moment in which you arrive in a dream or a pantheon. Only you see that one. Skins that are one folder deeper are found too.
+The folder needs at least a `Knight.png`, and can also have a `Sprint.png`, and a `DreamArrival.png` for the moment in which you arrive in a dream or a pantheon. Only you see that one. It can also have a `VS.png`, a `Wraiths.png` and a `VoidSpells.png` for the spells and the healing, which your friends see too. Skins that are one folder deeper are found too.
 You can also drop a zip file with a skin in there, it is unpacked when the game starts or when you press `Reload Skins`.
 
 The menu of the mod has a page for this under `Your Settings`, `Skins`. It opens the folder, reads it again after you added skins, and lets you choose a skin by name.

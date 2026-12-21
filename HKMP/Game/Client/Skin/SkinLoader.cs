@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using Hkmp.Game.SkinSharing;
 using UnityEngine;
 using Logger = Hkmp.Logging.Logger;
 
@@ -180,7 +181,7 @@ internal static class SkinLoader {
                 Directory.CreateDirectory(skinFolder);
                 Extract(knight.Entry, Path.Combine(skinFolder, KnightTextureFileName));
 
-                foreach (var name in new[] { SprintTextureFileName, ArrivalTextureFileName }) {
+                foreach (var name in new[] { SprintTextureFileName, ArrivalTextureFileName }.Concat(SkinSpells.FileNames)) {
                     var entry = images
                         .FirstOrDefault(image => image.Folder == knight.Folder && IsNamed(image.Name, name))
                         .Entry;
@@ -267,9 +268,17 @@ internal static class SkinLoader {
     /// </summary>
     /// <returns>Whether there is a skin in the folder.</returns>
     private static bool TryGetFiles(string path, out SkinFiles files) {
+        files = null;
         var knightPath = FindFile(path, KnightTextureFileName);
-        files = knightPath == null ? null : new SkinFiles(knightPath, FindFile(path, SprintTextureFileName));
-        return files != null;
+        if (knightPath == null) {
+            return false;
+        }
+
+        var spellPaths = SkinSpells.FileNames.Select(name => FindFile(path, name)).ToArray();
+        files = new SkinFiles(
+            knightPath, FindFile(path, SprintTextureFileName), spellPaths.All(spell => spell == null) ? null : spellPaths
+        );
+        return true;
     }
 
     /// <summary>

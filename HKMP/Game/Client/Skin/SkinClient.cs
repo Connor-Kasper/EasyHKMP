@@ -74,15 +74,26 @@ internal class SkinClient {
     private readonly List<SkinDownload> _downloads = [];
 
     /// <summary>
+    /// The hashes of the skins and spells that arrived whole and are being checked and stored, so they are not asked for
+    /// again meanwhile.
+    /// </summary>
+    private readonly HashSet<string> _storing = [];
+
+    /// <summary>
     /// How often each skin was received with damage, by the hash.
     /// </summary>
     private readonly Dictionary<string, int> _attempts = new();
 
     /// <summary>
-    /// The pieces of the own skin that the server asked for. This is also the lock for itself and for
-    /// <see cref="_ownPackage"/>, because pieces are sent on another thread.
+    /// The pieces of the own skin that the server asked for. This is also the lock for itself, for <see cref="_ownPackage"/>
+    /// and for those of the spells, because pieces are sent on another thread.
     /// </summary>
     private readonly SkinUpload _upload = new();
+
+    /// <summary>
+    /// The pieces of the spells of the own skin that the server asked for.
+    /// </summary>
+    private readonly SkinUpload _spellsUpload = new();
 
     /// <summary>
     /// Limits how much is sent.
@@ -98,6 +109,11 @@ internal class SkinClient {
     /// The files of the own skin, or null if nobody needs them.
     /// </summary>
     private SkinPackage _ownPackage;
+
+    /// <summary>
+    /// The spells of the own skin, or null if it has none or nobody needs them.
+    /// </summary>
+    private SkinSpells _ownSpells;
 
     /// <summary>
     /// The hash of the skin that was read for <see cref="_ownPackage"/>, or null.
@@ -162,7 +178,8 @@ internal class SkinClient {
     /// Initialize the skin client by registering its callback methods.
     /// </summary>
     public void Initialize() {
-        _skinManager.MissingEvent += OnMissing;
+        _skinManager.MissingEvent += hash => OnMissing(hash, null);
+        _skinManager.SpellsMissingEvent += OnMissing;
         _skinManager.HashedEvent += SendHash;
         _skinManager.ReloadedEvent += UseChosenSkin;
         MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
@@ -208,6 +225,7 @@ internal class SkinClient {
     /// </summary>
     public void Clear() {
         _downloads.Clear();
+        _storing.Clear();
         _attempts.Clear();
         _knownId = 0;
         _knownHash = null;
@@ -235,16 +253,21 @@ internal class SkinClient {
     }
 
     /// <summary>
-    /// Callback method for when a skin is needed that is not on this computer.
+    /// Callback method for when a skin or its spells are needed that are not on this computer.
     /// </summary>
-    private void OnMissing(string hash) {
-        if (!IsActive || _downloads.Any(download => download.Hash == hash) ||
+    /// <param name="hash">The hash of what is needed.</param>
+    /// <param name="spellsOf">The hash of the skin if its spells are needed, or null.</param>
+    private void OnMissing(string hash, string spellsOf) {
+        if (!IsActive || _downloads.Any(download => download.Hash == hash) || _storing.Contains(hash) ||
             _attempts.TryGetValue(hash, out var attempts) && attempts >= MaxAttempts) {
             return;
         }
 
-        Logger.Info($"Asking the server for a skin: {hash}");
-        _downloads.Add(new SkinDownload(hash));
+        Logger.Info($"Asking the server for {(spellsOf == null ? "a skin" : "the spells of a skin")}: {hash}");
+
+        // Spells can wait until all skins are here
+        var index = spellsOf == null ? _downloads.FindIndex(download => download.SpellsOf != null) : -1;
+        _downloads.Insert(index < 0 ? _downloads.Count : index, new SkinDownload(hash, spellsOf));
     }
 
     /// <summary>
@@ -252,7 +275,7 @@ internal class SkinClient {
     /// </summary>
     public void OnOthersChanged() {
         var usedHashes = _getUsedHashes.Invoke().ToList();
-        _downloads.RemoveAll(download => !usedHashes.Contains(download.Hash));
+        _downloads.RemoveAll(download => !usedHashes.Contains(download.SpellsOf ?? download.Hash));
     }
 
     /// <summary>
@@ -270,6 +293,16 @@ internal class SkinClient {
         }
 
         _downloads.Remove(download);
+        _storing.Add(download.Hash);
+        if (download.SpellsOf != null) {
+            Task.Run(() => {
+                var spells = SkinSpells.Read(download.Data, download.Hash, out var problem);
+                var paths = spells == null ? null : SkinCache.StoreSpells(download.SpellsOf, spells);
+                ThreadUtil.RunActionOnMainThread(() => OnSpellsComplete(download, paths, problem ?? "it can't be stored"));
+            });
+            return;
+        }
+
         Task.Run(() => {
             var package = SkinPackage.Read(download.Data, download.Hash, out var problem);
             var files = package == null ? null : SkinCache.Store(package);
@@ -284,18 +317,43 @@ internal class SkinClient {
     /// <param name="files">The stored files, or null if the skin can't be used.</param>
     /// <param name="problem">Why it can't be used, in that case.</param>
     private void OnComplete(SkinDownload download, SkinFiles files, string problem) {
+        _storing.Remove(download.Hash);
         if (files != null) {
             Logger.Info($"Received a skin of {download.Data.Length} bytes: {download.Hash}");
             _skinManager.OnReceived(download.Hash, files);
             return;
         }
 
+        OnBad(download, problem);
+    }
+
+    /// <summary>
+    /// Callback method for when all spells of a skin arrived and were checked.
+    /// </summary>
+    /// <param name="download">The received spells.</param>
+    /// <param name="paths">The stored files, or null if the spells can't be used.</param>
+    /// <param name="problem">Why they can't be used, in that case.</param>
+    private void OnSpellsComplete(SkinDownload download, string[] paths, string problem) {
+        _storing.Remove(download.Hash);
+        if (paths != null) {
+            Logger.Info($"Received spells of {download.Data.Length} bytes for a skin: {download.SpellsOf}");
+            _skinManager.OnSpellsReceived(download.SpellsOf, paths);
+            return;
+        }
+
+        OnBad(download, problem);
+    }
+
+    /// <summary>
+    /// Try again to get a skin or its spells that could not be used.
+    /// </summary>
+    private void OnBad(SkinDownload download, string problem) {
         Logger.Warn($"Can't use a received skin because {problem}: {download.Hash}");
 
         _attempts.TryGetValue(download.Hash, out var attempts);
         _attempts[download.Hash] = attempts + 1;
-        if (_getUsedHashes.Invoke().Contains(download.Hash)) {
-            OnMissing(download.Hash);
+        if (_getUsedHashes.Invoke().Contains(download.SpellsOf ?? download.Hash)) {
+            OnMissing(download.Hash, download.SpellsOf);
         }
     }
 
@@ -304,7 +362,9 @@ internal class SkinClient {
     /// </summary>
     public void OnRequest(SkinRequest request) {
         var skin = _skinManager.LocalSkin;
-        if (!IsActive || request.Hash == null || skin?.Hash != request.Hash) {
+        var skinHash = request.SpellsOf ?? request.Hash;
+        if (!IsActive || skinHash == null || skin?.Hash != skinHash ||
+            request.SpellsOf != null && skin.Files.SpellsHash != request.Hash) {
             return;
         }
 
@@ -312,23 +372,25 @@ internal class SkinClient {
         _netClient.UpdateManager.SkinChunkSource = TakeChunks;
 
         lock (_upload) {
-            _upload.Add(request);
+            (request.SpellsOf == null ? _upload : _spellsUpload).Add(request);
         }
 
-        if (_readHash == request.Hash) {
+        if (_readHash == skinHash) {
             return;
         }
 
-        _readHash = request.Hash;
+        _readHash = skinHash;
         Task.Run(() => {
             var package = SkinManager.ReadPackage(skin.Files, out _);
-            if (package?.Hash != request.Hash) {
+            if (package?.Hash != skinHash) {
                 Logger.Warn($"The files of skin '{skin.Name}' are different now, so they can't be sent");
                 return;
             }
 
+            var spells = skin.Files.SpellsHash == null ? null : SkinManager.ReadSpells(skin.Files.SpellPaths, out _);
             lock (_upload) {
                 _ownPackage = package;
+                _ownSpells = spells?.Hash == skin.Files.SpellsHash ? spells : null;
             }
         });
     }
@@ -339,17 +401,20 @@ internal class SkinClient {
     /// <param name="count">How many pieces fit in the message.</param>
     private List<SkinChunk> TakeChunks(int count) {
         lock (_upload) {
-            if (_ownPackage == null || _upload.Hash != _ownPackage.Hash) {
+            var available = _budget.GetAvailable(count);
+            var chunks = Take(_upload, _ownPackage?.Hash, _ownPackage?.Data, available);
+            chunks.AddRange(Take(_spellsUpload, _ownSpells?.Hash, _ownSpells?.Data, available - chunks.Count));
+            _budget.Use(chunks.Count);
+            return chunks;
+        }
+
+        static List<SkinChunk> Take(SkinUpload upload, string hash, byte[] data, int count) {
+            if (hash == null || upload.Hash != hash) {
                 return [];
             }
 
-            var tag = SkinHash.GetTag(_ownPackage.Hash);
-            var chunks = _upload.Take(
-                _budget.GetAvailable(count),
-                index => SkinDownload.GetChunk(_ownPackage.Data, tag, index)
-            );
-            _budget.Use(chunks.Count);
-            return chunks;
+            var tag = SkinHash.GetTag(hash);
+            return upload.Take(count, index => SkinDownload.GetChunk(data, tag, index));
         }
     }
 
@@ -360,6 +425,7 @@ internal class SkinClient {
         _readHash = null;
         lock (_upload) {
             _ownPackage = null;
+            _ownSpells = null;
         }
     }
 
@@ -400,6 +466,8 @@ internal class SkinClient {
         }
 
         _lastRequestTime = time;
-        _netClient.UpdateManager.AddSkinRequest(new SkinRequest { Hash = download.Hash, Indices = indices });
+        _netClient.UpdateManager.AddSkinRequest(new SkinRequest {
+            Hash = download.Hash, SpellsOf = download.SpellsOf, Indices = indices
+        });
     }
 }

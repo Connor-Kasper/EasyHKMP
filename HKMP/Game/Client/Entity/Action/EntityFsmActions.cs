@@ -142,6 +142,76 @@ internal static class EntityFsmActions {
     }
 
     /// <summary>
+    /// Whether the given action plays a sound or changes one, and a sound that it played this many seconds ago would
+    /// still be heard. Used for players that enter a room after the action, such as during the roar of a boss.
+    /// </summary>
+    /// <param name="action">The FSM action.</param>
+    /// <param name="age">The time in seconds since the action happened.</param>
+    /// <returns>True if the action should be done now, false otherwise.</returns>
+    public static bool IsSoundStillPlaying(FsmStateAction action, float age) {
+        // Settings of an audio source, which a later sound may use
+        if (action is SetAudioClip or SetAudioPitch or SetAudioVolume or AudioStop) {
+            return true;
+        }
+
+        float Longest(AudioClip[] clips) {
+            var length = -1f;
+            foreach (var clip in clips) {
+                if (clip != null) {
+                    length = Mathf.Max(length, clip.length);
+                }
+            }
+
+            return length;
+        }
+
+        // A sound of the audio source itself, which goes on until it is stopped if it loops
+        float OfSource(FsmOwnerDefault owner) {
+            var gameObject = action.Fsm.GetOwnerDefaultTarget(owner);
+            var audioSource = gameObject == null ? null : gameObject.GetComponent<AudioSource>();
+            if (audioSource == null || audioSource.clip == null) {
+                return -1f;
+            }
+
+            return audioSource.loop ? float.MaxValue : audioSource.clip.length;
+        }
+
+        var length = action switch {
+            AudioPlayerOneShotSingle a => a.audioClip.Value is AudioClip clip ? clip.length : -1f,
+            AudioPlayerOneShot a => Longest(a.audioClips),
+            AudioPlayRandom a => Longest(a.audioClips),
+            AudioPlay a => a.oneShotClip.Value is AudioClip clip ? clip.length : OfSource(a.gameObject),
+            AudioPlaySimple a => a.oneShotClip.Value is AudioClip clip ? clip.length : OfSource(a.gameObject),
+            _ => -1f
+        };
+
+        return age < length;
+    }
+
+    /// <summary>
+    /// Whether the given action changed what is seen in a way that a player who enters the room after the action should
+    /// still see, such as the waves of a boss's roar at the start of a fight or the energy around Grey Prince Zote.
+    /// Objects that it turned on or off stay so. An effect that it made, or the parent that it gave one, only counts
+    /// while the FSM of the player who simulates the entity is still in the state of the action, and if it doesn't hurt.
+    /// </summary>
+    /// <param name="action">The FSM action.</param>
+    /// <param name="isInState">Whether the FSM of the simulating player is in the state of the action.</param>
+    /// <returns>True if the action should be done now, false otherwise.</returns>
+    public static bool IsStillShown(FsmStateAction action, bool isInState) {
+        static bool IsEffect(GameObject gameObject) => gameObject != null &&
+                                                      gameObject.GetComponentInChildren<DamageHero>(true) == null &&
+                                                      !FSMUtility.ContainsFSM(gameObject, "damages_hero");
+
+        return action switch {
+            ActivateGameObject => true,
+            SetParent => isInState,
+            CreateObject a => isInState && IsEffect(a.gameObject.Value),
+            SpawnObjectFromGlobalPool a => isInState && IsEffect(a.gameObject.Value),
+            _ => false
+        };
+    }
+
+    /// <summary>
     /// Reads networked data from the given instance and mimics the execution of the given FSM action.
     /// </summary>
     /// <param name="data">The instance from which to get the data.</param>
@@ -210,12 +280,16 @@ internal static class EntityFsmActions {
         // Push the current instance of the class onto the stack
         c.Emit(OpCodes.Ldarg_0);
 
+        // Only the fling actions have the spawned object in a "gameObject" field. In GetRandomChild that field is an
+        // FsmOwnerDefault, and reading it as an FsmGameObject made the action throw, so its FSM state did not go on
+        var spawnsObject = typeof(TObject).GetField("gameObject")?.FieldType == typeof(FsmGameObject);
+
         // Emit a delegate that pops the current random value off the stack and puts it back after some processing 
         c.EmitDelegate<Func<TValue, TObject, TValue>>((value, instance) => {
             // We need to check whether the game object that is being spawned with this action is not an object
             // managed by the system. Because if so, we do not store the random values because the action for it
             // is not being networked. Only the game object spawn is networked with an EntitySpawn packet directly.
-            var fsmGameObject = ReflectionHelper.GetField<TObject, FsmGameObject>(instance, "gameObject");
+            var fsmGameObject = spawnsObject ? ReflectionHelper.GetField<TObject, FsmGameObject>(instance, "gameObject") : null;
             if (fsmGameObject != null && fsmGameObject.Value != null && IsObjectInRegistry(fsmGameObject.Value)) {
                 return value;
             }
@@ -1401,20 +1475,40 @@ internal static class EntityFsmActions {
     #region SetParent
 
     private static bool GetNetworkDataFromAction(EntityNetworkData data, SetParent action) {
+        // The place relative to the new parent. The copy shows a moving parent a little later, so an object that was made
+        // at the parent and then attached to it (the roar of Dung Defender) would otherwise stay away from it on the copy
+        var gameObject = action.Fsm.GetOwnerDefaultTarget(action.gameObject);
+        var keepPlace = gameObject != null && action.parent.Value != null && !action.resetLocalPosition.Value;
+        data.Packet.Write(keepPlace);
+        if (keepPlace) {
+            var localPosition = gameObject.transform.localPosition;
+            data.Packet.Write(localPosition.x);
+            data.Packet.Write(localPosition.y);
+            data.Packet.Write(localPosition.z);
+        }
+
         return true;
     }
     
     private static void ApplyNetworkDataFromAction(EntityNetworkData data, SetParent action) {
+        Vector3? localPosition = null;
+        if (data != null && data.Packet.ReadBool()) {
+            localPosition = new Vector3(data.Packet.ReadFloat(), data.Packet.ReadFloat(), data.Packet.ReadFloat());
+        }
+
         var gameObject = action.Fsm.GetOwnerDefaultTarget(action.gameObject);
         if (gameObject == null) {
             return;
         }
 
         var parent = action.parent.Value;
+        var oldParent = gameObject.transform.parent;
         gameObject.transform.parent = parent != null ? parent.transform : null;
 
         if (action.resetLocalPosition.Value) {
             gameObject.transform.localPosition = Vector3.zero;
+        } else if (localPosition.HasValue && parent != null) {
+            gameObject.transform.localPosition = localPosition.Value;
         }
 
         if (action.resetLocalRotation.Value) {
@@ -1426,6 +1520,17 @@ internal static class EntityFsmActions {
             foreach (var fsm in fsms) {
                 if (fsm.Fsm.Name.Equals("destroy_if_gameobject_null")) {
                     Object.Destroy(fsm);
+
+                    // The FSM would not find the enemy any more and destroy the part at once. It is there so that the part
+                    // goes away with the enemy, such as the beam of the Crystal Guardian when he dies in the middle of it
+                    if (oldParent != null) {
+                        var follower = gameObject.GetComponent<Fsm.DestroyWithObject>();
+                        if (follower == null) {
+                            follower = gameObject.AddComponent<Fsm.DestroyWithObject>();
+                        }
+
+                        follower.Target = oldParent.gameObject;
+                    }
 
                     Logger.Debug($"De-parented object contained \"{fsm.Fsm.Name}\" FSM, removing it");
                 }
@@ -2067,6 +2172,51 @@ internal static class EntityFsmActions {
 
     #endregion
     
+    #region AddTorque2d
+
+    /// <summary>
+    /// A spin given to a thrown part, such as the staff of False Knight and Failed Champion when they die. Without it,
+    /// the part flew without turning on the copy and came to rest somewhere else, the other way around.
+    /// </summary>
+    private static bool GetNetworkDataFromAction(EntityNetworkData data, AddTorque2d action) {
+        var gameObject = action.Fsm.GetOwnerDefaultTarget(action.gameObject);
+        if (gameObject == null || action.everyFrame) {
+            return false;
+        }
+
+        if (IsObjectInRegistry(gameObject)) {
+            return false;
+        }
+
+        data.Packet.Write(action.torque.Value);
+        data.Packet.Write((byte) action.forceMode);
+
+        return true;
+    }
+
+    private static void ApplyNetworkDataFromAction(EntityNetworkData data, AddTorque2d action) {
+        if (data == null) {
+            return;
+        }
+
+        var torque = data.Packet.ReadFloat();
+        var forceMode = (ForceMode2D) data.Packet.ReadByte();
+
+        var gameObject = action.Fsm.GetOwnerDefaultTarget(action.gameObject);
+        if (gameObject == null) {
+            return;
+        }
+
+        var rigidbody = gameObject.GetComponent<Rigidbody2D>();
+        if (rigidbody == null) {
+            return;
+        }
+
+        rigidbody.AddTorque(torque, forceMode);
+    }
+
+    #endregion
+    
     #region iTweenMoveBy
 
     private static bool GetNetworkDataFromAction(EntityNetworkData data, iTweenMoveBy action) {
@@ -2132,6 +2282,77 @@ internal static class EntityFsmActions {
         ReflectionHelper.SetField(action, "itweenType", "move");
 
         iTween.MoveBy(gameObject, args);
+    }
+
+    #endregion
+    
+    #region iTweenMoveTo
+
+    private static bool GetNetworkDataFromAction(EntityNetworkData data, iTweenMoveTo action) {
+        return CanRepeatMoveTo(action, out _);
+    }
+
+    /// <summary>
+    /// Whether a move can be done the same way on the copy. This is also checked when it is done directly, for example in
+    /// the first state of an FSM, where it is not sent first.
+    /// </summary>
+    private static bool CanRepeatMoveTo(iTweenMoveTo action, out GameObject gameObject) {
+        gameObject = action.Fsm.GetOwnerDefaultTarget(action.gameObject);
+        if (gameObject == null || action.moveToPath.Value) {
+            return false;
+        }
+
+        // A move to another object needs that object's position, which only the scene host knows
+        if (!action.transformPosition.IsNone && action.transformPosition.Value != null) {
+            return false;
+        }
+
+        // A tween that repeats is stopped by the scene host when its state ends, which the copy never hears of
+        if (action.loopType != iTween.LoopType.none) {
+            return false;
+        }
+
+        return !IsObjectInRegistry(gameObject);
+    }
+
+    /// <summary>
+    /// The moves of parts of enemies, such as the shield of Markoth that goes out and comes back again.
+    /// </summary>
+    private static void ApplyNetworkDataFromAction(EntityNetworkData data, iTweenMoveTo action) {
+        if (!CanRepeatMoveTo(action, out var gameObject)) {
+            return;
+        }
+
+        var id = ReflectionHelper.GetField<iTweenMoveTo, int>(action, "itweenID");
+
+        var args = new Hashtable {
+            { "position", action.vectorPosition.IsNone ? Vector3.zero : action.vectorPosition.Value },
+            {
+                action.speed.IsNone ? "time" : "speed",
+                (float) (action.speed.IsNone
+                    ? (action.time.IsNone ? 1.0 : action.time.Value)
+                    : (double) action.speed.Value)
+            },
+            { "delay", (float) (action.delay.IsNone ? 0.0 : (double) action.delay.Value) },
+            { "easetype", action.easeType },
+            { "looptype", action.loopType },
+            { "oncomplete", "iTweenOnComplete" },
+            { "oncompleteparams", id },
+            { "onstart", "iTweenOnStart" },
+            { "onstartparams", id },
+            { "ignoretimescale", !action.realTime.IsNone && action.realTime.Value },
+            { "islocal", action.space == Space.Self },
+            { "name", action.id.IsNone ? "" : (object) action.id.Value },
+            { "axis", action.axis == iTweenFsmAction.AxisRestriction.none ? "" : (object) Enum.GetName(typeof (iTweenFsmAction.AxisRestriction), action.axis) }
+        };
+
+        if (!action.orientToPath.IsNone) {
+            args.Add("orienttopath", action.orientToPath.Value);
+        }
+
+        ReflectionHelper.SetField(action, "itweenType", "move");
+
+        iTween.MoveTo(gameObject, args);
     }
 
     #endregion
@@ -2825,6 +3046,52 @@ internal static class EntityFsmActions {
             StateName = action.State.Name,
             ExitAction = exitAction
         }.Register();
+    }
+
+    #endregion
+
+    #region FadeAudio
+
+    private static bool GetNetworkDataFromAction(EntityNetworkData data, FadeAudio action) {
+        return true;
+    }
+
+    private static void ApplyNetworkDataFromAction(EntityNetworkData data, FadeAudio action) {
+        var gameObject = action.Fsm.GetOwnerDefaultTarget(action.gameObject);
+        var audioSource = gameObject == null ? null : gameObject.GetComponent<AudioSource>();
+        if (audioSource == null) {
+            return;
+        }
+
+        var startVolume = action.startVolume.Value;
+        var endVolume = action.endVolume.Value;
+        var time = action.time.Value;
+        audioSource.volume = startVolume;
+
+        var coroutine = MonoBehaviourUtil.Instance.StartCoroutine(Behaviour());
+
+        // Like the action, the volume ends up where the fade ends when the state is left
+        new ActionInState {
+            Fsm = action.Fsm,
+            StateName = action.State.Name,
+            Coroutine = coroutine,
+            ExitAction = () => {
+                if (audioSource != null) {
+                    audioSource.volume = endVolume;
+                }
+            }
+        }.Register();
+
+        IEnumerator Behaviour() {
+            for (var elapsed = 0f; elapsed < time && audioSource != null; elapsed += Time.deltaTime) {
+                audioSource.volume = Mathf.Lerp(startVolume, endVolume, elapsed / time);
+                yield return null;
+            }
+
+            if (audioSource != null) {
+                audioSource.volume = endVolume;
+            }
+        }
     }
 
     #endregion

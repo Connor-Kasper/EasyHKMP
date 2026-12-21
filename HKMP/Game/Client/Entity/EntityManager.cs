@@ -132,6 +132,42 @@ internal class EntityManager {
     }
 
     /// <summary>
+    /// Get the ID of the enemy of which the given object is our simulated object or our copy.
+    /// </summary>
+    public bool TryGetId(GameObject gameObject, out ushort id) {
+        id = 0;
+        if (!IsSceneHostDetermined || !gameObject) {
+            return false;
+        }
+
+        foreach (var pair in _entities) {
+            if (pair.Value.Object.Host == gameObject || pair.Value.Object.Client == gameObject) {
+                id = pair.Key;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Get the object of the enemy with the given ID that is active here, the simulated one or our copy, or null.
+    /// </summary>
+    public GameObject GetActive(ushort id) {
+        if (!IsSceneHostDetermined || !_entities.TryGetValue(id, out var entity)) {
+            return null;
+        }
+
+        var gameObject = IsSceneHost ? entity.Object.Host : entity.Object.Client;
+        return gameObject && gameObject.activeInHierarchy ? gameObject : null;
+    }
+
+    /// <summary>
+    /// Find the first entity of the given type in this room, or null if there is none.
+    /// </summary>
+    public Entity Find(EntityType type) => _entities.Values.FirstOrDefault(entity => entity.Type == type);
+
+    /// <summary>
     /// Get the object of the enemy with the given ID, or null if we do not simulate it.
     /// </summary>
     public GameObject GetSimulated(ushort id) =>
@@ -145,6 +181,7 @@ internal class EntityManager {
 
         FsmActionHooks.RegisterHooks();
         MusicComponent.RegisterHooks();
+        Entity.RegisterHooks();
         
         EntityFsmActions.EntitySpawnEvent += OnGameObjectSpawned;
         UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneLoaded;
@@ -175,6 +212,8 @@ internal class EntityManager {
         MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdate;
 
         ClearEntities();
+        Entity.DeregisterHooks();
+        MissedEvents.Clear();
     }
 
     /// <summary>
@@ -337,6 +376,9 @@ internal class EntityManager {
             spawningEntity.Object.Client,
             spawningEntity.GetClientFsms()
         );
+        if (spawnedObject == null) {
+            return;
+        }
 
         var processor = new EntityProcessor {
             GameObject = spawnedObject,
@@ -396,7 +438,8 @@ internal class EntityManager {
         if (entityUpdate.UpdateTypes.Contains(EntityUpdateType.Animation)) {
             entity.UpdateAnimation(
                 entityUpdate.AnimationId, 
-                (tk2dSpriteAnimationClip.WrapMode) entityUpdate.AnimationWrapMode,
+                entityUpdate.AnimationWrapMode,
+                entityUpdate.AnimationFrame,
                 alreadyInSceneUpdate
             );
         }

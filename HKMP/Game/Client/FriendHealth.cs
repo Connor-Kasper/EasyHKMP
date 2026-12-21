@@ -300,17 +300,20 @@ internal class FriendHealth {
                 _masks.Add(mask.AddComponent<SpriteRenderer>());
             }
 
+            // Lines of the same length, so that 11 masks are 6 and 5 instead of 10 and 1
+            var lines = System.Math.Max(1, (pictures.Count + MasksPerLine - 1) / MasksPerLine);
+            var perLine = (pictures.Count + lines - 1) / lines;
             for (var i = 0; i < _masks.Count; i++) {
                 _masks[i].gameObject.SetActive(i < pictures.Count);
                 if (i >= pictures.Count) {
                     continue;
                 }
 
-                var line = i / MasksPerLine;
-                var inLine = System.Math.Min(MasksPerLine, pictures.Count - line * MasksPerLine);
+                var line = i / perLine;
+                var inLine = System.Math.Min(perLine, pictures.Count - line * perLine);
                 _masks[i].sprite = pictures[i];
                 _masks[i].transform.localPosition = new Vector3(
-                    (i % MasksPerLine - (inLine - 1) / 2f) * Distance, line * Distance * 1.25f, 0f
+                    (i % perLine - (inLine - 1) / 2f) * Distance, line * Distance * 1.25f, 0f
                 );
             }
         }

@@ -22,6 +22,12 @@ internal class SkinRelay {
     private const long MaxTotalSize = 192 * 1024 * 1024;
 
     /// <summary>
+    /// How long the spells of a skin that the server asked for can stay without a single piece arriving, before another
+    /// player can ask for other spells of that skin. Only the player who wears the skin knows which spells are right.
+    /// </summary>
+    private const long SpellsWaitTime = 15000;
+
+    /// <summary>
     /// A skin that the server has or is getting.
     /// </summary>
     private class RelayedSkin {
@@ -34,6 +40,17 @@ internal class SkinRelay {
         /// The ID of the player that the server gets it from, or null if there is none yet.
         /// </summary>
         public ushort? Source { get; set; }
+
+        /// <summary>
+        /// When it was asked for, or when the last piece arrived, in milliseconds.
+        /// </summary>
+        public long LastProgress { get; set; }
+
+        /// <summary>
+        /// The number of bytes that count for the limit. Spells only count when they are there, because there can be one
+        /// set of them for each skin at most.
+        /// </summary>
+        public long Size => Download.Data?.Length ?? (Download.SpellsOf == null ? SkinPackage.MaxSize : 0);
     }
 
     /// <summary>
@@ -58,7 +75,7 @@ internal class SkinRelay {
     private readonly object _lock = new();
 
     /// <summary>
-    /// The skins by their hash.
+    /// The skins by their hash, see <see cref="GetKey"/>.
     /// </summary>
     private readonly Dictionary<string, RelayedSkin> _skins = new();
 
@@ -100,22 +117,27 @@ internal class SkinRelay {
             return;
         }
 
-        // Only skins that someone else uses right now, so the server can't be made to keep or send anything else
-        var users = _getUsers.Invoke(request.Hash).Where(user => user != id).ToList();
+        // Only skins that someone else uses right now, so the server can't be made to keep or send anything else.
+        // Whether spells are the right ones is only known when the player who wears the skin sends them
+        var users = _getUsers.Invoke(request.SpellsOf ?? request.Hash).Where(user => user != id).ToList();
         if (users.Count == 0) {
             return;
         }
 
         (ushort Id, SkinRequest Request)? ownRequest;
         lock (_lock) {
-            if (!_skins.TryGetValue(request.Hash, out var skin)) {
+            var key = GetKey(request.Hash, request.SpellsOf);
+            if (!_skins.TryGetValue(key, out var skin)) {
                 // A skin whose size is not known yet can be as large as allowed. Whoever needs this one asks again later
-                if (_skins.Values.Sum(other => (long) (other.Download.Data?.Length ?? SkinPackage.MaxSize)) > MaxTotalSize) {
+                if (_skins.Values.Sum(other => other.Size) > MaxTotalSize || !MakeRoomForSpells(request.SpellsOf)) {
                     return;
                 }
 
-                skin = new RelayedSkin { Download = new SkinDownload(request.Hash) };
-                _skins[request.Hash] = skin;
+                skin = new RelayedSkin {
+                    Download = new SkinDownload(request.Hash, request.SpellsOf),
+                    LastProgress = _stopwatch.ElapsedMilliseconds
+                };
+                _skins[key] = skin;
             }
 
             if (!_uploads.TryGetValue(id, out var upload)) {
@@ -147,6 +169,7 @@ internal class SkinRelay {
                 return;
             }
 
+            skin.LastProgress = _stopwatch.ElapsedMilliseconds;
             if (skin.Download.IsComplete) {
                 // This takes a moment. Until then, others can already get the pieces, because they check the hash as well
                 var download = skin.Download;
@@ -165,8 +188,11 @@ internal class SkinRelay {
     public void RemoveUnused() {
         var isAllowed = _areSkinsAllowed.Invoke();
         lock (_lock) {
-            foreach (var hash in _skins.Keys.Where(hash => !isAllowed || !_getUsers.Invoke(hash).Any()).ToList()) {
-                _skins.Remove(hash);
+            foreach (var pair in _skins.ToList()) {
+                var download = pair.Value.Download;
+                if (!isAllowed || !_getUsers.Invoke(download.SpellsOf ?? download.Hash).Any()) {
+                    _skins.Remove(pair.Key);
+                }
             }
         }
     }
@@ -199,6 +225,34 @@ internal class SkinRelay {
     }
 
     /// <summary>
+    /// The key of a skin or of the spells of a skin in <see cref="_skins"/>. Two skins can have the same spells.
+    /// </summary>
+    private static string GetKey(string hash, string spellsOf) => spellsOf == null ? hash : spellsOf + "/" + hash;
+
+    /// <summary>
+    /// Whether the server can start getting spells of the given skin. There is one set of spells for each skin, so a player
+    /// can't make the server wait for spells that nobody has. Other spells of the same skin that are not complete are
+    /// replaced if nothing arrived for them for a while.
+    /// </summary>
+    /// <param name="spellsOf">The hash of the skin, or null if a skin is asked for.</param>
+    private bool MakeRoomForSpells(string spellsOf) {
+        if (spellsOf == null) {
+            return true;
+        }
+
+        foreach (var pair in _skins.Where(pair => pair.Value.Download.SpellsOf == spellsOf).ToList()) {
+            if (pair.Value.Download.IsComplete ||
+                _stopwatch.ElapsedMilliseconds - pair.Value.LastProgress < SpellsWaitTime) {
+                return false;
+            }
+
+            _skins.Remove(pair.Key);
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Get pieces for the next message to a player.
     /// </summary>
     /// <param name="id">The ID of the player.</param>
@@ -206,7 +260,7 @@ internal class SkinRelay {
     private List<SkinChunk> TakeChunks(ushort id, int count) {
         lock (_lock) {
             if (!_uploads.TryGetValue(id, out var upload) || upload.Hash == null ||
-                !_skins.TryGetValue(upload.Hash, out var skin)) {
+                !_skins.TryGetValue(GetKey(upload.Hash, upload.SpellsOf), out var skin)) {
                 return [];
             }
 
@@ -239,7 +293,9 @@ internal class SkinRelay {
         var indices = skin.Download.GetRequests(_stopwatch.ElapsedMilliseconds);
         return indices.Count == 0
             ? null
-            : (skin.Source.Value, new SkinRequest { Hash = skin.Download.Hash, Indices = indices });
+            : (skin.Source.Value, new SkinRequest {
+                Hash = skin.Download.Hash, SpellsOf = skin.Download.SpellsOf, Indices = indices
+            });
     }
 
     /// <summary>
@@ -264,8 +320,8 @@ internal class SkinRelay {
 
         lock (_lock) {
             _badSources.Add((source, download.Hash));
-            if (_skins.TryGetValue(download.Hash, out var skin) && skin.Download == download) {
-                skin.Download = new SkinDownload(download.Hash);
+            if (_skins.TryGetValue(GetKey(download.Hash, download.SpellsOf), out var skin) && skin.Download == download) {
+                skin.Download = new SkinDownload(download.Hash, download.SpellsOf);
                 skin.Source = null;
             }
         }

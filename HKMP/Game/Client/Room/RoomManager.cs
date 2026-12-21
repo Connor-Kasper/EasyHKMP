@@ -35,6 +35,11 @@ internal class RoomManager {
     private readonly HelperHits _helperHits;
 
     /// <summary>
+    /// Lets Grimmkin appear for players that don't simulate the room.
+    /// </summary>
+    private readonly GrimmkinSync _grimmkinSync;
+
+    /// <summary>
     /// Handles the rule Shared Geo.
     /// </summary>
     public GeoSync GeoSync { get; }
@@ -43,6 +48,16 @@ internal class RoomManager {
     /// Shares the items that players find, if that is on.
     /// </summary>
     public ItemSync ItemSync { get; }
+
+    /// <summary>
+    /// Event for when the server says whether the local player may change the Game Rules.
+    /// </summary>
+    public event Action<bool> RulePermissionEvent;
+
+    /// <summary>
+    /// Whether everyone plays in the world of the host, so that its progress is the same for everyone.
+    /// </summary>
+    public Func<bool> IsWorldShared { get; set; } = () => false;
 
     public RoomManager(
         NetClient netClient,
@@ -63,6 +78,7 @@ internal class RoomManager {
         ItemSync = new ItemSync(Send, saveManager.SendPlayerData, saveManager.SendTaken, saveManager.SetTaken);
         _shadeSync = new ShadeSync(Send, getPlayerObject, getPlayersInRoom, getName, addLabel);
         _helperHits = new HelperHits(Send, entityManager, getPlayerObject);
+        _grimmkinSync = new GrimmkinSync(Send, entityManager, () => IsWorldShared());
     }
 
     /// <summary>
@@ -106,6 +122,7 @@ internal class RoomManager {
         _helperHits.DeregisterHooks();
         _shadeSync.Stop();
         _battleGates.Stop();
+        _grimmkinSync.Clear();
         GeoSync.DeregisterHooks();
         ItemSync.DeregisterHooks();
     }
@@ -114,6 +131,7 @@ internal class RoomManager {
         _scuttlerSync.Clear();
         _shadeSync.OnLeaveRoom();
         _battleGates.Clear();
+        _grimmkinSync.Clear();
         GeoSync.OnLeaveRoom();
         _roomObjects.ForgetOtherRooms(newScene);
         _roomObjects.FindObjects(newScene);
@@ -130,6 +148,7 @@ internal class RoomManager {
         _scuttlerSync.Update();
         _shadeSync.Update();
         _battleGates.Update();
+        _grimmkinSync.Update();
         GeoSync.Update();
     }
 
@@ -173,7 +192,7 @@ internal class RoomManager {
     /// </summary>
     public void OnRoomEvent(RoomEvent roomEvent) {
         // While one of the players changes rooms, events of the previous room can still arrive
-        if (!roomEvent.IsForEveryone && !roomEvent.IsGeo && !roomEvent.IsItem &&
+        if (!roomEvent.IsForEveryone && !roomEvent.IsGeo && !roomEvent.IsItem && !roomEvent.IsFromServer &&
             !_getPlayerObject.Invoke(roomEvent.PlayerId)) {
             return;
         }
@@ -230,11 +249,17 @@ internal class RoomManager {
                 case RoomEventType.HelperHit:
                     _helperHits.Apply(roomEvent);
                     break;
+                case RoomEventType.GrimmchildWorn:
+                    _grimmkinSync.Apply(roomEvent);
+                    break;
                 case RoomEventType.ItemGrant:
                     ItemSync.ApplyGrant(roomEvent);
                     break;
                 case RoomEventType.ItemsGone:
                     ItemSync.ApplyGone(roomEvent);
+                    break;
+                case RoomEventType.RulePermission:
+                    RulePermissionEvent?.Invoke(roomEvent.Key == 1);
                     break;
             }
         } catch (Exception e) {

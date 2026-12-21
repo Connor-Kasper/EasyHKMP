@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Hkmp.Game.Client.Save;
+using Hkmp.Game.Settings;
 
 namespace Hkmp.Game;
 
@@ -92,6 +93,45 @@ internal static class SharedItemTable {
         ["markothDefeated"] = 2,
         ["galienDefeated"] = 2
     };
+
+    /// <summary>
+    /// The kinds of items that can be shared on their own, by the name of their rule in the server settings.
+    /// </summary>
+    public static readonly Dictionary<string, string[]> Kinds = new() {
+        [nameof(ServerSettings.ShareMovement)] = [
+            "hasDash", "hasWalljump", "hasSuperDash", "hasDoubleJump", "hasShadowDash", "hasAcidArmour"
+        ],
+        [nameof(ServerSettings.ShareSpells)] = ["fireballLevel", "quakeLevel", "screamLevel"],
+        [nameof(ServerSettings.ShareNailArts)] = ["hasCyclone", "hasDashSlash", "hasUpwardSlash"],
+        [nameof(ServerSettings.ShareDreamNail)] = ["hasDreamNail", "dreamNailUpgraded", "hasDreamGate"],
+        [nameof(ServerSettings.ShareCharms)] = [
+            ..Enumerable.Range(1, 40).Where(id => id != 36).Select(id => "gotCharm_" + id),
+            "gotQueenFragment", "gotKingFragment", RoyalCharmState
+        ],
+        [nameof(ServerSettings.ShareMasks)] = [HeartPieces, VesselFragments],
+        [nameof(ServerSettings.ShareNotches)] = ["charmSlots"],
+        [nameof(ServerSettings.ShareKeys)] = [
+            "simpleKeys", "hasLantern", "hasTramPass", "hasCityKey", "hasSlykey", "hasWhiteKey", "hasLoveKey", "hasKingsBrand"
+        ],
+        [nameof(ServerSettings.ShareRelics)] = ["trinket1", "trinket2", "trinket3", "trinket4"],
+        [nameof(ServerSettings.ShareOre)] = ["ore"],
+        [nameof(ServerSettings.ShareEggs)] = ["rancidEggs"]
+    };
+
+    private static readonly Dictionary<string, string> KindByName = Kinds
+        .SelectMany(pair => pair.Value.Select(name => (name, kind: pair.Key)))
+        .ToDictionary(pair => pair.name, pair => pair.kind);
+
+    /// <summary>
+    /// Get the kind of something that is shared, or null. What was bought or given has the kind of what it was.
+    /// </summary>
+    public static string GetKind(string name) =>
+        KindByName.TryGetValue(Marks.TryGetValue(name, out var counter) ? counter : name, out var kind) ? kind : null;
+
+    /// <summary>
+    /// Get the kind of what is given together, such as a mark that something was bought and what it was, or null.
+    /// </summary>
+    public static string GetKind(IEnumerable<string> names) => names.Select(GetKind).FirstOrDefault(kind => kind != null);
 
     /// <summary>
     /// What shows that a player had something, but gave it away.

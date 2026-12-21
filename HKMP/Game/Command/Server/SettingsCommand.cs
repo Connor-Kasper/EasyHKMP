@@ -99,6 +99,11 @@ internal class SettingsCommand : IServerCommand {
 
         var newValueString = args[2];
 
+        if (propName == nameof(ServerSettings.StartNextToHost) && !_serverManager.IsHost(commandSender)) {
+            commandSender.SendMessage(ServerManager.HostOnlyMessage);
+            return;
+        }
+
         if (!settingProperty.CanWrite) {
             commandSender.SendMessage($"Could not change value of setting with name: {propName} (non-writable)");
             return;

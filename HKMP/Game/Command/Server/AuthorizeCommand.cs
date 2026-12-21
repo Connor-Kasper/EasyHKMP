@@ -57,6 +57,8 @@ internal class AuthorizeCommand : IServerCommand {
                 _authorizedList.Remove(identifier);
                 commandSender.SendMessage("Auth key has been deauthorized");
             }
+
+            _serverManager.SendRulePermission(identifier);
         } else {
             // Since the given argument was not a valid auth key, we try player names instead
             if (!CommandUtil.TryGetPlayerByName(_serverManager.Players, identifier, out var player)) {
@@ -73,6 +75,8 @@ internal class AuthorizeCommand : IServerCommand {
                 _authorizedList.Remove(playerData.AuthKey);
                 commandSender.SendMessage($"Auth key of player '{player.Username}' has been de-authorized");
             }
+
+            _serverManager.SendRulePermission(playerData.AuthKey);
         }
     }
 

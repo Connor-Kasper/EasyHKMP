@@ -1,3 +1,4 @@
+using Hkmp.Game.Client.Skin;
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
@@ -76,6 +77,8 @@ internal class Focus : AnimationEffect {
             // Give it a name so we can reference it later
             linesAnimation.name = "Lines Anim";
         }
+
+        SpellLook.Dress(linesAnimation, playerObject);
 
         // Enable the mesh renderer and play the Focus Effect animation
         linesAnimation.GetComponent<MeshRenderer>().enabled = true;

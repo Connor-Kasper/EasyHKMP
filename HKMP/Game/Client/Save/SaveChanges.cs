@@ -13,6 +13,26 @@ namespace Hkmp.Game.Client.Save;
 /// </summary>
 internal class SaveChanges {
     /// <summary>
+    /// The name of the FSM of the large door at the end of King's Pass, and of its state in which the door is gone.
+    /// </summary>
+    public const string MainGateFsm = "Great Door";
+    public const string MainGateOpenState = "Activate";
+    private const string MainGateBreakState = "Break";
+
+    /// <summary>
+    /// How far a player can be from that door to go through it when it breaks.
+    /// </summary>
+    private const float MainGateDistance = 8f;
+
+    /// <summary>
+    /// Whether the local player is close enough to the large door of King's Pass to go through it when it breaks.
+    /// </summary>
+    public static bool IsAtMainGate(GameObject door) {
+        var hero = HeroController.SilentInstance;
+        return hero && Mathf.Abs(hero.transform.position.x - door.transform.position.x) < MainGateDistance;
+    }
+
+    /// <summary>
     /// Apply a change in player data from a save update for the given name immediately. This checks whether
     /// the local player is in a scene where the changes in player data have an effect on the environment.
     /// For example, a breakable wall that also opens up in another scene or a stag station being bought.
@@ -457,6 +477,21 @@ internal class SaveChanges {
             var fsm = go.LocateMyFSM("collapse tute");
             fsm.RemoveFirstAction<SendMessage>("Force Hard Landing");
             fsm.SetState("Crumble");
+            return;
+        }
+
+        if (itemKey.Id == "Door" && itemKey.SceneName == "Tutorial_01" && currentScene == "Tutorial_01") {
+            // Each game counts the hits itself, so it can break a moment earlier for another player. It also sends players
+            // that are next to it to the next room, which must not be interrupted
+            var isOpen = SceneData.instance.FindMyState(new PersistentBoolData {
+                id = itemKey.Id, sceneName = itemKey.SceneName
+            })?.activated == true;
+            var go = GameObject.Find("Hallownest_Main_Gate/Door");
+            var fsm = go ? go.LocateMyFSM(MainGateFsm) : null;
+            if (isOpen && fsm && fsm.ActiveStateName is not (MainGateBreakState or "Extra Frame" or "Move")) {
+                fsm.SetState(IsAtMainGate(go) ? MainGateBreakState : MainGateOpenState);
+            }
+
             return;
         }
 

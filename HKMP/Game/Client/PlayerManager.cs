@@ -534,6 +534,7 @@ internal class PlayerManager {
         var textMeshObject = nameObject.GetComponent<TextMeshPro>();
         textMeshObject.text = text.ToUpper();
         textMeshObject.color = new Color(0.8f, 0.8f, 0.9f);
+        HeadLabels.AddOther(nameObject);
     }
 
     /// <summary>

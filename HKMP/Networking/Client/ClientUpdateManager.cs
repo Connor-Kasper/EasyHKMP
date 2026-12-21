@@ -259,6 +259,14 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
         lock (Lock) {
             var entityUpdate = FindOrCreateEntityUpdate<EntityUpdate>(entityId, scene);
 
+            // An earlier change of this packet, such as a flip, must not be lost
+            if (entityUpdate.UpdateTypes.Contains(EntityUpdateType.Scale)) {
+                var merged = new EntityUpdate.ScaleData { origin = true };
+                merged.Merge(entityUpdate.Scale);
+                merged.Merge(scale);
+                scale = merged;
+            }
+
             entityUpdate.UpdateTypes.Add(EntityUpdateType.Scale);
             entityUpdate.Scale = scale;
         }
@@ -271,13 +279,21 @@ internal class ClientUpdateManager : UdpUpdateManager<ServerUpdatePacket, Server
     /// <param name="scene">The tag of the scene that the entity belongs to.</param>
     /// <param name="animationId">The new animation ID of the entity.</param>
     /// <param name="animationWrapMode">The wrap mode of the animation of the entity.</param>
-    public void UpdateEntityAnimation(ushort entityId, ushort scene, byte animationId, byte animationWrapMode) {
+    /// <param name="animationFrame">The frame of the animation that the entity started or stopped on.</param>
+    public void UpdateEntityAnimation(
+        ushort entityId,
+        ushort scene,
+        byte animationId,
+        byte animationWrapMode,
+        byte animationFrame
+    ) {
         lock (Lock) {
             var entityUpdate = FindOrCreateEntityUpdate<EntityUpdate>(entityId, scene);
 
             entityUpdate.UpdateTypes.Add(EntityUpdateType.Animation);
             entityUpdate.AnimationId = animationId;
             entityUpdate.AnimationWrapMode = animationWrapMode;
+            entityUpdate.AnimationFrame = animationFrame;
         }
     }
     

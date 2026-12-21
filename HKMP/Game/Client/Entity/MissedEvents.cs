@@ -1,0 +1,161 @@
+// Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using System.Collections.Generic;
+using System.Linq;
+using HutongGames.PlayMaker;
+using UnityEngine;
+
+namespace Hkmp.Game.Client.Entity;
+
+/// <summary>
+/// Notes the events that the game sends to enemies while the mod holds them back, because it does not know yet who
+/// simulates the room. Some rooms start a boss with a single event when they are entered, such as Uumuu in Godhome,
+/// which is woken by a "BATTLE START" of the room. The boss would otherwise never come out.
+/// </summary>
+internal static class MissedEvents {
+    /// <summary>
+    /// The entities that are held back, by their own object.
+    /// </summary>
+    private static readonly Dictionary<GameObject, Entity> Waiting = new();
+
+    /// <summary>
+    /// Whether the hooks are registered.
+    /// </summary>
+    private static bool _isHooked;
+
+    /// <summary>
+    /// Start noting the events that the given entity misses.
+    /// </summary>
+    public static void Add(Entity entity) {
+        var host = entity.Object.Host;
+        if (!host) {
+            return;
+        }
+
+        // The hooks stay until the entities are cleared, because adding and removing hooks takes long, and this is done
+        // for every spawned projectile
+        if (!_isHooked) {
+            _isHooked = true;
+            On.HutongGames.PlayMaker.Fsm.BroadcastEvent_FsmEvent_bool += OnBroadcast;
+            On.PlayMakerFSM.BroadcastEvent_FsmEvent += OnStaticBroadcast;
+            On.HutongGames.PlayMaker.Fsm.BroadcastEventToGameObject_GameObject_FsmEvent_FsmEventData_bool_bool +=
+                OnBroadcastToObject;
+            On.HutongGames.PlayMaker.Fsm.SendEventToFsmOnGameObject_GameObject_string_FsmEvent += OnSendToObject;
+            On.HutongGames.PlayMaker.Fsm.ProcessEvent += OnProcessEvent;
+        }
+
+        Waiting[host] = entity;
+    }
+
+    /// <summary>
+    /// Stop noting events for the given entity, because it is known who simulates it.
+    /// </summary>
+    public static void Remove(Entity entity) {
+        var host = entity.Object.Host;
+        if ((object) host != null && Waiting.TryGetValue(host, out var waiting) && waiting == entity) {
+            Waiting.Remove(host);
+        }
+    }
+
+    /// <summary>
+    /// Forget all entities and remove the hooks, because the entities of the scene are cleared.
+    /// </summary>
+    public static void Clear() {
+        Waiting.Clear();
+        if (!_isHooked) {
+            return;
+        }
+
+        _isHooked = false;
+        On.HutongGames.PlayMaker.Fsm.BroadcastEvent_FsmEvent_bool -= OnBroadcast;
+        On.PlayMakerFSM.BroadcastEvent_FsmEvent -= OnStaticBroadcast;
+        On.HutongGames.PlayMaker.Fsm.BroadcastEventToGameObject_GameObject_FsmEvent_FsmEventData_bool_bool -=
+            OnBroadcastToObject;
+        On.HutongGames.PlayMaker.Fsm.SendEventToFsmOnGameObject_GameObject_string_FsmEvent -= OnSendToObject;
+        On.HutongGames.PlayMaker.Fsm.ProcessEvent -= OnProcessEvent;
+    }
+
+    private static void OnBroadcast(
+        On.HutongGames.PlayMaker.Fsm.orig_BroadcastEvent_FsmEvent_bool orig,
+        HutongGames.PlayMaker.Fsm self,
+        FsmEvent fsmEvent,
+        bool excludeSelf
+    ) {
+        NoteForAll(fsmEvent, _ => true);
+        orig(self, fsmEvent, excludeSelf);
+    }
+
+    /// <summary>
+    /// The same as <see cref="OnBroadcast"/>, from code of the game.
+    /// </summary>
+    private static void OnStaticBroadcast(On.PlayMakerFSM.orig_BroadcastEvent_FsmEvent orig, FsmEvent fsmEvent) {
+        NoteForAll(fsmEvent, _ => true);
+        orig(fsmEvent);
+    }
+
+    /// <summary>
+    /// An event to the FSMs of an object, and maybe of its children, which only reaches them if they are active.
+    /// </summary>
+    private static void OnBroadcastToObject(
+        On.HutongGames.PlayMaker.Fsm.orig_BroadcastEventToGameObject_GameObject_FsmEvent_FsmEventData_bool_bool orig,
+        HutongGames.PlayMaker.Fsm self,
+        GameObject go,
+        FsmEvent fsmEvent,
+        FsmEventData eventData,
+        bool sendToChildren,
+        bool excludeSelf
+    ) {
+        if (Waiting.Count > 0 && go) {
+            NoteForAll(fsmEvent, host => host == go || sendToChildren && host.transform.IsChildOf(go.transform));
+        }
+
+        orig(self, go, fsmEvent, eventData, sendToChildren, excludeSelf);
+    }
+
+    /// <summary>
+    /// An event to one FSM of an object, which only reaches it if the object is active.
+    /// </summary>
+    private static void OnSendToObject(
+        On.HutongGames.PlayMaker.Fsm.orig_SendEventToFsmOnGameObject_GameObject_string_FsmEvent orig,
+        HutongGames.PlayMaker.Fsm self,
+        GameObject go,
+        string fsmName,
+        FsmEvent fsmEvent
+    ) {
+        if (Waiting.Count > 0 && go && Waiting.TryGetValue(go, out var entity)) {
+            entity.NoteMissedEvent(fsmEvent, fsmName);
+        }
+
+        orig(self, go, fsmName, fsmEvent);
+    }
+
+    /// <summary>
+    /// An event sent straight to an FSM, which ignores it if it has not started.
+    /// </summary>
+    private static void OnProcessEvent(
+        On.HutongGames.PlayMaker.Fsm.orig_ProcessEvent orig,
+        HutongGames.PlayMaker.Fsm self,
+        FsmEvent fsmEvent,
+        FsmEventData eventData
+    ) {
+        if (Waiting.Count > 0 && !self.Active && self.GameObject && Waiting.TryGetValue(self.GameObject, out var entity)) {
+            entity.NoteMissedEvent(fsmEvent, self.Name);
+        }
+
+        orig(self, fsmEvent, eventData);
+    }
+
+    /// <summary>
+    /// Note the event for the waiting entities whose objects match.
+    /// </summary>
+    private static void NoteForAll(FsmEvent fsmEvent, System.Func<GameObject, bool> matches) {
+        if (Waiting.Count == 0 || FsmEvent.IsNullOrEmpty(fsmEvent)) {
+            return;
+        }
+
+        foreach (var pair in Waiting.ToList()) {
+            if (pair.Key && matches(pair.Key)) {
+                pair.Value.NoteMissedEvent(fsmEvent, null);
+            }
+        }
+    }
+}

@@ -77,6 +77,11 @@ internal class SkinDownload {
     public string Hash { get; }
 
     /// <summary>
+    /// The hash of the skin whose spells these are, or null if this is a skin.
+    /// </summary>
+    public string SpellsOf { get; }
+
+    /// <summary>
     /// The start of the hash, which the pieces have.
     /// </summary>
     public ulong Tag { get; }
@@ -91,8 +96,9 @@ internal class SkinDownload {
     /// </summary>
     public bool IsComplete => _received != null && _numReceived == _received.Length;
 
-    public SkinDownload(string hash) {
+    public SkinDownload(string hash, string spellsOf = null) {
         Hash = hash;
+        SpellsOf = spellsOf;
         Tag = SkinHash.GetTag(hash);
     }
 

@@ -19,6 +19,17 @@ internal class SkinFiles {
     public string SprintPath { get; }
 
     /// <summary>
+    /// The full paths of the textures for spells in the order of <see cref="SkinSharing.SkinSpells.FileNames"/>, each null if
+    /// there is none. Null if the skin has none at all, or if they were not received yet.
+    /// </summary>
+    public string[] SpellPaths { get; set; }
+
+    /// <summary>
+    /// The hash of the <see cref="SkinSharing.SkinSpells"/>, or null if there are none that can be sent.
+    /// </summary>
+    public string SpellsHash { get; set; }
+
+    /// <summary>
     /// The color of the cloak, or null if the skin has files or is a character.
     /// </summary>
     public Color32? Color { get; }
@@ -33,9 +44,10 @@ internal class SkinFiles {
     /// </summary>
     public bool IsBuiltIn => KnightPath == null;
 
-    public SkinFiles(string knightPath, string sprintPath) {
+    public SkinFiles(string knightPath, string sprintPath, string[] spellPaths = null) {
         KnightPath = knightPath;
         SprintPath = sprintPath;
+        SpellPaths = spellPaths;
     }
 
     public SkinFiles(Color32 color) {

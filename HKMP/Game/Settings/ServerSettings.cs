@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Hkmp.Api.Server;
 using Hkmp.Menu;
 
@@ -84,6 +86,79 @@ public class ServerSettings : IServerSettings, IEquatable<ServerSettings> {
     [SettingAlias("shareditems")]
     [ModMenuSetting("Shared Items", "When one player finds an item, everyone gets it. Needs Saves: Host's World")]
     public bool AreItemsShared { get; set; }
+
+    /// <summary>
+    /// The kinds of shared items, which can each be turned off. They only count while <see cref="AreItemsShared"/> is on, so
+    /// rules from before they existed share everything.
+    /// </summary>
+    [SettingAlias("sharemovement")]
+    [ModMenuSetting("Movement Abilities", "Mothwing Cloak, Mantis Claw, Crystal Heart, Monarch Wings, Shade Cloak and Isma's Tear")]
+    public bool ShareMovement { get; set; } = true;
+
+    /// <inheritdoc cref="ShareMovement" />
+    [SettingAlias("sharespells")]
+    [ModMenuSetting("Spells", "Vengeful Spirit, Desolate Dive, Howling Wraiths and their upgrades")]
+    public bool ShareSpells { get; set; } = true;
+
+    /// <inheritdoc cref="ShareMovement" />
+    [SettingAlias("sharenailarts")]
+    [ModMenuSetting("Nail Arts", "Cyclone Slash, Dash Slash and Great Slash")]
+    public bool ShareNailArts { get; set; } = true;
+
+    /// <inheritdoc cref="ShareMovement" />
+    [SettingAlias("sharedreamnail")]
+    [ModMenuSetting("Dream Nail", "The Dream Nail, its upgrade and Dreamgate")]
+    public bool ShareDreamNail { get; set; } = true;
+
+    /// <inheritdoc cref="ShareMovement" />
+    [SettingAlias("sharecharms")]
+    [ModMenuSetting("Charms", "Every charm, also the halves of Kingsoul and Void Heart")]
+    public bool ShareCharms { get; set; } = true;
+
+    /// <inheritdoc cref="ShareMovement" />
+    [SettingAlias("sharemasks")]
+    [ModMenuSetting("Masks and Soul Vessels", "Mask shards and vessel fragments")]
+    public bool ShareMasks { get; set; } = true;
+
+    /// <inheritdoc cref="ShareMovement" />
+    [SettingAlias("sharenotches")]
+    [ModMenuSetting("Charm Notches", "Notches that are found or bought from Salubra")]
+    public bool ShareNotches { get; set; } = true;
+
+    /// <inheritdoc cref="ShareMovement" />
+    [SettingAlias("sharekeys")]
+    [ModMenuSetting("Keys and Key Items", "Simple keys, Lumafly Lantern, Tram Pass, City Crest, Elegant Key, Love Key, King's Brand and more")]
+    public bool ShareKeys { get; set; } = true;
+
+    /// <inheritdoc cref="ShareMovement" />
+    [SettingAlias("sharerelics")]
+    [ModMenuSetting("Relics", "Wanderer's Journals, Hallownest Seals, King's Idols and Arcane Eggs")]
+    public bool ShareRelics { get; set; } = true;
+
+    /// <inheritdoc cref="ShareMovement" />
+    [SettingAlias("shareore")]
+    [ModMenuSetting("Pale Ore", "For the upgrades of the nail")]
+    public bool ShareOre { get; set; } = true;
+
+    /// <inheritdoc cref="ShareMovement" />
+    [SettingAlias("shareeggs")]
+    [ModMenuSetting("Rancid Eggs", "For getting a shade back from Confessor Jiji")]
+    public bool ShareEggs { get; set; } = true;
+
+    /// <summary>
+    /// Whether players who join the world of the host for the first time start where the host is, instead of at the start
+    /// of the game. Only the host can change this.
+    /// </summary>
+    [SettingAlias("startwithhost", "startnexttohost")]
+    [ModMenuSetting("Start Next to the Host", "New players start next to the host instead of at the start of the game")]
+    public bool StartNextToHost { get; set; }
+
+    /// <summary>
+    /// Get the kinds of shared items that are on, by the names of their rules. None if Shared Items is off.
+    /// </summary>
+    public HashSet<string> GetSharedItemKinds() => AreItemsShared
+        ? [..SharedItemTable.Kinds.Keys.Where(kind => (bool) GetType().GetProperty(kind)!.GetValue(this))]
+        : [];
 
     /// <summary>
     /// Whether everyone gets the Essence that one player collects. Only possible in the world of the host.

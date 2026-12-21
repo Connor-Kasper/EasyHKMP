@@ -17,6 +17,22 @@ internal class PlayerSkin {
     public Texture SprintTexture { get; set; }
 
     /// <summary>
+    /// The files of the skin, or null if it is the default skin.
+    /// </summary>
+    public SkinFiles Files { get; set; }
+
+    /// <summary>
+    /// The textures for spells in the order of <see cref="SkinSharing.SkinSpells.FileNames"/>, each null if the skin does not
+    /// have it. Null if it has none at all or they are not loaded.
+    /// </summary>
+    public Texture[] SpellTextures { get; set; }
+
+    /// <summary>
+    /// Whether loading the textures for spells was started.
+    /// </summary>
+    public bool AreSpellsRequested { get; set; }
+
+    /// <summary>
     /// The look of the crystal dash, or null if it is the normal one.
     /// </summary>
     public DashLook Dash { get; set; }
@@ -53,5 +69,8 @@ internal class PlayerSkin {
         Dash?.Destroy();
         Object.Destroy(KnightTexture);
         Object.Destroy(SprintTexture);
+        foreach (var texture in SpellTextures ?? []) {
+            Object.Destroy(texture);
+        }
     }
 }

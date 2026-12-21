@@ -26,12 +26,18 @@ internal class SkinUpload {
     public string Hash { get; private set; }
 
     /// <summary>
+    /// The hash of the skin whose spells are sent, or null if it is a skin.
+    /// </summary>
+    public string SpellsOf { get; private set; }
+
+    /// <summary>
     /// Remember which pieces the other player asked for. If they are of another skin, the pieces of the last one are no
     /// longer needed.
     /// </summary>
     public void Add(SkinRequest request) {
-        if (request.Hash != Hash) {
+        if (request.Hash != Hash || request.SpellsOf != SpellsOf) {
             Hash = request.Hash;
+            SpellsOf = request.SpellsOf;
             _waiting.Clear();
         }
 

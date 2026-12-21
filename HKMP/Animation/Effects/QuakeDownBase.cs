@@ -1,4 +1,5 @@
-﻿using Hkmp.Util;
+﻿using Hkmp.Game.Client.Skin;
+using Hkmp.Util;
 using UnityEngine;
 
 namespace Hkmp.Animation.Effects;
@@ -30,6 +31,7 @@ internal abstract class QuakeDownBase : AnimationEffect {
             playerSpells.transform
         );
         qFlashStart.SetActive(true);
+        SpellLook.Dress(qFlashStart, playerObject);
         // And destroy it after a second
         Object.Destroy(qFlashStart, 1);
 
@@ -39,6 +41,7 @@ internal abstract class QuakeDownBase : AnimationEffect {
             playerEffects.transform
         );
         sdSharpFlash.SetActive(true);
+        SpellLook.Dress(sdSharpFlash, playerObject);
         // And destroy it after a second
         Object.Destroy(sdSharpFlash, 1);
 
@@ -50,6 +53,7 @@ internal abstract class QuakeDownBase : AnimationEffect {
         );
         qTrail.layer = 17;
         qTrail.SetActive(true);
+        SpellLook.Dress(qTrail, playerObject);
         // Assign a name so we reference it later, when we need to delete it
         qTrail.name = qTrailPrefabName;
 

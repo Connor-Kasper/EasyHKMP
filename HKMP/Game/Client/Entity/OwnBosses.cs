@@ -41,7 +41,7 @@ internal static class OwnBosses {
     private static readonly HashSet<EntityType> OwnTypes = [
         EntityType.BattleGate,
         EntityType.CameraLockArea,
-        EntityType.FalseKnight, EntityType.FalseKnightBarrels, EntityType.FalseKnightFloor,
+        EntityType.FalseKnight, EntityType.FalseKnightBarrels, EntityType.FalseKnightFloor, EntityType.FailedChampion,
         EntityType.GruzMother,
         EntityType.BroodingMawlek,
         EntityType.MassiveMossCharger,
@@ -75,7 +75,7 @@ internal static class OwnBosses {
         EntityType.AbsoluteRadiance, EntityType.RadiancePlatform, EntityType.RadianceAbyss,
         EntityType.GreyPrinceZote, EntityType.Zoteling, EntityType.VolatileZoteling, EntityType.TurretZoteling,
         EntityType.LankyZoteling, EntityType.HeadOfZote, EntityType.FlukeZoteling, EntityType.ZoteCurse,
-        EntityType.HeavyZoteling,
+        EntityType.HeavyZoteling, EntityType.MightyZoteling,
         EntityType.GrimmkinSpawner, EntityType.GrimmkinNovice, EntityType.GrimmkinMaster, EntityType.GrimmkinNightmare,
         EntityType.Grimm, EntityType.GrimmBat, EntityType.GrimmSpikes, EntityType.GrimmFireball,
         EntityType.NightmareKingGrimm, EntityType.NightmareKingGrimmBat,

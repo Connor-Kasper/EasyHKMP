@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using GlobalEnums;
 using Hkmp.Animation;
 using Hkmp.Api.Client;
@@ -9,6 +10,7 @@ using Hkmp.Fsm;
 using Hkmp.Game.Client.Entity;
 using Hkmp.Game.Client.Room;
 using Hkmp.Game.Client.Save;
+using Hkmp.Menu;
 using Hkmp.Game.Client.Skin;
 using Hkmp.Game.Command.Client;
 using Hkmp.Game.Server;
@@ -105,6 +107,11 @@ internal class ClientManager : IClientManager {
     private readonly FriendHealth _friendHealth;
 
     /// <summary>
+    /// Keeps the names and masks above the heads of players readable.
+    /// </summary>
+    private readonly HeadLabels _headLabels;
+
+    /// <summary>
     /// Shows the emotes of all players.
     /// </summary>
     private readonly EmoteManager _emoteManager;
@@ -195,6 +202,14 @@ internal class ClientManager : IClientManager {
     /// Event for when the player's team changes after being received from the server.
     /// </summary>
     public event Action<Team> TeamChangedEvent;
+
+    /// <summary>
+    /// Event for when the server says whether the local player may change the Game Rules.
+    /// </summary>
+    public event Action<bool> RulePermissionEvent {
+        add => _roomManager.RulePermissionEvent += value;
+        remove => _roomManager.RulePermissionEvent -= value;
+    }
     
     /// <summary>
     /// Sends the skin of the player and gets those of others.
@@ -302,6 +317,7 @@ internal class ClientManager : IClientManager {
         _roomManager.GeoSync.IsOwnEnemy = enemy => !_fullSynchronisation || OwnBosses.IsOwnBoss(enemy);
         _roomManager.ItemSync.AreItemsOn = () => _shareSaves && _serverSettings.AreItemsShared;
         _roomManager.ItemSync.IsEssenceOn = () => _shareSaves && _serverSettings.IsEssenceShared;
+        _roomManager.IsWorldShared = () => _shareSaves;
 
         _pantheonSync = new PantheonSync(
             netClient,
@@ -310,6 +326,7 @@ internal class ClientManager : IClientManager {
         );
 
         _friendHealth = new FriendHealth(netClient, serverSettings, modSettings, _playerData);
+        _headLabels = new HeadLabels(_playerData);
         _emoteManager = new EmoteManager(
             netClient, serverSettings, modSettings, _playerData, _animationManager, () => SkinPicker.IsOpen
         );
@@ -407,6 +424,7 @@ internal class ClientManager : IClientManager {
         _mapManager.RegisterHooks();
         _pauseManager.RegisterHooks();
         _friendHealth.RegisterHooks();
+        _headLabels.RegisterHooks();
         _emoteManager.RegisterHooks();
         _gamePatcher.RegisterHooks();
         _fsmPatcher.RegisterHooks();
@@ -446,6 +464,7 @@ internal class ClientManager : IClientManager {
         _mapManager.DeregisterHooks();
         _pauseManager.DeregisterHooks();
         _friendHealth.DeregisterHooks();
+        _headLabels.DeregisterHooks();
         _emoteManager.DeregisterHooks();
         _gamePatcher.DeregisterHooks();
         _fsmPatcher.DeregisterHooks();
@@ -1305,6 +1324,25 @@ internal class ClientManager : IClientManager {
 
             UiManager.InternalChatBox.AddMessage(message);
             Logger.Info(message);
+        }
+
+        // The kinds of shared items changed while the rule stayed on
+        if (_serverSettings.AreItemsShared && newServerSettings.AreItemsShared && _shareSaves) {
+            var oldKinds = _serverSettings.GetSharedItemKinds();
+            var newKinds = newServerSettings.GetSharedItemKinds();
+            var added = newKinds.Except(oldKinds).Select(GetRuleName).ToList();
+            var removed = oldKinds.Except(newKinds).Select(GetRuleName).ToList();
+            if (added.Count + removed.Count > 0) {
+                var message = "Shared items:" +
+                              (added.Count > 0 ? " now also " + string.Join(", ", added) + "." : "") +
+                              (removed.Count > 0 ? " No longer " + string.Join(", ", removed) + "." : "");
+
+                UiManager.InternalChatBox.AddMessage(message);
+                Logger.Info(message);
+            }
+
+            string GetRuleName(string kind) =>
+                typeof(ServerSettings).GetProperty(kind)?.GetCustomAttribute<ModMenuSettingAttribute>()?.Name ?? kind;
         }
 
         if (_serverSettings.IsEssenceShared != newServerSettings.IsEssenceShared && _shareSaves) {

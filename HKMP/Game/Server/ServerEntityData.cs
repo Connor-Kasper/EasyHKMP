@@ -41,6 +41,10 @@ internal class ServerEntityData {
     /// </summary>
     public byte AnimationWrapMode { get; set; }
     /// <summary>
+    /// The frame that the last played animation started or stopped on.
+    /// </summary>
+    public byte AnimationFrame { get; set; }
+    /// <summary>
     /// Whether the entity is active.
     /// </summary>
     public bool? IsActive { get; set; }
@@ -54,6 +58,11 @@ internal class ServerEntityData {
     /// Host FSM data to keep track of for transferring scene host.
     /// </summary>
     public Dictionary<byte, EntityHostFsmData> HostFsmData { get; }
+
+    /// <summary>
+    /// The FSM actions of the last seconds, with the time they arrived, for players that enter the room later.
+    /// </summary>
+    public List<(long Time, byte[] Data)> RecentActions { get; } = new();
 
     public ServerEntityData() {
         Scale = new EntityUpdate.ScaleData();

@@ -1,11 +1,7 @@
-using System;
-using System.Collections.Generic;
+using System.Linq;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;
-using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Converters;
 using UnityEngine;
 using UnityEngine.Audio;
 using Logger = Hkmp.Logging.Logger;
@@ -14,23 +10,9 @@ namespace Hkmp.Game.Client.Entity.Component;
 
 /// <inheritdoc />
 /// This component manages the music that plays for boss fights.
+/// The music cues and audio snapshots are sent by their names, and the snapshots also by the name of their audio mixer,
+/// because several mixers have snapshots with the same name, such as "Normal" or "Off".
 internal class MusicComponent : EntityComponent {
-    /// <summary>
-    /// The file path of the embedded resource file for music data.
-    /// </summary>
-    private const string MusicDataFilePath = "Hkmp.Resource.music-data.json";
-    
-    /// <summary>
-    /// Static list of MusicCueData instances that is loaded from an embedded JSON file.
-    /// Used for coupling IDs to music cues that can then be used for bidirectional lookups.
-    /// </summary>
-    private static readonly List<MusicCueData> MusicCueDataList;
-    /// <summary>
-    /// Static list of AudioMixerSnapshotData instances that is loaded from an embedded JSON file.
-    /// Used for coupling IDs to audio snapshots that can then be used for bidirectional lookups.
-    /// </summary>
-    private static readonly List<AudioMixerSnapshotData> SnapshotDataList;
-
     /// <summary>
     /// The singleton instance of MusicComponent to ensure we only have one MusicComponent responsible for
     /// synchronising music in a scene.
@@ -38,34 +20,13 @@ internal class MusicComponent : EntityComponent {
     private static MusicComponent _instance;
 
     /// <summary>
-    /// The index of the last played music cue, so we don't restart them unnecessarily.
+    /// The name of the last played music cue, so we don't restart them unnecessarily.
     /// </summary>
-    private byte _lastMusicCueIndex;
+    private string _lastMusicCue = "";
     /// <summary>
-    /// The index of the last played audio snapshot, so we don't restart them unnecessarily.
+    /// The mixer and name of the last played audio snapshot, so we don't restart them unnecessarily.
     /// </summary>
-    private byte _lastSnapshotIndex;
-
-    /// <summary>
-    /// Static constructor responsible for loading data from the JSON and registering static hooks.
-    /// </summary>
-    static MusicComponent() {
-        var dataPair = FileUtil.LoadObjectFromEmbeddedJson<
-            (List<MusicCueData>, List<AudioMixerSnapshotData>)
-        >(MusicDataFilePath);
-        
-        MusicCueDataList = dataPair.Item1;
-        SnapshotDataList = dataPair.Item2;
-
-        byte index = 1;
-        foreach (var data in MusicCueDataList) {
-            data.Index = index++;
-        }
-
-        foreach (var data in SnapshotDataList) {
-            data.Index = index++;
-        }
-    }
+    private string _lastSnapshot = "";
 
     /// <summary>
     /// Try to create a new instance of MusicComponent if it doesn't exist yet. This will prevent the creation of
@@ -93,17 +54,15 @@ internal class MusicComponent : EntityComponent {
     }
 
     /// <summary>
-    /// Register hooks for music-related operations.
+    /// Register hooks for music-related operations. The music is found by name, so nothing is needed.
     /// </summary>
     public static void RegisterHooks() {
-        On.PlayMakerFSM.OnEnable += OnFsmEnable;
     }
 
     /// <summary>
     /// Deregister hooks for music-related operations.
     /// </summary>
     public static void DeregisterHooks() {
-        On.PlayMakerFSM.OnEnable -= OnFsmEnable;
     }
 
     /// <summary>
@@ -111,46 +70,6 @@ internal class MusicComponent : EntityComponent {
     /// </summary>
     public static void ClearInstance() {
         _instance = null;
-    }
-    
-    /// <summary>
-    /// Get the MusicCueData instance from the list for which the given predicate holds.
-    /// </summary>
-    /// <param name="predicate">The predicate function that should return true for the MusicCueData that is
-    /// requested.</param>
-    /// <param name="musicCueData">The MusicCueData for which the predicate holds, or null if no such instance could
-    /// be found.</param>
-    /// <returns>True if the MusicCueData was found, false otherwise.</returns>
-    private static bool GetMusicCueData(Func<MusicCueData, bool> predicate, out MusicCueData musicCueData) {
-        foreach (var data in MusicCueDataList) {
-            if (predicate.Invoke(data)) {
-                musicCueData = data;
-                return true;
-            }
-        }
-
-        musicCueData = null;
-        return false;
-    }
-    
-    /// <summary>
-    /// Get the AudioMixerSnapshotData instance from the list for which the given predicate holds.
-    /// </summary>
-    /// <param name="predicate">The predicate function that should return true for the AudioMixerSnapshotData that is
-    /// requested.</param>
-    /// <param name="snapshotData">The AudioMixerSnapshotData for which the predicate holds, or null if no such
-    /// instance could be found.</param>
-    /// <returns>True if the AudioMixerSnapshotData was found, false otherwise.</returns>
-    private static bool GetAudioMixerSnapshotData(Func<AudioMixerSnapshotData, bool> predicate, out AudioMixerSnapshotData snapshotData) {
-        foreach (var data in SnapshotDataList) {
-            if (predicate.Invoke(data)) {
-                snapshotData = data;
-                return true;
-            }
-        }
-
-        snapshotData = null;
-        return false;
     }
 
     private MusicComponent(
@@ -160,6 +79,14 @@ internal class MusicComponent : EntityComponent {
     ) : base(netClient, entityId, gameObject) {
         CustomHooks.ApplyMusicCueFromFsmAction += OnApplyMusicCue;
         CustomHooks.TransitionToAudioSnapshotFromFsmAction += OnTransitionToAudioSnapshot;
+    }
+
+    /// <summary>
+    /// The name by which an audio snapshot is sent: the name of its mixer and its own name.
+    /// </summary>
+    private static string SnapshotName(AudioMixerSnapshot snapshot) {
+        var mixer = snapshot.audioMixer;
+        return (mixer == null ? "" : mixer.name) + "/" + snapshot.name;
     }
 
     /// <summary>
@@ -174,28 +101,13 @@ internal class MusicComponent : EntityComponent {
             return;
         }
         
-        var musicCue = action.musicCue.Value;
+        var musicCue = action.musicCue.Value as MusicCue;
         if (musicCue == null) {
             return;
         }
-        
-        foreach (var musicCueData in MusicCueDataList) {
-            if (musicCueData.MusicCue == musicCue || musicCueData.Name == musicCue.name) {
-                Logger.Debug($"  Sending data, index: {musicCueData.Index}");
-                
-                var networkData = new EntityNetworkData {
-                    Type = EntityComponentType.Music
-                };
-                networkData.Packet.Write(musicCueData.Index);
-                networkData.Packet.Write(_lastSnapshotIndex);
 
-                SendData(networkData);
-
-                _lastMusicCueIndex = musicCueData.Index;
-
-                return;
-            }
-        }
+        _lastMusicCue = musicCue.name;
+        Send();
     }
     
     /// <summary>
@@ -215,28 +127,28 @@ internal class MusicComponent : EntityComponent {
             return;
         }
         
-        var snapshot = action.snapshot.Value;
+        var snapshot = action.snapshot.Value as AudioMixerSnapshot;
         if (snapshot == null) {
             return;
         }
-        
-        foreach (var snapshotData in SnapshotDataList) {
-            if (snapshotData.Snapshot == snapshot || snapshotData.Name == snapshot.name) {
-                Logger.Debug($"  Sending data, index: {snapshotData.Index}");
-                
-                var networkData = new EntityNetworkData {
-                    Type = EntityComponentType.Music
-                };
-                networkData.Packet.Write(_lastMusicCueIndex);
-                networkData.Packet.Write(snapshotData.Index);
 
-                SendData(networkData);
+        _lastSnapshot = SnapshotName(snapshot);
+        Send();
+    }
 
-                _lastSnapshotIndex = snapshotData.Index;
-                
-                return;
-            }
-        }
+    /// <summary>
+    /// Send the last music cue and audio snapshot, so that the server also has both for players that enter later.
+    /// </summary>
+    private void Send() {
+        Logger.Debug($"  Sending music: {_lastMusicCue}, {_lastSnapshot}");
+
+        var networkData = new EntityNetworkData {
+            Type = EntityComponentType.Music
+        };
+        networkData.Packet.Write(_lastMusicCue);
+        networkData.Packet.Write(_lastSnapshot);
+
+        SendData(networkData);
     }
 
     /// <inheritdoc />
@@ -252,53 +164,31 @@ internal class MusicComponent : EntityComponent {
             return;
         }
 
-        var musicCueIndex = data.Packet.ReadByte();
-        var snapshotIndex = data.Packet.ReadByte();
+        var musicCueName = data.Packet.ReadString();
+        var snapshotName = data.Packet.ReadString();
         
-        Logger.Debug($"Applying entity network data for music component with indices: {musicCueIndex}, {snapshotIndex}");
+        Logger.Debug($"Applying entity network data for music component: {musicCueName}, {snapshotName}");
 
-        if (musicCueIndex != _lastMusicCueIndex) {
-            ApplyIndex(musicCueIndex);
-            _lastMusicCueIndex = musicCueIndex;
+        if (musicCueName.Length > 0 && musicCueName != _lastMusicCue) {
+            // The cue is loaded with the room, also when the FSM that plays it was never enabled here
+            var musicCue = Resources.FindObjectsOfTypeAll<MusicCue>().FirstOrDefault(cue => cue.name == musicCueName);
+            if (musicCue == null) {
+                Logger.Debug($"  Could not find music cue: {musicCueName}");
+            } else {
+                global::GameManager.instance.AudioManager.ApplyMusicCue(musicCue, 0f, 0f, false);
+                _lastMusicCue = musicCueName;
+            }
         }
 
-        if (snapshotIndex != _lastSnapshotIndex) {
-            ApplyIndex(snapshotIndex);
-            _lastSnapshotIndex = snapshotIndex;
-        }
-
-        void ApplyIndex(byte index) {
-            foreach (var musicCueData in MusicCueDataList) {
-                if (musicCueData.Index != index) {
-                    continue;
-                }
-
-                if (musicCueData.MusicCue == null) {
-                    continue;
-                }
-
-                Logger.Debug($"  Found music cue ({musicCueData.Name}, {musicCueData.Type}), applying it");
-
-                var gm = global::GameManager.instance;
-                gm.AudioManager.ApplyMusicCue(musicCueData.MusicCue, 0f, 0f, false);
-                return;
+        if (snapshotName.Length > 0 && snapshotName != _lastSnapshot) {
+            var snapshot = Resources.FindObjectsOfTypeAll<AudioMixerSnapshot>()
+                .FirstOrDefault(s => SnapshotName(s) == snapshotName);
+            if (snapshot == null) {
+                Logger.Debug($"  Could not find audio snapshot: {snapshotName}");
+            } else {
+                snapshot.TransitionTo(0f);
+                _lastSnapshot = snapshotName;
             }
-
-            foreach (var snapshotData in SnapshotDataList) {
-                if (snapshotData.Index != index) {
-                    continue;
-                }
-
-                if (snapshotData.Snapshot == null) {
-                    continue;
-                }
-
-                Logger.Debug("  Found audio mixer snapshot, transitioning to it");
-                snapshotData.Snapshot.TransitionTo(0f);
-                return;
-            }
-
-            Logger.Debug("  Could not find music cue or audio mixer snapshot matching ID");
         }
     }
 
@@ -306,110 +196,5 @@ internal class MusicComponent : EntityComponent {
     public override void Destroy() {
         CustomHooks.ApplyMusicCueFromFsmAction -= OnApplyMusicCue;
         CustomHooks.TransitionToAudioSnapshotFromFsmAction -= OnTransitionToAudioSnapshot;
-    }
-
-    /// <summary>
-    /// Hook for when an FSM becomes enabled. Used to check for ApplyMusicCue or TransitionToAudioSnapshot actions
-    /// such that their audio data can be added to the lists of data.
-    /// </summary>
-    private static void OnFsmEnable(On.PlayMakerFSM.orig_OnEnable orig, PlayMakerFSM self) {
-        orig(self);
-        
-        foreach (var state in self.FsmStates) {
-            foreach (var action in state.Actions) {
-                if (action is ApplyMusicCue applyMusicCue) {
-                    var musicCue = applyMusicCue.musicCue.Value as MusicCue;
-                    if (musicCue == null) {
-                        continue;
-                    }
-                    
-                    Logger.Debug($"Found music cue '{musicCue.name}' in FSM '{self.Fsm.Name}', '{state.Name}'");
-
-                    if (GetMusicCueData(
-                        data => data.Name.Equals(musicCue.name), 
-                        out var musicCueData
-                    )) {
-                        Logger.Debug($"  Adding to data with type: {musicCueData.Type}");
-                        musicCueData.MusicCue = musicCue;
-                    }
-                } else if (action is TransitionToAudioSnapshot snapshotAction) {
-                    var snapshot = snapshotAction.snapshot.Value as AudioMixerSnapshot;
-                    if (snapshot == null) {
-                        continue;
-                    }
-
-                    Logger.Debug($"Found audio mixer snapshot '{snapshot.name}' in FSM '{self.Fsm.Name}', '{state.Name}'");
-
-                    if (GetAudioMixerSnapshotData(
-                        data => data.Name.Equals(snapshot.name),
-                        out var snapshotData
-                    )) {
-                        Logger.Debug($"  Adding to data with type: {snapshotData.Type}");
-                        snapshotData.Snapshot = snapshot;
-                    }
-                }
-            }
-        }
-    }
-
-    /// <summary>
-    /// Data for music cues, used for looking up the index or the music cue from index for networking purposes.
-    /// </summary>
-    private class MusicCueData {
-        public MusicCueType Type { get; set; }
-        public string Name { get; set; }
-        [JsonIgnore]
-        public byte Index { get; set; }
-        [JsonIgnore]
-        public MusicCue MusicCue { get; set; }
-    }
-
-    /// <summary>
-    /// Data for audio snapshots, used for looking up the index or the audio snapshot from index for networking
-    /// purposes.
-    /// </summary>
-    private class AudioMixerSnapshotData {
-        public AudioMixerSnapshotType Type { get; set; }
-        public string Name { get; set; }
-        [JsonIgnore]
-        public byte Index { get; set; }
-        [JsonIgnore]
-        public AudioMixerSnapshot Snapshot { get; set; }
-    }
-
-    /// <summary>
-    /// Enum for music cue types.
-    /// </summary>
-    [JsonConverter(typeof(StringEnumConverter))]
-    private enum MusicCueType {
-        None,
-        FalseKnight,
-        Hornet,
-        GGHornet,
-        MantisLords,
-        SoulMaster,
-        SoulMaster2,
-        GGHeavy,
-        EnemyBattle,
-        DreamFight,
-        Hive,
-        HiveKnight,
-        DungDefender,
-        BrokenVessel,
-        Nosk,
-        TheHollowKnight,
-        Greenpath,
-        Waterways
-    }
-
-    /// <summary>
-    /// Enum for audio snapshot types.
-    /// </summary>
-    [JsonConverter(typeof(StringEnumConverter))]
-    private enum AudioMixerSnapshotType {
-        Silent,
-        None,
-        Off,
-        Normal
     }
 }

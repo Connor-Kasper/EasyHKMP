@@ -32,7 +32,7 @@ internal static class SkinCache {
     /// </summary>
     /// <returns>The files, or null if the skin is not here or damaged.</returns>
     public static SkinFiles Get(string hash) {
-        var (knightPath, sprintPath) = GetPaths(hash);
+        var (knightPath, sprintPath, spellsHashPath) = GetPaths(hash);
 
         lock (Lock) {
             try {
@@ -40,9 +40,13 @@ internal static class SkinCache {
                     return null;
                 }
 
-                var files = new SkinFiles(knightPath, File.Exists(sprintPath) ? sprintPath : null);
-                if (SkinManager.ReadPackage(files, out _)?.Hash == hash) {
+                var files = new SkinFiles(knightPath, File.Exists(sprintPath) ? sprintPath : null) {
+                    SpellsHash = File.Exists(spellsHashPath) ? File.ReadAllText(spellsHashPath) : null
+                };
+                if ((files.SpellsHash == null || SkinHash.IsValid(files.SpellsHash)) &&
+                    SkinManager.ReadPackage(files, out _)?.Hash == hash) {
                     File.SetLastWriteTimeUtc(knightPath, DateTime.UtcNow);
+                    FindSpells(hash, files);
                     return files;
                 }
 
@@ -61,7 +65,7 @@ internal static class SkinCache {
     /// </summary>
     /// <returns>The files, or null if they can't be stored.</returns>
     public static SkinFiles Store(SkinPackage package) {
-        var (knightPath, sprintPath) = GetPaths(package.Hash);
+        var (knightPath, sprintPath, spellsHashPath) = GetPaths(package.Hash);
 
         lock (Lock) {
             try {
@@ -73,14 +77,61 @@ internal static class SkinCache {
                     File.WriteAllBytes(sprintPath, package.Sprint);
                 }
 
+                if (package.SpellsHash != null) {
+                    File.WriteAllText(spellsHashPath, package.SpellsHash);
+                }
+
                 File.WriteAllBytes(knightPath, package.Knight);
                 RemoveOldest(package.Hash);
 
-                return new SkinFiles(knightPath, package.Sprint == null ? null : sprintPath);
+                return new SkinFiles(knightPath, package.Sprint == null ? null : sprintPath) {
+                    SpellsHash = package.SpellsHash
+                };
             } catch (Exception e) {
                 Logger.Warn($"Could not store a skin: {e.Message}");
                 return null;
             }
+        }
+    }
+
+    /// <summary>
+    /// Store the spells of a stored skin that were received and checked.
+    /// </summary>
+    /// <returns>The full paths of the files, or null if they can't be stored.</returns>
+    public static string[] StoreSpells(string hash, SkinSpells spells) {
+        var paths = GetSpellPaths(hash);
+
+        lock (Lock) {
+            try {
+                Directory.CreateDirectory(FolderPath);
+                for (var i = 0; i < paths.Length; i++) {
+                    if (spells.Images[i] == null) {
+                        paths[i] = null;
+                    } else {
+                        File.WriteAllBytes(paths[i], spells.Images[i]);
+                    }
+                }
+
+                RemoveOldest(hash);
+                return paths;
+            } catch (Exception e) {
+                Logger.Warn($"Could not store the spells of a skin: {e.Message}");
+                return null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Look for the spells of a stored skin. If they are not here or damaged, they are received again.
+    /// </summary>
+    private static void FindSpells(string hash, SkinFiles files) {
+        if (files.SpellsHash == null) {
+            return;
+        }
+
+        var paths = GetSpellPaths(hash).Select(path => File.Exists(path) ? path : null).ToArray();
+        if (SkinManager.ReadSpells(paths, out _)?.Hash == files.SpellsHash) {
+            files.SpellPaths = paths;
         }
     }
 
@@ -110,20 +161,31 @@ internal static class SkinCache {
     /// Remove the files of a skin.
     /// </summary>
     private static void Remove(string hash) {
-        var (knightPath, sprintPath) = GetPaths(hash);
+        var (knightPath, sprintPath, spellsHashPath) = GetPaths(hash);
         File.Delete(knightPath);
         File.Delete(sprintPath);
+        File.Delete(spellsHashPath);
+        foreach (var path in GetSpellPaths(hash)) {
+            File.Delete(path);
+        }
     }
 
     /// <summary>
     /// Get the full paths of the files of a skin. The names only have the hash, so nothing that another player sent can
     /// lead outside the folder.
     /// </summary>
-    private static (string KnightPath, string SprintPath) GetPaths(string hash) {
+    private static (string KnightPath, string SprintPath, string SpellsHashPath) GetPaths(string hash) {
         if (!SkinHash.IsValid(hash)) {
             throw new ArgumentException("Not a hash", nameof(hash));
         }
 
-        return (Path.Combine(FolderPath, $"{hash}.knight.png"), Path.Combine(FolderPath, $"{hash}.sprint.png"));
+        var path = Path.Combine(FolderPath, hash);
+        return ($"{path}.knight.png", $"{path}.sprint.png", $"{path}.spells.txt");
     }
+
+    /// <summary>
+    /// Get the full paths of the textures for spells of a skin with a valid hash.
+    /// </summary>
+    private static string[] GetSpellPaths(string hash) =>
+        SkinSpells.FileNames.Select(name => Path.Combine(FolderPath, $"{hash}.{name.ToLowerInvariant()}")).ToArray();
 }

@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using Hkmp.Game.Client.Skin;
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
@@ -12,6 +13,17 @@ namespace Hkmp.Animation.Effects;
 /// and variations).
 /// </summary>
 internal abstract class FireballBase : DamageAnimationEffect {
+    /// <summary>
+    /// The number of flukes with Flukenest, for the weaker and the stronger spell.
+    /// </summary>
+    private const int WeakFlukeAmount = 9;
+    private const int StrongFlukeAmount = 16;
+
+    /// <summary>
+    /// The time in seconds after which a dung fluke has surely exploded, and after which its cloud is surely gone.
+    /// </summary>
+    private const float MaxDungFlukeTime = 8f;
+
     /// <inheritdoc/>
     public abstract override void Play(GameObject playerObject, bool[] effectInfo);
 
@@ -38,6 +50,7 @@ internal abstract class FireballBase : DamageAnimationEffect {
         var hasFlukenestCharm = effectInfo[0];
         var hasDefenderCrestCharm = effectInfo[1];
         var hasShamanStoneCharm = effectInfo[2];
+        RemoteNail.SetShamanStone(playerObject, hasShamanStoneCharm);
 
         // Obtain the remote player spells object
         var playerSpells = playerObject.FindGameObjectInChildren("Spells");
@@ -72,6 +85,7 @@ internal abstract class FireballBase : DamageAnimationEffect {
             );
             // Flip it based on which direction the player is facing
             blast.transform.localScale = new Vector3(facingRight ? 2 : -2, 2, 0);
+            SpellLook.Dress(blast, playerObject);
         } else {
             // Apparently there is a 'roque' fireball hidden in the FSM object
             var blastObject = fireballCast.gameObject.FindGameObjectInChildren("Fireball2 Blast");
@@ -87,6 +101,7 @@ internal abstract class FireballBase : DamageAnimationEffect {
             );
             // Flip it based on player direction
             blast.transform.localScale = new Vector3(facingRight ? 3.0f : -3.0f, 3.0f, 1.0f);
+            SpellLook.Dress(blast, playerObject);
         }
 
         // Store the audio clip, each variation (flukenest, flukenest+defender crest, normal)
@@ -107,6 +122,7 @@ internal abstract class FireballBase : DamageAnimationEffect {
                     Quaternion.identity);
                 dungFluke.SetActive(true);
                 RemoteNail.Mark(dungFluke, playerObject);
+                RemoteNail.PreventBounce(dungFluke);
 
                 var dungFlukeRigidBody = dungFluke.GetComponent<Rigidbody2D>();
 
@@ -128,28 +144,20 @@ internal abstract class FireballBase : DamageAnimationEffect {
                 dungFluke.transform.rotation = Quaternion.Euler(0, 0, 26 * -localScale.x);
                 dungFluke.layer = 17;
 
-                var shamanStoneModifier = hasShamanStoneCharm ? 1.1f : 1.0f;
-
                 // Flip the dung fluke based on which direction the player is facing
-                // Also increase scale if we have Shaman Stone
+                // Its FSM makes it bigger if the player has Shaman Stone
                 var dungScale = dungFluke.transform.localScale;
-                dungFluke.transform.localScale = new Vector3(
-                    (facingRight ? 1f : -1f) * shamanStoneModifier,
-                    dungScale.y * shamanStoneModifier,
-                    dungScale.z
-                );
+                dungFluke.transform.localScale = new Vector3(facingRight ? 1f : -1f, dungScale.y, dungScale.z);
 
                 if (ServerSettings.IsPvpEnabled && ShouldDoDamage && damage != 0) {
                     dungFluke.AddComponent<DamageHero>().damageDealt = damage;
                 }
 
                 // Start a coroutine, because we need to do some waiting in here
-                MonoBehaviourUtil.Instance.StartCoroutine(StartDungFluke(dungFluke));
-
-                Object.Destroy(dungFluke.FindGameObjectInChildren("Damager"));
+                MonoBehaviourUtil.Instance.StartCoroutine(StartDungFluke(dungFluke, playerObject));
             } else {
                 MonoBehaviourUtil.Instance.StartCoroutine(StartFluke(fireballCast, playerSpells, facingRight,
-                    damage));
+                    hasShamanStoneCharm, blastIndex == 0 ? WeakFlukeAmount : StrongFlukeAmount, damage));
             }
         } else {
             // We already had a variable for the actual fireball state containing the correct audio clip
@@ -165,7 +173,9 @@ internal abstract class FireballBase : DamageAnimationEffect {
                 Quaternion.identity
             );
             fireball.SetActive(true);
+            SpellLook.Dress(fireball, playerObject);
             RemoteNail.Mark(fireball, playerObject);
+            RemoteNail.PreventBounce(fireball);
             fireball.layer = 17;
 
             // We add a fireball component that deals with spawning the moving fireball
@@ -202,10 +212,12 @@ internal abstract class FireballBase : DamageAnimationEffect {
     /// <param name="fireballCast">The FSM for the fireball cast.</param>
     /// <param name="playerSpells">The GameObject representing the player spells object within the player.</param>
     /// <param name="facingRight">Whether the spell is cast facing right.</param>
+    /// <param name="hasShamanStone">Whether the caster has the Shaman Stone charm equipped.</param>
+    /// <param name="amount">The number of flukes.</param>
     /// <param name="damage">The damage of the spell.</param>
     /// <returns>An enumerator for the coroutine.</returns>
     private IEnumerator StartFluke(PlayMakerFSM fireballCast, GameObject playerSpells, bool facingRight,
-        int damage) {
+        bool hasShamanStone, int amount, int damage) {
         // Obtain the prefab and instantiate it for the fluke only variation
         var flukeObject = fireballCast.GetFirstAction<FlingObjectsFromGlobalPool>("Flukes").gameObject.Value;
         var fluke = Object.Instantiate(
@@ -216,6 +228,7 @@ internal abstract class FireballBase : DamageAnimationEffect {
 
         // The spells object is a child of the player object
         RemoteNail.Mark(fluke, playerSpells.transform.parent.gameObject);
+        RemoteNail.PreventBounce(fluke);
 
         if (ServerSettings.IsPvpEnabled && ShouldDoDamage && damage != 0) {
             fluke.AddComponent<DamageHero>().damageDealt = damage;
@@ -226,8 +239,8 @@ internal abstract class FireballBase : DamageAnimationEffect {
         // This is all from the FSM
         var config = new FlingUtils.Config {
             Prefab = fluke,
-            AmountMin = 16,
-            AmountMax = 16,
+            AmountMin = amount,
+            AmountMax = amount,
             AngleMin = facingRight ? 20 : 120,
             AngleMax = facingRight ? 60 : 160,
             SpeedMin = 14,
@@ -240,6 +253,14 @@ internal abstract class FireballBase : DamageAnimationEffect {
             playerSpells.transform,
             Vector3.zero
         );
+
+        foreach (var spawnedFluke in spawnedFlukes) {
+            RemoteNail.SetUpFluke(spawnedFluke.GetComponent<SpellFluke>(), hasShamanStone);
+            IgnorePlayer(spawnedFluke, playerSpells.transform.parent.gameObject);
+        }
+
+        // This one was only there to make the others, and would hurt enemies as well
+        fluke.SetActive(false);
 
         On.SpellFluke.hook_Burst burstDelegate = null;
 
@@ -273,6 +294,8 @@ internal abstract class FireballBase : DamageAnimationEffect {
             Object.Destroy(spawnedFluke);
         }
 
+        Object.Destroy(fluke);
+
         // If we added a delegate, we can now remove it again
         if (ServerSettings.IsPvpEnabled) {
             // Remove the burst delegate
@@ -281,68 +304,54 @@ internal abstract class FireballBase : DamageAnimationEffect {
     }
 
     /// <summary>
-    /// Start the animation for the dung fluke.
+    /// Let a fluke pass through the player that cast it. With PvP, other players count as enemies, and the fluke would
+    /// burst or explode at once.
+    /// </summary>
+    /// <param name="fluke">The fluke GameObject.</param>
+    /// <param name="playerObject">The GameObject of the player that cast the spell.</param>
+    private static void IgnorePlayer(GameObject fluke, GameObject playerObject) {
+        var flukeColliders = fluke.GetComponentsInChildren<Collider2D>(true);
+        foreach (var playerCollider in playerObject.GetComponentsInChildren<Collider2D>(true)) {
+            foreach (var flukeCollider in flukeColliders) {
+                Physics2D.IgnoreCollision(playerCollider, flukeCollider);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Start the animation for the dung fluke. Its FSM lets it fly, explode into a cloud and disappear, like our own.
     /// </summary>
     /// <param name="dungFluke">The dung fluke GameObject.</param>
+    /// <param name="playerObject">The GameObject of the player that cast the spell.</param>
     /// <returns>An enumerator for the coroutine.</returns>
-    private IEnumerator StartDungFluke(GameObject dungFluke) {
-        var spriteAnimator = dungFluke.GetComponent<tk2dSpriteAnimator>();
-        var dungSpazAudioClip = dungFluke.GetComponent<AudioSource>().clip;
-
-        // Play the animation for the dungFluke movement and the corresponding audio
-        spriteAnimator.Play("Dung Air");
-
-        // Create an audio relative to the dung fluke
-        var audioSource = AudioUtil.GetAudioSourceObject(dungFluke).GetComponent<AudioSource>();
-        audioSource.clip = dungSpazAudioClip;
-        audioSource.Play();
-
-        yield return new WaitForSeconds(1.0f);
-
-        // Play the erratic movement animation just before it explodes
-        spriteAnimator.Play("Dung Antic");
-        dungFluke.FindGameObjectInChildren("Pt Antic").GetComponent<ParticleSystem>().Play();
-
-        yield return new WaitForSeconds(1.0f);
-
-        // Now we get the prefab and spawn the actual explosion cloud
-        var dungCloudObject = dungFluke.FindGameObjectInChildren("Knight Dung Cloud");
-        var dungCloud = Object.Instantiate(
-            dungCloudObject,
-            dungFluke.transform.position,
-            Quaternion.identity
-        );
-
-        dungCloud.SetActive(true);
-        if (!dungCloud.GetComponentInParent<RemoteNail>()) {
-            dungCloud.AddComponent<RemoteNail>();
-        }
+    private IEnumerator StartDungFluke(GameObject dungFluke, GameObject playerObject) {
+        var dungCloud = dungFluke.FindGameObjectInChildren("Knight Dung Cloud");
         dungCloud.layer = 17;
-
-        // Get the control FSM and the audio clip corresponding to the explosion of the dungFluke
-        // We need it later
-        var dungFlukeControl = dungFluke.LocateMyFSM("Control");
-        var blowClip = (AudioClip) dungFlukeControl.GetFirstAction<AudioPlayerOneShotSingle>("Blow")
-            .audioClip.Value;
-        Object.Destroy(dungFlukeControl);
-
-        // Set the FSM state to Collider On, so we can actually interact with it
-        dungFlukeControl.SetState("Collider On");
-        // Play the explosion audio clip
-        audioSource.Stop();
-        audioSource.PlayOneShot(blowClip);
-
         if (ServerSettings.IsPvpEnabled && ShouldDoDamage) {
             dungCloud.AddComponent<DamageHero>();
         }
 
-        // We can already destroy the fluke
-        Object.Destroy(dungFluke);
+        IgnorePlayer(dungFluke, playerObject);
 
-        yield return new WaitForSeconds(3.0f);
+        // Create an audio relative to the dung fluke
+        var audioSource = AudioUtil.GetAudioSourceObject(dungFluke).GetComponent<AudioSource>();
+        audioSource.clip = dungFluke.GetComponent<AudioSource>().clip;
+        audioSource.Play();
 
-        // After some time, we can also destroy the cloud
-        Object.Destroy(dungCloud);
+        var startTime = Time.time;
+        while (dungFluke && !dungCloud.activeInHierarchy && Time.time - startTime < MaxDungFlukeTime) {
+            yield return null;
+        }
+
+        if (audioSource) {
+            audioSource.Stop();
+        }
+
+        // As a backup, destroy it if its FSM did not
+        yield return new WaitForSeconds(MaxDungFlukeTime);
+        if (dungFluke) {
+            Object.Destroy(dungFluke);
+        }
     }
 }
 

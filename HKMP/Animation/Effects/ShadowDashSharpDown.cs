@@ -10,4 +10,9 @@ internal class ShadowDashSharpDown : DashBase {
     public override void Play(GameObject playerObject, bool[] effectInfo) {
         Play(playerObject, effectInfo, true, true, true);
     }
+
+    /// <inheritdoc/>
+    public override bool[] GetEffectInfo() {
+        return RemoteNail.GetSharpShadowInfo();
+    }
 }

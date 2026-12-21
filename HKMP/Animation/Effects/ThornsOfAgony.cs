@@ -28,6 +28,8 @@ internal class ThornsOfAgony : DamageAnimationEffect {
             playerEffects.transform
         );
 
+        RemoteNail.SetDamage(thornHit, effectInfo);
+        RemoteNail.PreventBounce(thornHit);
         thornHit.SetActive(true);
 
         // Mirror the thorns if the player is flipped
@@ -53,6 +55,6 @@ internal class ThornsOfAgony : DamageAnimationEffect {
 
     /// <inheritdoc/>
     public override bool[] GetEffectInfo() {
-        return null;
+        return RemoteNail.GetThornsInfo();
     }
 }

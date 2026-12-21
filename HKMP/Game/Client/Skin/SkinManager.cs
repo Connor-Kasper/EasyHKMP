@@ -157,6 +157,11 @@ internal class SkinManager {
     public event Action<string> MissingEvent;
 
     /// <summary>
+    /// Event for when only the spells of a skin are not on this computer, with their hash and that of the skin.
+    /// </summary>
+    public event Action<string, string> SpellsMissingEvent;
+
+    /// <summary>
     /// Initialize the skin manager by finding all the skins and registering hooks. These stay, because the local player can
     /// wear a skin without being in a multiplayer game.
     /// </summary>
@@ -206,7 +211,16 @@ internal class SkinManager {
             var hashProblems = new List<string>();
 
             foreach (var skin in skins) {
-                var hash = ReadPackage(skin.Files, out var problem)?.Hash;
+                string problem;
+                if (skin.Files.SpellPaths != null) {
+                    skin.Files.SpellsHash = ReadSpells(skin.Files.SpellPaths, out problem)?.Hash;
+                    if (problem != null) {
+                        Logger.Warn($"The spells of skin '{skin.Name}' can't be sent: {problem}");
+                        hashProblems.Add($"Friends can't see the spells of '{skin.Name}': {problem}");
+                    }
+                }
+
+                var hash = ReadPackage(skin.Files, out problem)?.Hash;
                 if (hash == null) {
                     Logger.Warn($"Skin '{skin.Name}' can't be sent: {problem}");
                     hash = GetNotSentHash(skin.Files);
@@ -249,10 +263,28 @@ internal class SkinManager {
             return SkinPackage.Create(
                 File.ReadAllBytes(files.KnightPath),
                 files.SprintPath == null ? null : File.ReadAllBytes(files.SprintPath),
+                files.SpellsHash,
                 out problem
             );
         } catch (Exception e) {
             problem = $"it can't be read ({e.Message})";
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Read the textures for spells in the form in which they are sent. Should not be called on the main thread.
+    /// </summary>
+    /// <param name="paths">The <see cref="SkinFiles.SpellPaths"/>.</param>
+    /// <param name="problem">Why they can't be sent, or null.</param>
+    /// <returns>The package, or null if they can't be sent.</returns>
+    public static SkinSpells ReadSpells(string[] paths, out string problem) {
+        try {
+            return SkinSpells.Create(
+                paths.Select(path => path == null ? null : File.ReadAllBytes(path)).ToArray(), out problem
+            );
+        } catch (Exception e) {
+            problem = $"they can't be read ({e.Message})";
             return null;
         }
     }
@@ -290,6 +322,12 @@ internal class SkinManager {
 
         if (self.name == CrystalName) {
             self.gameObject.AddComponent<DashCrystal>();
+            return;
+        }
+
+        if (SpellLook.IsOwnUsed && self.Collection && self.Collection.name.StartsWith("Spell Effects") &&
+            self.GetComponentsInParent<HealthManager>(true).Length > 0) {
+            SpellLook.KeepNormal(self);
             return;
         }
 
@@ -416,6 +454,18 @@ internal class SkinManager {
     }
 
     /// <summary>
+    /// Use the spells of a received skin that were received and checked.
+    /// </summary>
+    /// <param name="skinHash">The hash of the skin.</param>
+    /// <param name="paths">The <see cref="SkinFiles.SpellPaths"/>.</param>
+    public void OnSpellsReceived(string skinHash, string[] paths) {
+        if (_receivedSkins.TryGetValue(skinHash, out var files) && files != null) {
+            files.SpellPaths = paths;
+            ApplyAll();
+        }
+    }
+
+    /// <summary>
     /// Get the files of the skin with the given hash, and look for them if that did not happen yet.
     /// </summary>
     /// <returns>The files, or null if they are not available yet.</returns>
@@ -431,6 +481,10 @@ internal class SkinManager {
         }
 
         if (_receivedSkins.TryGetValue(skinHash, out var receivedFiles)) {
+            if (receivedFiles is { SpellsHash: not null, SpellPaths: null }) {
+                SpellsMissingEvent?.Invoke(receivedFiles.SpellsHash, skinHash);
+            }
+
             return receivedFiles;
         }
 
@@ -526,6 +580,13 @@ internal class SkinManager {
         DashLook.Set(playerObject, skin?.Dash);
         SetTexture(spriteAnimator, "Idle", skin?.KnightTexture, _defaultPlayerSkin.KnightTexture);
         SetTexture(spriteAnimator, "Sprint", skin?.SprintTexture, _defaultPlayerSkin.SprintTexture);
+        SpellLook.Set(playerObject, skin?.SpellTextures);
+
+        // These are only loaded once someone wears the skin, and after the knight can be seen
+        if (skin is { AreSpellsRequested: false, Files.SpellPaths: not null }) {
+            skin.AreSpellsRequested = true;
+            MonoBehaviourUtil.Instance.StartCoroutine(LoadSpells(skin));
+        }
     }
 
     /// <summary>
@@ -565,7 +626,7 @@ internal class SkinManager {
         }
 
         if (skin == null) {
-            skin = new PlayerSkin { IsLoading = true, KnightTexture = knightTexture };
+            skin = new PlayerSkin { Files = files, IsLoading = true, KnightTexture = knightTexture };
             _loadedSkins[files] = skin;
             MonoBehaviourUtil.Instance.StartCoroutine(LoadTextures(files, skin));
         }
@@ -614,6 +675,28 @@ internal class SkinManager {
         }
 
         OnLoaded(files, skin);
+    }
+
+    /// <summary>
+    /// Load the textures for spells of a skin in the background.
+    /// </summary>
+    private IEnumerator LoadSpells(PlayerSkin skin) {
+        var paths = skin.Files.SpellPaths;
+        var textures = new Texture[paths.Length];
+        for (var i = 0; i < paths.Length; i++) {
+            if (paths[i] != null) {
+                var index = i;
+                yield return TextureUtil.LoadFile(paths[i], texture => textures[index] = texture);
+            }
+        }
+
+        skin.SpellTextures = textures;
+        if (skin.IsDestroyed) {
+            skin.Destroy();
+            yield break;
+        }
+
+        ApplyAll();
     }
 
     /// <summary>

@@ -35,7 +35,10 @@ internal static class EntityInitializer {
     private static readonly Type[] ToRemoveTypes = {
         typeof(Walker),
         typeof(Rigidbody2D),
-        typeof(BigCentipede)
+        typeof(BigCentipede),
+        // Spins its object through the Rigidbody2D that is removed above, and threw an exception each time the copy
+        // became active, such as every dung ball of Dung Defender for the other players
+        typeof(SpinSelfSimple)
     };
 
     /// <summary>
@@ -44,7 +47,15 @@ internal static class EntityInitializer {
     private static readonly Type[] ToSkipTypes = {
         typeof(Tk2dPlayAnimation),
         typeof(ActivateAllChildren),
-        typeof(SetCollider) // TODO: test whether this has effects on other entities during host transfer (this was added for battle gates)
+        typeof(SetCollider), // TODO: test whether this has effects on other entities during host transfer (this was added for battle gates)
+        // Sounds come from the player that simulates the entity. Played here too, the battle cries of Xero, Gorb, Markoth
+        // and Galien were heard twice, and the corpses of Broken Vessel and Lost Kin made their sound when entering the room
+        typeof(AudioPlay),
+        typeof(AudioPlaySimple),
+        typeof(AudioPlayerOneShot),
+        typeof(AudioPlayerOneShotSingle),
+        typeof(AudioPlayRandom),
+        typeof(AudioPlayInState)
     };
 
     /// <summary>
@@ -99,9 +110,28 @@ internal static class EntityInitializer {
                     continue;
                 }
 
+                // An object that is an entity itself is spawned by the player that simulates the room, and reaches the
+                // others with its own spawn. Made here as well, it was one too many that nobody controls, such as a
+                // second shield of Markoth
+                if (action is CreateObject createObject && createObject.gameObject.Value != null &&
+                    EntityRegistry.TryGetEntry(createObject.gameObject.Value, out _)) {
+                    continue;
+                }
+
                 Logger.Debug($"  Executing action {action.GetType()} for initialization");
 
                 EntityFsmActions.ApplyNetworkDataFromAction(null, action);
+            }
+        }
+
+        // An FSM often stores its own object in a variable, such as "Self", in a state that the copy never enters, for
+        // example the hammer of Galien plays its sounds there. Storing the owner changes nothing else, so do it for all
+        // states
+        foreach (var state in fsm.FsmStates) {
+            foreach (var action in state.Actions) {
+                if (action is GetOwner { Enabled: true } getOwner && getOwner.storeGameObject is { IsNone: false }) {
+                    getOwner.storeGameObject.Value = fsm.gameObject;
+                }
             }
         }
     }

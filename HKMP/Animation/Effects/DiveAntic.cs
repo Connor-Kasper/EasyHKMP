@@ -1,3 +1,4 @@
+using Hkmp.Game.Client.Skin;
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
@@ -37,6 +38,7 @@ internal class DiveAntic : AnimationEffect {
             playerSpellControl.transform
         );
         qCharge.SetActive(true);
+        SpellLook.Dress(qCharge, playerObject);
         // Set the name, so we can reference it later, when we need to destroy it
         qCharge.name = "Q Charge";
 

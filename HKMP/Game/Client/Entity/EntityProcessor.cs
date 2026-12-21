@@ -202,9 +202,16 @@ internal class EntityProcessor {
             if (IsSceneHost) {
                 // Since this is a late load it needs to be initialized as host if we are the scene host
                 entity.InitializeHost();
+
+                // Its copy on other computers is made from what the copy of the spawning entity holds there
+                entity.SendInitialTransform();
             } else {
                 // Since this is a late load we need to update the 'active' state of the entity
                 entity.UpdateIsActive(true);
+
+                // The scene host gets the events for it in its own game. This also lets the game turn the host object on
+                // and off again once we become the scene host
+                entity.InitializeClient();
             }
         }
     }

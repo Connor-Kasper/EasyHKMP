@@ -8,16 +8,31 @@ namespace Hkmp.Logging;
 internal class ModLogger : BaseLogger {
     /// <inheritdoc />
     public override void Info(string message) {
+        // Finding the class that logs takes long, so it is only done for messages that are written
+        if (!IsWritten(LogLevel.Info)) {
+            return;
+        }
+
         Log(LogLevel.Info, $"[{GetOriginClassName()}] {message}");
     }
 
     /// <inheritdoc />
     public override void Fine(string message) {
+        // Finding the class that logs takes long, so it is only done for messages that are written
+        if (!IsWritten(LogLevel.Fine)) {
+            return;
+        }
+
         Log(LogLevel.Fine, $"[{GetOriginClassName()}] {message}");
     }
 
     /// <inheritdoc />
     public override void Debug(string message) {
+        // Finding the class that logs takes long, so it is only done for messages that are written
+        if (!IsWritten(LogLevel.Debug)) {
+            return;
+        }
+
         Log(LogLevel.Debug, $"[{GetOriginClassName()}] {message}");
     }
 
@@ -39,4 +54,9 @@ internal class ModLogger : BaseLogger {
     private static void Log(LogLevel level, string message) {
         Modding.Logger.Log(message, level);
     }
+
+    /// <summary>
+    /// Whether messages of the given log level are written to the ModLog, as set in the settings of the Modding API.
+    /// </summary>
+    private static bool IsWritten(LogLevel level) => level >= ModHooks.GlobalSettings.LoggingLevel;
 }

@@ -660,7 +660,8 @@ internal class SaveManager {
         // Each player takes the Essence of a defeated dream warrior themselves
         var isTakenEssence = SharedItemTable.IsWarriorMark(name, out var takenValue) &&
                              PlayerData.instance.GetIntInternal(name) >= takenValue;
-        if (!CanSend(varProps, isUnlock || isTakenEssence)) {
+        if (!CanSend(varProps, isUnlock || isTakenEssence ||
+                     GuestProgress.IsAllowed(name, SceneUtil.GetCurrentSceneName()))) {
             Logger.Info($"Not scene host, but required, not sending save update ({name})");
             return;
         }

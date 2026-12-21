@@ -1,4 +1,5 @@
 using System.Collections;
+using Hkmp.Game.Client.Skin;
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
@@ -12,12 +13,13 @@ namespace Hkmp.Animation.Effects;
 internal class DescendingDarkLand : DamageAnimationEffect {
     /// <inheritdoc/>
     public override void Play(GameObject playerObject, bool[] effectInfo) {
+        RemoteNail.TakeSpellInfo(playerObject, effectInfo);
         MonoBehaviourUtil.Instance.StartCoroutine(PlayEffectInCoroutine(playerObject));
     }
 
     /// <inheritdoc/>
     public override bool[] GetEffectInfo() {
-        return null;
+        return RemoteNail.GetSpellInfo();
     }
 
     /// <summary>
@@ -53,7 +55,9 @@ internal class DescendingDarkLand : DamageAnimationEffect {
             qSlamObject,
             playerSpells.transform
         );
+        RemoteNail.PreventBounce(quakeSlam);
         quakeSlam.SetActive(true);
+        SpellLook.Dress(quakeSlam, playerObject);
         quakeSlam.layer = 9;
 
         var hitL = quakeSlam.FindGameObjectInChildren("Hit L");
@@ -81,6 +85,7 @@ internal class DescendingDarkLand : DamageAnimationEffect {
             playerSpells.transform
         );
         quakePillar.SetActive(true);
+        SpellLook.Dress(quakePillar, playerObject);
 
         // Obtain the Q Mega prefab and instantiate it relative to the player object
         // This is the void tornado like effect around the knight when you impact the ground
@@ -89,7 +94,9 @@ internal class DescendingDarkLand : DamageAnimationEffect {
             qMegaObject,
             playerSpells.transform
         );
+        RemoteNail.PreventBounce(qMega);
         qMega.SetActive(true);
+        SpellLook.Dress(qMega, playerObject);
         qMega.layer = 9;
 
         // Play the Q Mega animation from the first frame

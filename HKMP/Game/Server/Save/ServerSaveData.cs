@@ -237,6 +237,43 @@ internal class ServerSaveData {
     }
 
     /// <summary>
+    /// The values of PlayerData that say where a player comes back after dying.
+    /// </summary>
+    private static readonly string[] RespawnNames = ["respawnScene", "respawnMarkerName", "respawnType", "mapZone"];
+
+    /// <summary>
+    /// Let a player who is new in this world start where the host is, instead of at the beginning of the game. Until they
+    /// rest at a bench themselves, they come back at the bench of the host after dying.
+    /// </summary>
+    /// <param name="authKey">The auth key of the new player.</param>
+    /// <param name="currentSave">The save data for the new player, which is changed.</param>
+    /// <param name="hostKey">The auth key of the host, or null if there is none.</param>
+    /// <param name="hostLocation">Where the host is now, or null to start at the bench of the host.</param>
+    public void StartWithHost(string authKey, CurrentSave currentSave, string hostKey, PlayerLocation hostLocation) {
+        if (hostKey == null || !PlayerSaveData.TryGetValue(hostKey, out var hostData)) {
+            return;
+        }
+
+        var start = new Dictionary<ushort, byte[]>();
+        foreach (var name in RespawnNames) {
+            if (!SaveDataMapping.Instance.PlayerDataIndices.TryGetValue(name, out var index) ||
+                !hostData.TryGetValue(index, out var value)) {
+                return;
+            }
+
+            start[index] = value;
+        }
+
+        PlayerSaveData[authKey] = start;
+        foreach (var data in start) {
+            currentSave.SaveData[data.Key] = data.Value;
+        }
+
+        currentSave.NewForPlayer = false;
+        currentSave.Location = hostLocation;
+    }
+
+    /// <summary>
     /// Whether a value says that a player took the Essence of a dream warrior.
     /// </summary>
     public static bool IsTakenEssence(string name, byte[] value) =>

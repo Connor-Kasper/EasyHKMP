@@ -423,8 +423,12 @@ internal class SkinPicker {
     /// </summary>
     /// <returns>The text for the player, or null if it can open.</returns>
     private static string GetLastingProblem() {
-        if (BossSequenceController.IsInSequence) {
-            return "You can't change your skin in a pantheon.";
+        // In the room of a boss in Godhome the fight can begin at any moment, also with the boss still out of sight, and in a
+        // pantheon another player can end the room. The game goes on behind the panel. The rooms with a bench have their own
+        // exit and no fight.
+        var bossRoom = BossSceneController.Instance;
+        if (bossRoom && !bossRoom.customExitPoint) {
+            return "You can't change your skin during a boss fight.";
         }
 
         var position = HeroController.instance.transform.position;

@@ -21,12 +21,7 @@ internal class HostInterface {
     private const float KickWidth = 90f;
     private const float NameWidth = InnerWidth - AllowWidth - KickWidth - Spacing * 2f;
     private const float Spacing = PanelStyle.Spacing;
-
-    /// <summary>
-    /// The middle of the panel, which is to the left of the <see cref="SkinButton"/>.
-    /// </summary>
-    private const float CenterX = 1920f - 30f - SkinButton.Width - Spacing - Width / 2f;
-
+    private const float CenterX = 1920f - Width / 2f - 30f;
     private const float Left = CenterX - InnerWidth / 2f;
     private const float Right = CenterX + InnerWidth / 2f;
     private const float TopY = 1080f - 30f;

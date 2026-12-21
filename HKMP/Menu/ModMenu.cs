@@ -42,6 +42,16 @@ internal class ModMenu {
     private const string NextHostText = "Starts the next time you host.";
 
     /// <summary>
+    /// The text for rules that the local player may not change.
+    /// </summary>
+    private const string HostOnlyText = "Only the host can change them, or allow you to.";
+
+    /// <summary>
+    /// The color of the values of options that cannot be changed.
+    /// </summary>
+    private static readonly Color ReadOnlyColor = new(0.6f, 0.6f, 0.6f);
+
+    /// <summary>
     /// The options for saves, enemies and what happens to shared Geo when someone dies.
     /// </summary>
     private static readonly string[] SavesNames = ["Host's World", "Own Files"];
@@ -49,9 +59,20 @@ internal class ModMenu {
     private static readonly string[] DeathNames = ["Geo in Shade", "No Geo Lost"];
 
     /// <summary>
+    /// How many kinds of items are shared, for the entry that opens the page of Shared Items.
+    /// </summary>
+    private static readonly string[] ItemsNames = ["Off", "Some", "All"];
+
+    /// <summary>
+    /// The key in <see cref="_ruleOptions"/> of the option that turns every kind of shared item on or off.
+    /// </summary>
+    private const string AllItemsName = "AllItems";
+
+    /// <summary>
     /// The order of the rules in the menu. Other rules come after these.
     /// </summary>
     private static readonly string[] RuleOrder = [
+        nameof(ServerSettings.StartNextToHost),
         nameof(ServerSettings.IsGeoShared),
         nameof(ServerSettings.KeepGeoOnDeath),
         nameof(ServerSettings.AreItemsShared),
@@ -115,6 +136,11 @@ internal class ModMenu {
     private MenuScreen _damageSettingsMenu;
 
     /// <summary>
+    /// The button that opens the rules menu.
+    /// </summary>
+    private MenuButton _rulesButton;
+
+    /// <summary>
     /// The option for which save files are used.
     /// </summary>
     private MenuOptionHorizontal _savesOption;
@@ -128,6 +154,11 @@ internal class ModMenu {
     /// The menu with buttons that change several rules at once.
     /// </summary>
     private MenuScreen _presetsMenu;
+
+    /// <summary>
+    /// The menu with the kinds of items that can be shared.
+    /// </summary>
+    private MenuScreen _itemsMenu;
 
     /// <summary>
     /// The texts below the buttons in the presets menu, with what they say before the button is pressed.
@@ -165,6 +196,21 @@ internal class ModMenu {
     /// Whether the server that we are connected to uses the world of the host.
     /// </summary>
     private bool _isServerWorldShared;
+
+    /// <summary>
+    /// Which enemies the server that we are connected to shares.
+    /// </summary>
+    private EnemyMode _serverEnemyMode;
+
+    /// <summary>
+    /// Whether the server that we are connected to lets us change the rules. Until it says so, we may not.
+    /// </summary>
+    private bool _isAllowedToChangeRules;
+
+    /// <summary>
+    /// Whether the rules in the menu can be changed: those for the next time we host, or those of the server if it allows us.
+    /// </summary>
+    private bool CanChangeRules => !_netClient.IsConnected || _isAllowedToChangeRules;
 
     /// <summary>
     /// The page for choosing and adding skins.
@@ -228,15 +274,24 @@ internal class ModMenu {
     public void Initialize() {
         _netClient.ConnectEvent += serverInfo => {
             _isServerWorldShared = serverInfo.ShareSaves;
+            _serverEnemyMode = !serverInfo.FullSynchronisation ? EnemyMode.Own :
+                serverInfo.OwnBosses ? EnemyMode.SharedOwnBosses : EnemyMode.Shared;
+            _isAllowedToChangeRules = false;
             OnClientConnectionChange(true);
-            UpdateGeoOptions();
+            UpdateModeOptions();
         };
         _netClient.DisconnectEvent += () => {
             OnClientConnectionChange(false);
             _hasUnsentRules = false;
+            _isAllowedToChangeRules = false;
 
             // Show our own rules again instead of those of the server
             OnServerSettingsChanged(_serverManager.InternalServerSettings);
+            UpdateModeOptions();
+        };
+        _clientManager.RulePermissionEvent += isAllowed => {
+            _isAllowedToChangeRules = isAllowed;
+            UpdateModeOptions();
         };
         _clientManager.TeamChangedEvent += team => {
             if (_teamHorizontalOption) {
@@ -322,7 +377,7 @@ internal class ModMenu {
                     Description = new DescriptionInfo {
                         Text = "Saves, enemies, Geo, PvP and more. The host decides these."
                     }
-                });
+                }, out _rulesButton);
             }
         );
 
@@ -449,14 +504,16 @@ internal class ModMenu {
 
         var serverSettingsProps = typeof(ServerSettings).GetProperties();
         var damageProps = serverSettingsProps.Where(IsDamageAmount).ToArray();
+        var itemProps = serverSettingsProps.Where(prop => SharedItemTable.Kinds.ContainsKey(prop.Name)).ToArray();
         var ruleProps = serverSettingsProps
-            .Where(prop => !IsDamageAmount(prop))
+            .Where(prop => !IsDamageAmount(prop) && !itemProps.Contains(prop))
             .OrderBy(prop => RuleOrder.Contains(prop.Name) ? Array.IndexOf(RuleOrder, prop.Name) : RuleOrder.Length)
             .ToArray();
 
         var rulesMenu = CreateRulesMenu("Game Rules", _hkmpMenu, ruleProps, RuleHeight, 2, AddModeOptions, 2, AddSubmenuButtons);
         _damageSettingsMenu = CreateRulesMenu("PvP Damage", rulesMenu, damageProps, DamageHeight);
         _presetsMenu = CreatePresetsMenu(rulesMenu);
+        _itemsMenu = CreateRulesMenu("Shared Items", rulesMenu, itemProps, RuleHeight, 1, AddAllItemsOption);
 
         UpdateModeOptions();
 
@@ -495,7 +552,11 @@ internal class ModMenu {
                     Options = options,
                     Label = label,
                     ApplySetting = (_, i) => {
-                        _modSettings.SaveMode = getMode.Invoke(i);
+                        // In a game, these show what the host chose for it
+                        if (!_netClient.IsConnected) {
+                            _modSettings.SaveMode = getMode.Invoke(i);
+                        }
+
                         UpdateModeOptions();
                     },
                     RefreshSetting = (_, _) => { },
@@ -515,23 +576,141 @@ internal class ModMenu {
     /// Show the current choices for saves and enemies, and what they mean.
     /// </summary>
     private void UpdateModeOptions() {
-        var isWorldShared = _modSettings.SaveMode.HasSharedWorld();
-        var enemyMode = _modSettings.SaveMode.GetEnemyMode();
+        if (!_savesOption || !_enemiesOption) {
+            return;
+        }
+
+        // In a game, show what the host chose for it
+        var isConnected = _netClient.IsConnected;
+        var isWorldShared = isConnected ? _isServerWorldShared : _modSettings.SaveMode.HasSharedWorld();
+        var enemyMode = isConnected ? _serverEnemyMode : _modSettings.SaveMode.GetEnemyMode();
+        var whenText = isConnected ? "Chosen when the game was hosted." : NextHostText;
 
         _savesOption.SetOptionTo(isWorldShared ? 0 : 1);
         SetDescription(_savesOption, (isWorldShared
-            ? "Everyone plays in your world."
+            ? isConnected ? "Everyone plays in the host's world." : "Everyone plays in your world."
             : "Everyone plays on their own file."
-        ) + " " + NextHostText);
+        ) + " " + whenText);
 
         _enemiesOption.SetOptionTo(EnemyMode.Shared - enemyMode);
         SetDescription(_enemiesOption, enemyMode switch {
             EnemyMode.Shared => "Everyone fights the same enemies.",
             EnemyMode.SharedOwnBosses => "Everyone beats bosses themselves.",
             _ => "Everyone fights their own enemies."
-        } + " " + NextHostText);
+        } + " " + whenText);
+
+        SetReadOnly(_savesOption, isConnected);
+        SetReadOnly(_enemiesOption, isConnected);
+        foreach (var pair in _ruleOptions) {
+            SetReadOnly(pair.Value, !CanChangeRules || IsHostOnly(pair.Key));
+        }
+
+        // It opens a page instead of changing its value
+        if (_ruleOptions.TryGetValue(nameof(ServerSettings.AreItemsShared), out var itemsOption)) {
+            SetReadOnly(itemsOption, true);
+            itemsOption.optionText.color = CanChangeRules ? Color.white : ReadOnlyColor;
+        }
+
+        if (_rulesButton) {
+            SetDescription(_rulesButton, CanChangeRules
+                ? "Saves, enemies, Geo, PvP and more. The host decides these."
+                : "The rules of this game. " + HostOnlyText
+            );
+        }
 
         UpdateGeoOptions();
+    }
+
+    /// <summary>
+    /// The kinds of items that are shared, as shown in the menu.
+    /// </summary>
+    private HashSet<string> GetSharedKinds() => CanShareGeo ? _localServerSettings.GetSharedItemKinds() : [];
+
+    /// <summary>
+    /// Get whether no, some or all kinds of items are shared, as the index in <see cref="ItemsNames"/>.
+    /// </summary>
+    private int GetItemsIndex() {
+        var count = GetSharedKinds().Count;
+        return count == 0 ? 0 : count < SharedItemTable.Kinds.Count ? 1 : 2;
+    }
+
+    /// <summary>
+    /// Share a kind of item or not. Turning one on while nothing is shared shares only that one, and turning off the last
+    /// one turns the rule off.
+    /// </summary>
+    private void SetItemKind(string kind, bool isOn) {
+        var settings = _localServerSettings;
+        if (isOn && !settings.AreItemsShared) {
+            SetAllKinds(false);
+            settings.AreItemsShared = true;
+        }
+
+        ReflectionHelper.SetProperty(settings, kind, isOn);
+
+        // Off is stored like before there were kinds, so turning the rule on shares everything again
+        if (settings.GetSharedItemKinds().Count == 0) {
+            settings.AreItemsShared = false;
+            SetAllKinds(true);
+        }
+
+        HandleUpdateServerSettings();
+    }
+
+    private void SetAllKinds(bool isOn) {
+        foreach (var kind in SharedItemTable.Kinds.Keys) {
+            ReflectionHelper.SetProperty(_localServerSettings, kind, isOn);
+        }
+    }
+
+    /// <summary>
+    /// Add the option at the top of the page of Shared Items that turns every kind on or off.
+    /// </summary>
+    private void AddAllItemsOption(ContentArea c) {
+        c.AddHorizontalOption(
+            AllItemsName,
+            new HorizontalOptionConfig {
+                Options = ["Off", "On"],
+                Label = "All Items",
+                ApplySetting = (_, i) => {
+                    if (CanChangeRules && CanShareGeo) {
+                        _localServerSettings.AreItemsShared = i == 1;
+                        SetAllKinds(true);
+                        HandleUpdateServerSettings();
+                    }
+
+                    UpdateGeoOptions();
+                },
+                RefreshSetting = (s, _) => s.optionList.SetOptionTo(GetItemsIndex() == 2 ? 1 : 0),
+                CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_serverSettingsMenu),
+                Description = new DescriptionInfo {
+                    Text = ""
+                }
+            },
+            out var option
+        );
+        _ruleOptions[AllItemsName] = option;
+    }
+
+    /// <summary>
+    /// Whether a rule is only for the host to change, even for players that the host allows to change the others.
+    /// </summary>
+    private bool IsHostOnly(string name) =>
+        name == nameof(ServerSettings.StartNextToHost) && _netClient.IsConnected && !_serverManager.IsRunning;
+
+    /// <summary>
+    /// Show whether an option can be changed: without the arrows beside its value if it cannot.
+    /// </summary>
+    private static void SetReadOnly(MenuOptionHorizontal option, bool isReadOnly) {
+        if (!option) {
+            return;
+        }
+
+        option.optionText.color = isReadOnly ? ReadOnlyColor : Color.white;
+        foreach (var name in new[] { "CursorLeft", "CursorRight" }) {
+            if (option.transform.Find(name)?.GetComponent<Image>() is { } image) {
+                image.enabled = !isReadOnly;
+            }
+        }
     }
 
     /// <summary>
@@ -544,10 +723,34 @@ internal class ModMenu {
     /// </summary>
     private void UpdateGeoOptions() {
         if (_ruleOptions.TryGetValue(nameof(ServerSettings.AreItemsShared), out var itemOption) && itemOption) {
-            itemOption.SetOptionTo(CanShareGeo && _localServerSettings.AreItemsShared ? 1 : 0);
+            itemOption.SetOptionTo(GetItemsIndex());
             SetDescription(itemOption, CanShareGeo
-                ? "When one player finds an item or ability, everyone gets it"
+                ? "When one player finds an item, everyone gets it. Choose which kinds."
                 : "Only works with Saves: Host's World"
+            );
+        }
+
+        var kinds = GetSharedKinds();
+        foreach (var kind in SharedItemTable.Kinds.Keys) {
+            if (_ruleOptions.TryGetValue(kind, out var kindOption) && kindOption) {
+                kindOption.SetOptionTo(kinds.Contains(kind) ? 1 : 0);
+            }
+        }
+
+        if (_ruleOptions.TryGetValue(AllItemsName, out var allOption) && allOption) {
+            allOption.SetOptionTo(GetItemsIndex() == 2 ? 1 : 0);
+            SetDescription(allOption, CanShareGeo
+                ? "Turn every kind of item below on or off"
+                : "Only works with Saves: Host's World"
+            );
+        }
+
+        if (_ruleOptions.TryGetValue(nameof(ServerSettings.StartNextToHost), out var startOption) && startOption) {
+            SetDescription(startOption, !CanShareGeo
+                ? "Only works with Saves: Host's World"
+                : _localServerSettings.StartNextToHost
+                    ? "Players who join for the first time start where the host is"
+                    : "Players who join for the first time start a new game at King's Pass"
             );
         }
 
@@ -723,6 +926,10 @@ internal class ModMenu {
                     "Put every rule back to normal, also Saves, Enemies, Shared Geo, Shared Items and PvP Damage",
                     "All rules are back to normal",
                     () => {
+                        if (!CanChangeRules) {
+                            return;
+                        }
+
                         _modSettings.SaveMode = SaveMode.SharedWorld;
                         ChangeRules(rules => rules.SetAllProperties(new ServerSettings()));
                         UpdateModeOptions();
@@ -740,7 +947,7 @@ internal class ModMenu {
                     Label = label,
                     SubmitAction = button => {
                         onPress.Invoke();
-                        SetDescription(button, doneText);
+                        SetDescription(button, CanChangeRules ? doneText : HostOnlyText);
                     },
                     Proceed = false,
                     CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(rulesMenu),
@@ -759,6 +966,10 @@ internal class ModMenu {
     /// </summary>
     /// <param name="change">Action that changes the given settings.</param>
     private void ChangeRules(Action<ServerSettings> change) {
+        if (!CanChangeRules) {
+            return;
+        }
+
         var newSettings = _localServerSettings.GetCopy();
         change.Invoke(newSettings);
 
@@ -873,7 +1084,31 @@ internal class ModMenu {
                     // the mod menu
                     Action<ServerSettings, MenuOptionHorizontal> serverSettingsChangedAction;
 
-                    if (type == typeof(bool)) {
+                    if (type == typeof(bool) && SharedItemTable.Kinds.ContainsKey(name)) {
+                        options = ["Off", "On"];
+                        saver = i => {
+                            if (CanShareGeo) {
+                                SetItemKind(name, i == 1);
+                            }
+
+                            UpdateGeoOptions();
+                        };
+                        loader = () => GetSharedKinds().Contains(name) ? 1 : 0;
+                        serverSettingsChangedAction = (newSettings, _) => ReflectionHelper.SetProperty(
+                            _localServerSettings, name, ReflectionHelper.GetProperty<ServerSettings, bool>(newSettings, name)
+                        );
+                    } else if (name == nameof(ServerSettings.AreItemsShared)) {
+                        // Opens the page with the kinds of items, also to only look at them
+                        options = ItemsNames;
+                        saver = _ => {
+                            UpdateGeoOptions();
+                            SetFirstSelected(_serverSettingsMenu, _ruleOptions[name]);
+                            OpenAtTop(_itemsMenu);
+                        };
+                        loader = () => GetItemsIndex();
+                        serverSettingsChangedAction = (newSettings, _) =>
+                            _localServerSettings.AreItemsShared = newSettings.AreItemsShared;
+                    } else if (type == typeof(bool)) {
                         options = name == nameof(ServerSettings.KeepGeoOnDeath) ? DeathNames : ["Off", "On"];
 
                         saver = i => {
@@ -948,7 +1183,14 @@ internal class ModMenu {
                         new HorizontalOptionConfig {
                             Options = options,
                             Label = label,
-                            ApplySetting = (_, i) => saver.Invoke(i),
+                            ApplySetting = (s, i) => {
+                                // The server would not accept it, so keep showing its rules
+                                if (CanChangeRules && !IsHostOnly(name) || name == nameof(ServerSettings.AreItemsShared)) {
+                                    saver.Invoke(i);
+                                } else {
+                                    s.optionList.SetOptionTo(loader.Invoke());
+                                }
+                            },
                             RefreshSetting = (s, _) => s.optionList.SetOptionTo(loader.Invoke()),
                             CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(parentMenu),
                             Description = descriptionInfo

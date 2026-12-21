@@ -475,7 +475,7 @@ internal abstract class ServerManager : IServerManager {
         FullSynchronisation = fullSynchronisation;
         SharedGeo.Start(ShareSaves && InternalServerSettings.IsGeoShared);
         SharedItems.Start(
-            ShareSaves && InternalServerSettings.AreItemsShared,
+            ShareSaves ? InternalServerSettings.GetSharedItemKinds() : [],
             ShareSaves && InternalServerSettings.IsEssenceShared
         );
         
@@ -530,6 +530,27 @@ internal abstract class ServerManager : IServerManager {
             _authorizedList.Remove(playerData.AuthKey);
             SendMessage(id, "The host no longer allows you to change Game Rules.");
         }
+
+        SendRulePermission(playerData);
+    }
+
+    /// <summary>
+    /// Tell a player whether they may change the Game Rules, so their menu only lets them change what the server accepts.
+    /// </summary>
+    private void SendRulePermission(ServerPlayerData playerData) =>
+        _netServer.GetUpdateManagerForClient(playerData.Id)?.AddRoomEvent(new RoomEvent {
+            Type = RoomEventType.RulePermission,
+            Key = playerData.IsAuthorized ? 1 : 0
+        });
+
+    /// <summary>
+    /// Tell the connected players with the given auth key whether they may change the Game Rules, after a command
+    /// changed it.
+    /// </summary>
+    internal void SendRulePermission(string authKey) {
+        foreach (var playerData in _playerData.Values.Where(playerData => playerData.AuthKey == authKey)) {
+            SendRulePermission(playerData);
+        }
     }
 
     /// <summary>
@@ -557,6 +578,11 @@ internal abstract class ServerManager : IServerManager {
                 return false;
         }
     }
+
+    /// <summary>
+    /// Whether this game hosts the server.
+    /// </summary>
+    public bool IsRunning => _netServer.IsStarted;
 
     /// <summary>
     /// Whether the given key is the key of the player that hosts. A standalone server does not have a host.
@@ -602,7 +628,7 @@ internal abstract class ServerManager : IServerManager {
         lock (SaveDataLock) {
             SharedGeo.SetOn(ShareSaves && InternalServerSettings.IsGeoShared);
             SharedItems.SetOn(
-                ShareSaves && InternalServerSettings.AreItemsShared,
+                ShareSaves ? InternalServerSettings.GetSharedItemKinds() : [],
                 ShareSaves && InternalServerSettings.IsEssenceShared
             );
         }
@@ -643,6 +669,7 @@ internal abstract class ServerManager : IServerManager {
 
         OnClientEnterScene(playerData);
         SendSkins(playerData);
+        SendRulePermission(playerData);
 
         lock (SaveDataLock) {
             SharedGeo.OnEnterScene(playerData);
@@ -793,6 +820,7 @@ internal abstract class ServerManager : IServerManager {
 
                     entityUpdate.AnimationId = entityData.AnimationId.Value;
                     entityUpdate.AnimationWrapMode = entityData.AnimationWrapMode;
+                    entityUpdate.AnimationFrame = entityData.AnimationFrame;
                 }
 
                 var reliableEntityUpdate = new ReliableEntityUpdate {
@@ -803,6 +831,19 @@ internal abstract class ServerManager : IServerManager {
                 if (entityData.IsActive.HasValue) {
                     reliableEntityUpdate.UpdateTypes.Add(EntityUpdateType.Active);
                     reliableEntityUpdate.IsActive = entityData.IsActive.Value;
+                }
+
+                // What the entity did just before, such as the roar of a boss that is still to be heard. These go before
+                // the stored state below, which is newer: a child that an old action turned on and the game turned off
+                // again since then (without an action that is sent) must end up off
+                AddRecentAction(entityData, null);
+                foreach (var (time, data) in entityData.RecentActions) {
+                    var recentAction = new EntityNetworkData { Type = EntityComponentType.RecentFsm };
+                    recentAction.Packet.Write((ushort) (RecentActionClock.ElapsedMilliseconds - time));
+                    recentAction.Packet.Write(data);
+
+                    reliableEntityUpdate.UpdateTypes.Add(EntityUpdateType.Data);
+                    reliableEntityUpdate.GenericData.Add(recentAction);
                 }
 
                 if (entityData.GenericData.Count > 0) {
@@ -840,6 +881,51 @@ internal abstract class ServerManager : IServerManager {
             reliableEntityUpdateList,
             FullSynchronisation && !alreadyPlayersInScene
         );
+    }
+
+    /// <summary>
+    /// The clock for the times of <see cref="ServerEntityData.RecentActions"/>.
+    /// </summary>
+    private static readonly System.Diagnostics.Stopwatch RecentActionClock = System.Diagnostics.Stopwatch.StartNew();
+
+    /// <summary>
+    /// Whether a health of an enemy is older than the one that is stored: from an earlier life of the enemy (the byte after
+    /// the health), or sent while it was alive but arriving late or resent after its death. Players that enter the room
+    /// later would see the enemy alive again.
+    /// </summary>
+    private static bool IsOlderHealth(ServerEntityData entityData, Packet data) {
+        var stored = entityData.GenericData.Find(d => d.Type == EntityComponentType.Health)?.Packet.ToArray();
+        var received = data.ToArray();
+        if (stored == null || stored.Length < 5 || received.Length < 5) {
+            return false;
+        }
+
+        var lifeDiff = (sbyte) (received[4] - stored[4]);
+        if (lifeDiff != 0) {
+            return lifeDiff < 0;
+        }
+
+        const int deadHealth = -1000;
+        return BitConverter.ToInt32(stored, 0) == deadHealth && BitConverter.ToInt32(received, 0) != deadHealth;
+    }
+
+    /// <summary>
+    /// Remember an FSM action of an entity for a few seconds, and forget older ones.
+    /// </summary>
+    /// <param name="entityData">The data of the entity.</param>
+    /// <param name="data">The data of the action, or null to only forget older ones.</param>
+    private static void AddRecentAction(ServerEntityData entityData, byte[] data) {
+        var now = RecentActionClock.ElapsedMilliseconds;
+        entityData.RecentActions.RemoveAll(action => now - action.Time > 5000);
+
+        if (data != null) {
+            // At most 50, and the newest are kept: those are what a player who enters now should still see and hear
+            if (entityData.RecentActions.Count >= 50) {
+                entityData.RecentActions.RemoveAt(0);
+            }
+
+            entityData.RecentActions.Add((now, data));
+        }
     }
 
     /// <summary>
@@ -1127,13 +1213,15 @@ internal abstract class ServerManager : IServerManager {
                         entityUpdate.Id,
                         entityUpdate.Scene,
                         entityUpdate.AnimationId,
-                        entityUpdate.AnimationWrapMode
+                        entityUpdate.AnimationWrapMode,
+                        entityUpdate.AnimationFrame
                     );
                 }
             );
 
             entityData.AnimationId = entityUpdate.AnimationId;
             entityData.AnimationWrapMode = entityUpdate.AnimationWrapMode;
+            entityData.AnimationFrame = entityUpdate.AnimationFrame;
         }
     }
 
@@ -1225,8 +1313,14 @@ internal abstract class ServerManager : IServerManager {
             }
 
             foreach (var updateData in entityUpdate.GenericData) {
+                if (updateData.Type == EntityComponentType.Health && IsOlderHealth(entityData, updateData.Packet)) {
+                    continue;
+                }
+
                 if (updateData.Type > EntityComponentType.Death) {
                     ReplaceExistingDataWithSameType(updateData.Type, updateData.Packet);
+                } else if (updateData.Type == EntityComponentType.Fsm) {
+                    AddRecentAction(entityData, updateData.Packet.ToArray());
                 }
             }
         }
@@ -1812,7 +1906,29 @@ internal abstract class ServerManager : IServerManager {
                 : new CurrentSave();
 
             if (serverInfo.ShareSaves) {
-                SharedItems.OnConnect(clientInfo.AuthKey, serverInfo.CurrentSave.NewForPlayer);
+                var isNew = serverInfo.CurrentSave.NewForPlayer;
+                if (isNew && InternalServerSettings.StartNextToHost) {
+                    // Players who join a friend can be with them, instead of at the start of the game on their own
+                    var host = _playerData.Values.FirstOrDefault(player => player.AuthKey == _hostKey);
+                    // Where the host last stood still in this room, not where they are now: in the air or dashing over
+                    // spikes that may not be a safe place. Without one, the new player starts at the host's bench
+                    if (host != null) {
+                        RecordLocation(host);
+                    }
+
+                    ServerSaveData.StartWithHost(
+                        clientInfo.AuthKey,
+                        serverInfo.CurrentSave,
+                        _hostKey,
+                        host == null || string.IsNullOrEmpty(host.CurrentScene) ||
+                        !ServerSaveData.PlayerLocations.TryGetValue(host.AuthKey, out var hostLocation) ||
+                        hostLocation.Scene != host.CurrentScene
+                            ? null
+                            : hostLocation
+                    );
+                }
+
+                SharedItems.OnConnect(clientInfo.AuthKey, isNew);
             }
         }
 
@@ -1962,6 +2078,10 @@ internal abstract class ServerManager : IServerManager {
 
         roomEvent.PlayerId = id;
 
+        if (roomEvent.IsFromServer) {
+            return;
+        }
+
         if (roomEvent.IsItem) {
             if (ShareSaves) {
                 lock (SaveDataLock) {
@@ -2092,6 +2212,11 @@ internal abstract class ServerManager : IServerManager {
             return;
         }
         
+        // Where new players start is only for the host to decide
+        if (playerData.AuthKey != _hostKey) {
+            serverSettingsUpdate.ServerSettings.StartNextToHost = InternalServerSettings.StartNextToHost;
+        }
+
         InternalServerSettings.SetAllProperties(serverSettingsUpdate.ServerSettings);
         OnUpdateServerSettings();
     }
@@ -2364,7 +2489,8 @@ internal abstract class ServerManager : IServerManager {
         // Changes that only go one way, such as opened doors and broken walls, are accepted from everyone
         var isOneWay = pdVarName == null
             ? IsOneWayChange(packet)
-            : varProps.VarType == "System.Boolean" && packet.Value.Length > 0 && packet.Value[0] == 1;
+            : varProps.VarType == "System.Boolean" && packet.Value.Length > 0 && packet.Value[0] == 1 ||
+              GuestProgress.IsAllowed(pdVarName, playerData.CurrentScene);
         var isOwn = varProps.Enemy && (!FullSynchronisation || OwnBosses && varProps.Boss);
 
         // A dream warrior is defeated for everyone, but each player takes the Essence themselves
@@ -2439,7 +2565,8 @@ internal abstract class ServerManager : IServerManager {
                     object decodedNewValue;
 
                     if (decodedCurrentValue is int decodedCurrentInt && decodedDeltaValue is int decodedDeltaInt) {
-                        decodedNewValue = decodedCurrentInt + decodedDeltaInt;
+                        // Counters never go below zero, also if a player's own number was a bit behind
+                        decodedNewValue = System.Math.Max(0, decodedCurrentInt + decodedDeltaInt);
                     } else if (decodedCurrentValue is List<string> decodedCurrentStringList &&
                                decodedDeltaValue is List<string> decodedDeltaStringList) {
 

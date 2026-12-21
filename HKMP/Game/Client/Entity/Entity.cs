@@ -108,6 +108,11 @@ internal class Entity {
     /// </summary>
     private Vector3 _lastScale;
     /// <summary>
+    /// The scale that the client object should have: the scale of the host object when the entity was made, or the last
+    /// one that was received.
+    /// </summary>
+    private Vector3 _clientScale;
+    /// <summary>
     /// Whether the game object for the entity was last active.
     /// </summary>
     private bool _lastIsActive;
@@ -118,10 +123,66 @@ internal class Entity {
     private bool _allowClientAnimation;
 
     /// <summary>
+    /// Flags that are sent together with the wrap mode of an animation (which only uses the lowest three bits). Restart:
+    /// the clip starts again from the sent frame, also if it was already playing. Frozen: the animation stands still on
+    /// the sent frame, because the game stopped or paused it.
+    /// </summary>
+    private const byte AnimationRestartFlag = 0x10;
+    private const byte AnimationFrozenFlag = 0x08;
+    private const byte AnimationWrapModeMask = 0x07;
+
+    /// <summary>
+    /// Whether the animation of the host object stood still at the last check.
+    /// </summary>
+    private bool _lastAnimationFrozen;
+
+    /// <summary>
+    /// The state that MakeHost enters again and all of its actions. For that moment the state holds only its continuous
+    /// actions, so the position of an action in it is not the one that the others use.
+    /// </summary>
+    private FsmState _restoringState;
+    private FsmStateAction[] _restoringActions;
+
+    /// <summary>
     /// List of snapshots for each FSM of a host entity that contain latest values for state and FSM variables.
     /// Used to check whether state/variables change and to update the server accordingly.
     /// </summary>
     private readonly List<FsmSnapshot> _fsmSnapshots;
+
+    /// <summary>
+    /// The entities by the sprite animators of their host and client objects.
+    /// </summary>
+    private static readonly Dictionary<tk2dSpriteAnimator, Entity> AnimatorEntities = new();
+
+    /// <summary>
+    /// The client objects of all entities.
+    /// </summary>
+    private static readonly HashSet<GameObject> ClientObjects = new();
+
+    /// <summary>
+    /// The entities by their host objects, while the ActivateGameObject action is watched for them: until it is known who
+    /// simulates them, and while another player does.
+    /// </summary>
+    private static readonly Dictionary<GameObject, Entity> WatchedHosts = new();
+
+    /// <summary>
+    /// Events that the FSMs of the host object did not get while it was held back, before the scene host was
+    /// determined. They are given to the FSMs when we turn out to be the scene host.
+    /// </summary>
+    private readonly List<(PlayMakerFSM fsm, string eventName)> _missedEvents = new();
+
+    /// <summary>
+    /// Parts of the client object that the initialization of its FSMs took out of it. They are only seen while another
+    /// player simulates the entity, because the host object has such parts of its own.
+    /// </summary>
+    private readonly List<GameObject> _detachedClientParts = new();
+
+    /// <summary>
+    /// The parts of the host object whose copies are in <see cref="_detachedClientParts"/>. The components that pair the
+    /// children of the host and client object leave them out, so that a later child with the same name is not paired
+    /// with the copy of the wrong one.
+    /// </summary>
+    private readonly HashSet<Transform> _hostPartsWithoutCopy = new();
 
     public Entity(
         NetClient netClient,
@@ -165,6 +226,7 @@ internal class Entity {
         Object.Client.transform.localScale = _lastScale = _hasParent 
             ? Object.Host.transform.localScale 
             : Object.Host.transform.lossyScale;
+        _clientScale = _lastScale;
 
         // Store whether the host object was active and set it not active until we know if we are scene host
         _originalIsActive = Object.Host.activeSelf;
@@ -177,8 +239,10 @@ internal class Entity {
         // Add a position interpolation component to the enemy so we can smooth out position updates
         Object.Client.AddComponent<PositionInterpolation>();
 
-        // Register an update event to send position updates and check for certain value changes
-        MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
+        // Register an update event to send position updates and check for certain value changes. This happens after
+        // all updates of the frame, because the game often corrects a position there, after physics moved the object
+        // (for example the defeated God Tamer, who is put back on the floor every frame)
+        MonoBehaviourUtil.Instance.OnLateUpdateEvent += OnUpdate;
 
         _animator = new HostClientPair<tk2dSpriteAnimator> {
             Host = Object.Host.GetComponent<tk2dSpriteAnimator>(),
@@ -201,15 +265,18 @@ internal class Entity {
                 }
             }
 
-            On.tk2dSpriteAnimator.Play_tk2dSpriteAnimationClip_float_float += OnAnimationPlayed;
+            AnimatorEntities[_animator.Host] = this;
+            if (_animator.Client != null) {
+                AnimatorEntities[_animator.Client] = this;
+            }
         }
         
         // Always disallow the client object from being recycled, because it will simply be destroyed
-        On.ObjectPool.Recycle_GameObject += ObjectPoolOnRecycleGameObject;
+        ClientObjects.Add(Object.Client);
         
-        // Register a hook for the ActivateGameObject action to update the active state of the host game object
-        // before scene host is determined
-        ActivateGameObject.DoActivateGameObject += OnDoActivateGameObject;
+        // Watch the ActivateGameObject action to update the active state of the host game object before scene host is
+        // determined
+        WatchedHosts[Object.Host] = this;
 
         _fsms = new HostClientPair<List<PlayMakerFSM>> {
             Host = Object.Host.GetComponents<PlayMakerFSM>().ToList(),
@@ -229,8 +296,23 @@ internal class Entity {
             UnityEngine.Object.Destroy(fsmActivator);
         }
 
+        // Initializing the FSMs of the copy can take parts out of it, such as the beam of the Crystal Guardian
+        var clientParts = Object.Client.GetComponentsInChildren<Transform>(true);
+        // The copy was just made from the host object, so until then their parts are in the same order
+        var hostParts = Object.Host.GetComponentsInChildren<Transform>(true);
         foreach (var fsm in _fsms.Client) {
             ProcessClientFsm(fsm);
+        }
+
+        for (var i = 0; i < clientParts.Length; i++) {
+            var part = clientParts[i];
+            if (part != null && !part.IsChildOf(Object.Client.transform)) {
+                _detachedClientParts.Add(part.gameObject);
+
+                if (hostParts.Length == clientParts.Length && hostParts[i].name == part.name) {
+                    _hostPartsWithoutCopy.Add(hostParts[i]);
+                }
+            }
         }
 
         _components = new Dictionary<EntityComponentType, EntityComponent>();
@@ -244,6 +326,7 @@ internal class Entity {
 
         Object.Host.SetActive(false);
         Object.Client.SetActive(false);
+        MissedEvents.Add(this);
         
         CheckGodhome();
         
@@ -473,6 +556,52 @@ internal class Entity {
             addedComponentsString += $" {type}";
         }
 
+        // A boss that starts its own music, such as Sly or the Mantis Lords, also needs it to be the same for everyone
+        if (!types.Contains(EntityComponentType.Music) && _fsms.Host.Any(fsm => fsm.FsmStates.Any(
+                state => state.Actions.Any(action => action is HutongGames.PlayMaker.Actions.ApplyMusicCue
+                    or HutongGames.PlayMaker.Actions.TransitionToAudioSnapshot)
+            ))) {
+            var component = ComponentFactory.InstantiateByType(EntityComponentType.Music, _netClient, Id, Object);
+            if (component != null) {
+                _components[EntityComponentType.Music] = component;
+                addedComponentsString += $" {EntityComponentType.Music}";
+            }
+        }
+
+        // Children that are drawn or hurt the player are the same for everyone, except where each player's own game
+        // shows them
+        if (!types.Contains(EntityComponentType.DreamPlatform) && !types.Contains(EntityComponentType.FlipPlatform) &&
+            !types.Contains(EntityComponentType.ChildrenActivation)) {
+            var childVisibility = new ChildVisibilityComponent(_netClient, Id, Object, _hostPartsWithoutCopy);
+            if (childVisibility.HasParts) {
+                _components[EntityComponentType.ChildVisibility] = childVisibility;
+                addedComponentsString += " ChildVisibility";
+            }
+
+            var childAnimation = new ChildAnimationComponent(_netClient, Id, Object, _hostPartsWithoutCopy);
+            if (childAnimation.HasAnimators) {
+                _components[EntityComponentType.ChildAnimation] = childAnimation;
+                addedComponentsString += " ChildAnimation";
+            }
+        }
+
+        // The layer and depth are the same for everyone too
+        _components[EntityComponentType.Transform] = new TransformComponent(
+            _netClient,
+            Id,
+            Object,
+            _hasParent,
+            !types.Contains(EntityComponentType.ZPosition)
+        );
+        addedComponentsString += " Transform";
+
+        // The FSMs of objects that hold the entity, such as the entrance of the God Tamer, go at the same time for everyone
+        var parentFsm = new ParentFsmComponent(_netClient, Id, Object);
+        if (parentFsm.HasFsms) {
+            _components[EntityComponentType.ParentFsm] = parentFsm;
+            addedComponentsString += " ParentFsm";
+        }
+
         Logger.Debug(addedComponentsString);
     }
 
@@ -483,6 +612,8 @@ internal class Entity {
         string corpseName;
         switch (Type) {
             case EntityType.Ooma:
+            // The jellyfish of Uumuu in Godhome, an Ooma with a type of its own
+            case EntityType.UumuuJellyfish:
                 corpseName = "Corpse Jellyfish(Clone)";
                 break;
             case EntityType.Flukemon:
@@ -530,14 +661,6 @@ internal class Entity {
     /// fights will end on scene clients if the client objects die.
     /// </summary>
     private void CheckGodhome() {
-        var bossSceneControllers = UnityEngine.Object.FindObjectsOfType<BossSceneController>();
-        var bossSceneController = bossSceneControllers.FirstOrDefault(
-            con => con.gameObject.scene.Equals(UnityEngine.SceneManagement.SceneManager.GetActiveScene())
-        );
-        if (bossSceneController == null) {
-            return;
-        }
-        
         var hostHealthManager = Object.Host.GetComponent<HealthManager>();
         if (hostHealthManager == null) {
             return;
@@ -547,6 +670,23 @@ internal class Entity {
         if (clientHealthManager == null) {
             Logger.Debug($"Entity ({Id}, {Type}) has HealthManager on host but not on client");
             return;
+        }
+        
+        // Searching all objects takes milliseconds, which was done for every spawned object, so the controller that the
+        // game remembers is used if it belongs to this scene
+        var activeScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+        var bossSceneController = BossSceneController.Instance;
+        if (bossSceneController == null) {
+            return;
+        }
+
+        if (!bossSceneController.gameObject.scene.Equals(activeScene)) {
+            bossSceneController = UnityEngine.Object.FindObjectsOfType<BossSceneController>().FirstOrDefault(
+                con => con.gameObject.scene.Equals(activeScene)
+            );
+            if (bossSceneController == null) {
+                return;
+            }
         }
         
         if (!bossSceneController.bosses.Contains(hostHealthManager)) {
@@ -592,7 +732,8 @@ internal class Entity {
             return;
         }
 
-        if (!_hookedActions.TryGetValue(self, out var hookedEntityAction)) {
+        if (!_hookedActions.TryGetValue(self, out var hookedEntityAction) &&
+            !TryFindReloadedAction(self, out hookedEntityAction)) {
             return;
         }
 
@@ -618,10 +759,60 @@ internal class Entity {
     }
 
     /// <summary>
+    /// Find an action of one of our host FSMs that is not among the hooked actions. The game loads the actions of an FSM
+    /// again when its object becomes active for the first time. For a boss that is still inactive when the room loads,
+    /// such as Grimm, the hooked actions are then not the ones that run, and nothing that it does would reach the others.
+    /// </summary>
+    /// <param name="self">The FSM action instance that was entered.</param>
+    /// <param name="hookedEntityAction">Where the action is in our FSMs, if it is one of them.</param>
+    /// <returns>Whether the action belongs to one of our host FSMs and is supported.</returns>
+    private bool TryFindReloadedAction(FsmStateAction self, out HookedEntityAction hookedEntityAction) {
+        hookedEntityAction = null;
+
+        // This runs for every hooked action that any FSM in the game enters, so the cheap checks come first and the search
+        // needs no closure or Unity null checks
+        if (self.State == null || !self.Enabled || !EntityFsmActions.SupportedActionTypes.Contains(self.GetType())) {
+            return false;
+        }
+
+        var fsmIndex = -1;
+        for (var i = 0; i < _fsms.Host.Count; i++) {
+            if (_fsms.Host[i].Fsm == self.Fsm) {
+                fsmIndex = i;
+                break;
+            }
+        }
+
+        if (fsmIndex < 0) {
+            return false;
+        }
+
+        var stateIndex = Array.IndexOf(_fsms.Host[fsmIndex].FsmStates, self.State);
+        var actionIndex = Array.IndexOf(self.State == _restoringState ? _restoringActions : self.State.Actions, self);
+        if (stateIndex < 0 || actionIndex < 0) {
+            return false;
+        }
+
+        hookedEntityAction = _hookedActions[self] = new HookedEntityAction {
+            Action = self,
+            FsmIndex = fsmIndex,
+            StateIndex = stateIndex,
+            ActionIndex = actionIndex
+        };
+        return true;
+    }
+
+    /// <summary>
     /// Callback method for handling updates.
     /// </summary>
     [SuppressMessage("ReSharper", "CompareOfFloatsByEqualityOperator")]
     private void OnUpdate() {
+        // Scripts of the copy itself can change its scale, which the scene host never sends because its own object stays
+        // the same. For example, the copy of the Enraged Guardian faced the other way for the whole fight
+        if (_isControlled && Object.Client != null && Object.Client.transform.localScale != _clientScale) {
+            Object.Client.transform.localScale = _clientScale;
+        }
+
         // If the enemy dies or disappears in the middle of a state, we never hear that it left that state
         if (_isControlled && (Object.Client == null || !Object.Client.activeInHierarchy)) {
             StopActionsInState();
@@ -723,6 +914,8 @@ internal class Entity {
             
             _lastScale = newScale;
         }
+
+        CheckAnimationFrozen();
 
         var newActive = _hasParent ? Object.Host.activeSelf : Object.Host.activeInHierarchy;
         if (newActive != _lastIsActive) {
@@ -845,6 +1038,86 @@ internal class Entity {
     }
 
     /// <summary>
+    /// Register the hooks that all entities share. One hook for all is much faster than one for each entity, because
+    /// adding and removing a hook takes long, which was done for every spawned projectile, and because each animation,
+    /// recycled object and activated object of the game went through the hooks of all entities.
+    /// </summary>
+    public static void RegisterHooks() {
+        On.tk2dSpriteAnimator.Play_tk2dSpriteAnimationClip_float_float += OnAnyAnimationPlayed;
+        On.ObjectPool.Recycle_GameObject += OnAnyObjectRecycled;
+        ActivateGameObject.DoActivateGameObject += OnAnyDoActivateGameObject;
+    }
+
+    /// <summary>
+    /// Deregister the hooks that all entities share.
+    /// </summary>
+    public static void DeregisterHooks() {
+        On.tk2dSpriteAnimator.Play_tk2dSpriteAnimationClip_float_float -= OnAnyAnimationPlayed;
+        On.ObjectPool.Recycle_GameObject -= OnAnyObjectRecycled;
+        ActivateGameObject.DoActivateGameObject -= OnAnyDoActivateGameObject;
+
+        AnimatorEntities.Clear();
+        ClientObjects.Clear();
+        WatchedHosts.Clear();
+    }
+
+    /// <summary>
+    /// Pass an animation that is played to the entity of the animator, if it belongs to one.
+    /// </summary>
+    private static void OnAnyAnimationPlayed(
+        On.tk2dSpriteAnimator.orig_Play_tk2dSpriteAnimationClip_float_float orig,
+        tk2dSpriteAnimator self,
+        tk2dSpriteAnimationClip clip,
+        float clipStartTime,
+        float overrideFps
+    ) {
+        if ((object) self != null && AnimatorEntities.TryGetValue(self, out var entity)) {
+            entity.OnAnimationPlayed(orig, self, clip, clipStartTime, overrideFps);
+        } else {
+            orig(self, clip, clipStartTime, overrideFps);
+        }
+    }
+
+    /// <summary>
+    /// Prevent client objects of entities from being recycled.
+    /// </summary>
+    private static void OnAnyObjectRecycled(On.ObjectPool.orig_Recycle_GameObject orig, GameObject obj) {
+        if ((object) obj != null && ClientObjects.Contains(obj)) {
+            Logger.Debug($"Client object of entity: {obj.name} tried to be recycled");
+            return;
+        }
+
+        orig(obj);
+    }
+
+    /// <summary>
+    /// Pass a change of the 'active' of an object to the entity of the object, while it is watched.
+    /// </summary>
+    private static void OnAnyDoActivateGameObject(
+        ActivateGameObject.orig_DoActivateGameObject orig,
+        HutongGames.PlayMaker.Actions.ActivateGameObject self
+    ) {
+        if (WatchedHosts.Count > 0) {
+            var target = self.Fsm.GetOwnerDefaultTarget(self.gameObject);
+            if ((object) target != null && WatchedHosts.TryGetValue(target, out var entity)) {
+                entity.OnDoActivateGameObject(orig, self);
+                return;
+            }
+        }
+
+        orig(self);
+    }
+
+    /// <summary>
+    /// Stop watching the ActivateGameObject action for the host object, because we simulate the entity or it is gone.
+    /// </summary>
+    private void StopWatchingActivation() {
+        if (WatchedHosts.TryGetValue(Object.Host, out var entity) && entity == this) {
+            WatchedHosts.Remove(Object.Host);
+        }
+    }
+
+    /// <summary>
     /// Callback method for when the sprite animator plays an animation.
     /// </summary>
     /// <param name="orig">The original method.</param>
@@ -873,41 +1146,67 @@ internal class Entity {
             return;
         }
 
+        // Playing the clip that is already playing does nothing, unless it is played from a given time
+        var restarts = self == _animator.Host && clip != null && (clipStartTime != 0f || !self.IsPlaying(clip));
+
         orig(self, clip, clipStartTime, overrideFps);
 
         if (self != _animator.Host) {
             return;
         }
 
-        if (_isControlled) {
+        if (_isControlled || clip == null) {
             return;
         }
 
+        SendAnimation(clip, restarts ? AnimationRestartFlag : (byte) 0, self.CurrentFrame);
+    }
+
+    /// <summary>
+    /// Sends the given animation clip of the host object, with flags for how it plays and the frame it is on.
+    /// </summary>
+    private void SendAnimation(tk2dSpriteAnimationClip clip, byte flags, int frame) {
         if (!_animationClipNameIds.TryGetValue(clip.name, out var animationId)) {
             Logger.Warn($"Entity '{Object.Client.name}' played unknown animation: {clip.name}");
             return;
         }
 
-        Logger.Info($"Entity '{Object.Host.name}' sends animation: {clip.name}, {animationId}, {clip.wrapMode}");
+        Logger.Info($"Entity '{Object.Host.name}' sends animation: {clip.name}, {animationId}, {clip.wrapMode}, {flags}, {frame}");
         _netClient.UpdateManager.UpdateEntityAnimation(
             Id,
             Scene,
             animationId,
-            (byte)clip.wrapMode
+            (byte) ((byte) clip.wrapMode | flags),
+            (byte) Mathf.Clamp(frame, 0, byte.MaxValue)
         );
     }
-    
+
     /// <summary>
-    /// Callback method for when a game object is recycled. Used to prevent client objects from being recycled, which
-    /// shouldn't happen because they are instantiated manually instead of from a pool.
+    /// Sends it when the animation of the host object stops or continues without a new clip, for example when the game
+    /// stops or pauses it on a frame. A clip that played once and ended on its last frame does the same for others.
     /// </summary>
-    private void ObjectPoolOnRecycleGameObject(On.ObjectPool.orig_Recycle_GameObject orig, GameObject obj) {
-        if (obj == Object.Client) {
-            Logger.Debug($"Client object of entity: {Id}, {Type} tried to be recycled");
+    private void CheckAnimationFrozen() {
+        var animator = _animator.Host;
+        if (animator == null || animator.CurrentClip == null) {
             return;
         }
 
-        orig(obj);
+        var frozen = !animator.Playing || animator.Paused;
+        if (frozen == _lastAnimationFrozen) {
+            return;
+        }
+
+        _lastAnimationFrozen = frozen;
+
+        var clip = animator.CurrentClip;
+        var frame = animator.CurrentFrame;
+        if (frozen && !animator.Paused && clip.frames != null && frame >= clip.frames.Length - 1 &&
+            clip.wrapMode is tk2dSpriteAnimationClip.WrapMode.Once or tk2dSpriteAnimationClip.WrapMode.Single) {
+            return;
+        }
+
+        // Continuing is like starting the clip again from the frame it stood on
+        SendAnimation(clip, frozen ? AnimationFrozenFlag : AnimationRestartFlag, frame);
     }
     
     /// <summary>
@@ -921,8 +1220,14 @@ internal class Entity {
             return;
         }
         
-        // If the host client is determined already we skip (although this hook should have been deregistered
         if (_isSceneHostDetermined) {
+            // While another player simulates the enemy, the room's own FSMs must not turn on our object. It would run its
+            // FSM until it is turned off again, and what that does stays. For example, Grimm shows his bow then, and
+            // nothing hides it again for a player who comes in during the fight
+            if (_isControlled && self.activate.Value) {
+                return;
+            }
+
             orig(self);
             return;
         }
@@ -939,6 +1244,8 @@ internal class Entity {
     /// Initializes the entity when the client user is the scene host.
     /// </summary>
     public void InitializeHost() {
+        HideDetachedClientParts();
+
         // The game removes some objects when loading the room, for example a boss that was already defeated
         if (Object.Host == null) {
             if (Object.Client != null) {
@@ -951,7 +1258,8 @@ internal class Entity {
             SetNotControlled();
             _isSceneHostDetermined = true;
 
-            ActivateGameObject.DoActivateGameObject -= OnDoActivateGameObject;
+            StopWatchingActivation();
+            MissedEvents.Remove(this);
             return;
         }
 
@@ -969,13 +1277,107 @@ internal class Entity {
         _isControlled = false;
         _isSceneHostDetermined = true;
 
+        // A clip that already plays is not played again, so the others would only see a still image. This happens to an
+        // object that the game takes from a pool in a later visit of the room: it plays its clip again when it is turned
+        // on, before it is an entity (the fireballs of Grimm, which have no FSM to play their animation)
+        var animator = _animator.Host;
+        if (animator != null && animator.CurrentClip != null && animator.Playing && !animator.Paused) {
+            SendAnimation(animator.CurrentClip, AnimationRestartFlag, animator.CurrentFrame);
+        }
+
         foreach (var component in _components.Values) {
             component.IsControlled = false;
             component.InitializeHost();
         }
         
-        // Deregister the hook for updating the active value of the host object
-        ActivateGameObject.DoActivateGameObject -= OnDoActivateGameObject;
+        // Stop watching the ActivateGameObject action for updating the active value of the host object
+        StopWatchingActivation();
+
+        MissedEvents.Remove(this);
+        DeliverMissedEvents();
+    }
+
+    /// <summary>
+    /// Send the scale, layer and depth of the host object once, for an entity that was spawned while we simulate the scene.
+    /// Its copy is made on the other computers from what the copy of the spawning entity holds there, and an object that
+    /// the game takes from a pool keeps the scale of its last use.
+    /// </summary>
+    public void SendInitialTransform() {
+        if (Object.Host != null) {
+            var scale = _hasParent ? Object.Host.transform.localScale : Object.Host.transform.lossyScale;
+            _netClient.UpdateManager.UpdateEntityScale(Id, Scene, new EntityUpdate.ScaleData {
+                origin = true,
+                x = true, y = true, z = true,
+                xScale = scale.x, yScale = scale.y, zScale = scale.z
+            });
+            _lastScale = scale;
+        }
+
+        if (_components.TryGetValue(EntityComponentType.Transform, out var component)) {
+            ((TransformComponent) component).SendInitial();
+        }
+    }
+
+    /// <summary>
+    /// Note an event that the FSMs of the host object did not get, because we hold the object back.
+    /// </summary>
+    /// <param name="fsmEvent">The event.</param>
+    /// <param name="fsmName">The name of the FSM that it was for, or null if it was for all FSMs of the object.</param>
+    public void NoteMissedEvent(FsmEvent fsmEvent, string fsmName) {
+        // Without the mod, an object that is not active would not have gotten it either
+        if (_isSceneHostDetermined || !_originalIsActive || _missedEvents.Count >= 32) {
+            return;
+        }
+
+        foreach (var fsm in _fsms.Host) {
+            if (string.IsNullOrEmpty(fsmName) || fsm.FsmName == fsmName) {
+                Logger.Info($"Entity ({Id}, {Type}) missed event '{fsmEvent.Name}' for FSM '{fsm.FsmName}' while held back");
+                _missedEvents.Add((fsm, fsmEvent.Name));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Give the FSMs of the host object the events that they missed while it was held back. The FSMs start again when
+    /// the object is enabled, so each event is given once the FSM is in a state that reacts to it, as it would have been.
+    /// </summary>
+    private void DeliverMissedEvents() {
+        if (_missedEvents.Count == 0) {
+            return;
+        }
+
+        if (Object.Host == null || !Object.Host.activeInHierarchy) {
+            _missedEvents.Clear();
+            return;
+        }
+
+        MonoBehaviourUtil.Instance.StartCoroutine(Deliver());
+        return;
+
+        IEnumerator Deliver() {
+            var end = Time.realtimeSinceStartup + 3f;
+            while (_missedEvents.Count > 0 && Time.realtimeSinceStartup < end && Object.Host != null && !_isControlled) {
+                for (var i = 0; i < _missedEvents.Count; i++) {
+                    var (fsm, eventName) = _missedEvents[i];
+                    if (fsm == null || !fsm.enabled || !fsm.Fsm.Active) {
+                        continue;
+                    }
+
+                    if (!fsm.Fsm.ActiveState.Transitions.Any(t => t.EventName == eventName) &&
+                        !fsm.FsmGlobalTransitions.Any(t => t.EventName == eventName)) {
+                        continue;
+                    }
+
+                    Logger.Info($"Entity ({Id}, {Type}) gets missed event '{eventName}' in FSM '{fsm.FsmName}', state '{fsm.ActiveStateName}'");
+                    _missedEvents.RemoveAt(i--);
+                    fsm.SendEvent(eventName);
+                }
+
+                yield return null;
+            }
+
+            _missedEvents.Clear();
+        }
     }
 
     /// <summary>
@@ -990,14 +1392,28 @@ internal class Entity {
     }
 
     /// <summary>
+    /// Turn off the parts that the initialization took out of the client object, because the host object is used now.
+    /// Otherwise they stay in the room, such as a glow of the beam of the Crystal Guardian that never goes away.
+    /// </summary>
+    private void HideDetachedClientParts() {
+        foreach (var part in _detachedClientParts) {
+            if (part != null) {
+                part.SetActive(false);
+            }
+        }
+    }
+
+    /// <summary>
     /// Initializes the entity when the client user is a scene client. Only sets a variable to indicate the scene
     /// host has been determined.
     /// </summary>
     public void InitializeClient() {
         _isSceneHostDetermined = true;
         
-        // Deregister the hook for updating the active value of the host object
-        ActivateGameObject.DoActivateGameObject -= OnDoActivateGameObject;
+        // The other player's game gets the room's events itself (the hook for the active value of the host object stays,
+        // so the room's FSMs can't turn on an object another player simulates)
+        MissedEvents.Remove(this);
+        _missedEvents.Clear();
     }
 
     /// <summary>
@@ -1008,6 +1424,7 @@ internal class Entity {
 
         // From now on the FSMs of the host object do this
         StopActionsInState();
+        HideDetachedClientParts();
 
         // If the client object is null, we don't have to care about doing anything for the host object anymore
         if (Object.Client == null) {
@@ -1111,16 +1528,28 @@ internal class Entity {
             component.IsControlled = false;
         }
 
-        if (_animator.Client != null) {
+        if (_animator.Client != null && _animator.Host != null) {
             var currentClip = _animator.Client.CurrentClip;
             if (currentClip != null) {
                 var clientAnimation = currentClip.name;
-                var wrapMode = currentClip.wrapMode;
+                var frame = _animator.Client.CurrentFrame;
+                var frozen = !_animator.Client.Playing || _animator.Client.Paused;
             
-                Logger.Debug($"  Animator and current clip present, updating animation: {clientAnimation}, {wrapMode}");
+                Logger.Debug($"  Animator and current clip present, updating animation: {clientAnimation}, {frame}, {frozen}");
             
-                LateUpdateAnimation(_animator.Host, clientAnimation, wrapMode);   
+                // Continue on the same frame, so the pose doesn't change for anyone
+                _animator.Host.PlayFromFrame(clientAnimation, frame);
+                if (frozen) {
+                    _animator.Host.Stop();
+                }
+
+                // Playing it again told the others that it plays, so the next check sends that it stands still
+                _lastAnimationFrozen = false;
             }
+        }
+
+        if (_components.TryGetValue(EntityComponentType.ChildAnimation, out var childAnimation)) {
+            ((ChildAnimationComponent) childAnimation).TakeOver();
         }
 
         RestartWalking();
@@ -1174,7 +1603,10 @@ internal class Entity {
 
             // Replace the actions, set the state and reset the actions again
             state.Actions = newActions;
+            _restoringState = state;
+            _restoringActions = oldActions;
             fsm.SetState(snapshot.CurrentState);
+            _restoringState = null;
             state.Actions = oldActions;
         }
     }
@@ -1291,20 +1723,23 @@ internal class Entity {
             }
         }
 
-        transform.localScale = localScale;
+        transform.localScale = _clientScale = localScale;
     }
 
     /// <summary>
     /// Updates the animation of the client entity.
     /// </summary>
     /// <param name="animationId">The ID of the animation.</param>
-    /// <param name="wrapMode">The wrap mode of the animation clip.</param>
+    /// <param name="wrapModeAndFlags">The wrap mode of the animation clip, with flags for how it plays.</param>
+    /// <param name="frame">The frame that the animation started or stopped on.</param>
     /// <param name="alreadyInSceneUpdate">Whether this update is when entering a new scene.</param>
     public void UpdateAnimation(
         byte animationId, 
-        tk2dSpriteAnimationClip.WrapMode wrapMode, 
+        byte wrapModeAndFlags,
+        byte frame,
         bool alreadyInSceneUpdate
     ) {
+        var wrapMode = (tk2dSpriteAnimationClip.WrapMode) (wrapModeAndFlags & AnimationWrapModeMask);
         if (_animator.Client == null) {
             Logger.Warn($"Entity '{Object.Client.name}' received animation while client animator does not exist");
             return;
@@ -1321,10 +1756,33 @@ internal class Entity {
         // through the hook
         _allowClientAnimation = true;
 
+        var clip = _animator.Client.GetClipByName(clipName);
+        var lastFrame = clip != null && clip.frames != null ? System.Math.Max(clip.frames.Length - 1, 0) : 0;
+
+        if ((wrapModeAndFlags & AnimationFrozenFlag) != 0) {
+            // The game stopped the animation on this frame
+            _animator.Client.PlayFromFrame(clipName, System.Math.Min(frame, lastFrame));
+            _animator.Client.Stop();
+            return;
+        }
+
         if (alreadyInSceneUpdate) {
             // Since this is an animation update from an entity that was already present in a scene,
             // we need to determine where to start playing this specific animation
             LateUpdateAnimation(_animator.Client, clipName, wrapMode);
+
+            // Clips with another wrap mode simply play
+            if (_allowClientAnimation) {
+                _animator.Client.Play(clipName);
+            }
+
+            return;
+        }
+
+        if ((wrapModeAndFlags & AnimationRestartFlag) != 0) {
+            // Start again, and from the same frame, also if the clip was already playing
+            _animator.Client.PlayFromFrame(clipName, System.Math.Min(frame, lastFrame));
+            return;
         }
 
         // Otherwise, default to just playing the clip
@@ -1391,8 +1849,15 @@ internal class Entity {
     /// <param name="alreadyInSceneUpdate">Whether this data is from an already in scene update.</param>
     public void UpdateData(List<EntityNetworkData> entityNetworkData, bool alreadyInSceneUpdate) {
         foreach (var data in entityNetworkData) {
-            if (data.Type == EntityComponentType.Fsm) {
+            // An action from before we entered the room: only its sound, if that is still playing, or what it changed
+            // that is still to be seen
+            var age = data.Type == EntityComponentType.RecentFsm && data.Packet.Length >= 4
+                ? data.Packet.ReadUShort() / 1000f
+                : -1f;
+
+            if (data.Type == EntityComponentType.Fsm || age >= 0f) {
                 PlayMakerFSM fsm;
+                byte fsmIndex = 0;
                 byte stateIndex;
                 byte actionIndex;
 
@@ -1402,7 +1867,7 @@ internal class Entity {
                         continue;
                     }
 
-                    var fsmIndex = data.Packet.ReadByte();
+                    fsmIndex = data.Packet.ReadByte();
                     fsm = _fsms.Client[fsmIndex];
 
                     stateIndex = data.Packet.ReadByte();
@@ -1423,6 +1888,14 @@ internal class Entity {
                 var action = state.Actions[actionIndex];
                 
                 Logger.Info($"Received entity network data for FSM: {fsm.Fsm.Name}, {state.Name}, {actionIndex} ({action.GetType()})");
+
+                if (age >= 0f && !EntityFsmActions.IsSoundStillPlaying(action, age) &&
+                    !EntityFsmActions.IsStillShown(
+                        action,
+                        fsmIndex < _fsmSnapshots.Count && _fsmSnapshots[fsmIndex].CurrentState == state.Name
+                    )) {
+                    continue;
+                }
 
                 EntityFsmActions.ApplyNetworkDataFromAction(data, action);
 
@@ -1549,10 +2022,18 @@ internal class Entity {
     /// Destroys the entity.
     /// </summary>
     public void Destroy() {
-        MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdate;
-        On.tk2dSpriteAnimator.Play_tk2dSpriteAnimationClip_float_float -= OnAnimationPlayed;
-        On.ObjectPool.Recycle_GameObject -= ObjectPoolOnRecycleGameObject;
-        ActivateGameObject.DoActivateGameObject -= OnDoActivateGameObject;
+        MonoBehaviourUtil.Instance.OnLateUpdateEvent -= OnUpdate;
+        if ((object) _animator.Host != null && AnimatorEntities.TryGetValue(_animator.Host, out var entity) && entity == this) {
+            AnimatorEntities.Remove(_animator.Host);
+        }
+
+        if ((object) _animator.Client != null && AnimatorEntities.TryGetValue(_animator.Client, out entity) && entity == this) {
+            AnimatorEntities.Remove(_animator.Client);
+        }
+
+        ClientObjects.Remove(Object.Client);
+        StopWatchingActivation();
+        MissedEvents.Remove(this);
 
         StopActionsInState();
 

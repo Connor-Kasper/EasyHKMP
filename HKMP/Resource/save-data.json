@@ -706,25 +706,25 @@
         "quirrelEggTemple": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Int32"
         },
         "quirrelSlugShrine": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Int32"
         },
         "quirrelRuins": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Int32"
         },
         "quirrelMines": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Int32"
         },
         "quirrelLeftStation": {
@@ -856,7 +856,7 @@
         "cornifer": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Int32"
         },
         "metCornifer": {
@@ -1060,13 +1060,13 @@
         "brettaPosition": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Int32"
         },
         "brettaState": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Int32"
         },
         "brettaSeenBench": {
@@ -1252,7 +1252,7 @@
         "zote": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Int32"
         },
         "zoteRescuedBuzzer": {
@@ -1270,7 +1270,7 @@
         "zoteDeathPos": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Int32"
         },
         "zoteSpokenCity": {
@@ -1366,7 +1366,7 @@
         "miner": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Int32"
         },
         "minerEarly": {
@@ -1378,13 +1378,13 @@
         "hornetGreenpath": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Int32"
         },
         "hornetFung": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Int32"
         },
         "hornet_f19": {
@@ -1552,7 +1552,7 @@
         "bankerTheft": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Int32"
         },
         "bankerSpaMet": {
@@ -2027,7 +2027,7 @@
         "mossCultist": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Int32"
         },
         "maskmakerMet": {
@@ -2249,7 +2249,7 @@
         "menderState": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Int32"
         },
         "menderSignBroken": {
@@ -8741,19 +8741,19 @@
         "troupeInTown": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Boolean"
         },
         "divineInTown": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Boolean"
         },
         "grimmChildLevel": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Int32"
         },
         "elderbugConvoGrimm": {
@@ -9509,7 +9509,7 @@
         "godseekerWaterwaysSeenState": {
             "Sync": true,
             "SyncType": "Server",
-            "IgnoreSceneHost": false,
+            "IgnoreSceneHost": true,
             "VarType": "System.Int32"
         },
         "godseekerWaterwaysSpoken1": {

@@ -528,6 +528,11 @@ internal class UiManager : IUiManager {
             ),
             c => {
                 Action<MenuSelectable> returnAction = _ => {
+                    // This is the only back button, also for the other pages of the panel
+                    if (_connectInterface.GoBack()) {
+                        return;
+                    }
+
                     UM.StartCoroutine(UM.HideCurrentMenu());
                     UM.UIGoToMainMenu();
                     

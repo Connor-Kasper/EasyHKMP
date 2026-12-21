@@ -56,6 +56,11 @@ internal class SharedItems {
     /// </summary>
     private bool _isEssenceOn;
 
+    /// <summary>
+    /// The kinds of items that are shared, see <see cref="SharedItemTable.Kinds"/>. Empty if the rule Shared Items is off.
+    /// </summary>
+    private HashSet<string> _kinds = [];
+
     private SharedItemLog Log => _getSaveData.Invoke().SharedItems;
 
     private static SaveDataMapping Mapping => SaveDataMapping.Instance;
@@ -75,10 +80,11 @@ internal class SharedItems {
     /// <summary>
     /// Read the log of the world when the server starts.
     /// </summary>
-    /// <param name="areItemsOn">Whether the rule Shared Items is on.</param>
+    /// <param name="kinds">The kinds of items that are shared, none if the rule Shared Items is off.</param>
     /// <param name="isEssenceOn">Whether the rule Shared Essence is on.</param>
-    public void Start(bool areItemsOn, bool isEssenceOn) {
-        _areItemsOn = areItemsOn;
+    public void Start(HashSet<string> kinds, bool isEssenceOn) {
+        _kinds = kinds;
+        _areItemsOn = kinds.Count > 0;
         _isEssenceOn = isEssenceOn;
         _connections.Clear();
         _entries.Clear();
@@ -93,9 +99,10 @@ internal class SharedItems {
     /// <summary>
     /// Turn the rules on or off. Turning them off changes nothing that players already have.
     /// </summary>
-    public void SetOn(bool areItemsOn, bool isEssenceOn) {
-        var isTurnedOn = areItemsOn && !_areItemsOn || isEssenceOn && !_isEssenceOn;
-        _areItemsOn = areItemsOn;
+    public void SetOn(HashSet<string> kinds, bool isEssenceOn) {
+        var isTurnedOn = !kinds.IsSubsetOf(_kinds) || isEssenceOn && !_isEssenceOn;
+        _kinds = kinds;
+        _areItemsOn = kinds.Count > 0;
         _isEssenceOn = isEssenceOn;
 
         if (isTurnedOn) {
@@ -110,44 +117,98 @@ internal class SharedItems {
     /// <summary>
     /// Whether something that is counted is shared.
     /// </summary>
-    private bool IsCounterOn(string counter) => counter == SharedItemTable.Essence ? _isEssenceOn : _areItemsOn;
+    private bool IsCounterOn(string counter) => counter == SharedItemTable.Essence ? _isEssenceOn : IsKindOn(counter);
 
     /// <summary>
-    /// Whether what is in an object is shared.
+    /// Whether the kind of something is shared.
     /// </summary>
-    private bool IsObjectOn(ushort index) =>
-        Mapping.PersistentBoolIndices.TryGetValue(index, out var item) && SharedItemTable.IsEssenceObject(item.Id)
-            ? _isEssenceOn
-            : _areItemsOn;
+    private bool IsKindOn(string name) => SharedItemTable.GetKind(name) is { } kind ? _kinds.Contains(kind) : _areItemsOn;
 
     /// <summary>
-    /// Give everyone the things that any player has and that do not count up, and remember which objects are already taken.
+    /// Whether what an entry gives is shared now.
+    /// </summary>
+    private bool IsEntryOn(SharedItemEntry entry) => entry.Items.ContainsKey(SharedItemTable.Essence)
+        ? _isEssenceOn
+        : SharedItemTable.GetKind(entry.Items.Keys) is { } kind ? _kinds.Contains(kind) : _areItemsOn;
+
+    /// <summary>
+    /// Whether what is in an object is shared. If that is not known, only if every kind of item is.
+    /// </summary>
+    private bool IsObjectOn(ushort index) {
+        if (Mapping.PersistentBoolIndices.TryGetValue(index, out var item) && SharedItemTable.IsEssenceObject(item.Id)) {
+            return _isEssenceOn;
+        }
+
+        if (GetObjectCounter(index) is { } counter) {
+            return IsKindOn(counter);
+        }
+
+        return _entries.TryGetValue(GetObjectSource(index), out var entry)
+            ? IsEntryOn(entry)
+            : _areItemsOn && _kinds.Count == SharedItemTable.Kinds.Count;
+    }
+
+    /// <summary>
+    /// Give everyone the things that any player has, and remember which objects are already taken.
     /// </summary>
     private void MergeWorld() {
+        // Players who did not take the Essence of a boss yet can still do that
+        if (_areItemsOn) {
+            MergeItems();
+        }
+
         _takenBefore.Clear();
         _takenBefore.UnionWith(GetTakenObjects().Where(index => !_entries.ContainsKey(GetObjectSource(index))));
+    }
 
-        // Players who did not take the Essence of a boss yet can still do that
-        if (!_areItemsOn) {
-            return;
-        }
-
+    /// <summary>
+    /// Give everyone what any player found before the rule Shared Items was on, also masks and vessels.
+    /// </summary>
+    private void MergeItems() {
         var saves = _getSaveData.Invoke().PlayerSaveData;
 
-        // Players who joined for the first time while the rule was off do get these now. Counted things stay with who has them
-        foreach (var skipped in Log.Skipped.Values) {
-            skipped.RemoveWhere(id =>
-                Log.Entries.Find(entry => entry.Id == id)?.Items.Keys.Any(SharedItemTable.Counters.Contains) != true
-            );
+        // Players who joined for the first time while the rule was off do get these now, unless they found them themselves
+        foreach (var skipped in Log.Skipped) {
+            saves.TryGetValue(skipped.Key, out var save);
+            foreach (var entry in Log.Entries.Where(entry => skipped.Value.Contains(entry.Id))) {
+                if (!IsEntryOn(entry)) {
+                    continue;
+                }
+
+                skipped.Value.Remove(entry.Id);
+                if (save != null && HasEntry(save, entry)) {
+                    SharedItemLog.Get(Log.Received, skipped.Key).Add(entry.Id);
+                }
+            }
         }
 
-        foreach (var name in SharedItemTable.OneTime.Concat(SharedItemTable.Marks.Keys)) {
+        foreach (var name in SharedItemTable.OneTime.Where(IsKindOn)) {
             if (saves.Values.Any(save => HasValue(save, name, 1))) {
                 AddEntry(name, "", new Dictionary<string, int> { [name] = 1 });
             }
         }
 
-        foreach (var pair in SharedItemTable.Levels) {
+        // What was bought or given, with what it was, such as a mask shard from Sly
+        foreach (var mark in SharedItemTable.Marks.Where(mark => IsKindOn(mark.Value))) {
+            if (saves.Values.Any(save => HasValue(save, mark.Key, 1))) {
+                AddEntry(mark.Key, "", new Dictionary<string, int> { [mark.Key] = 1, [mark.Value] = 1 });
+            }
+        }
+
+        // Mask shards and vessel fragments that were picked up. Who took one already has it
+        foreach (var index in GetTakenObjects()) {
+            var source = GetObjectSource(index);
+            if (_entries.ContainsKey(source) || GetObjectCounter(index) is not { } counter || !IsKindOn(counter)) {
+                continue;
+            }
+
+            var entry = AddEntry(source, "", new Dictionary<string, int> { [counter] = 1 });
+            foreach (var save in saves.Where(save => save.Value.TryGetValue(index, out var value) && IsTrue(value))) {
+                SharedItemLog.Get(Log.Received, save.Key).Add(entry.Id);
+            }
+        }
+
+        foreach (var pair in SharedItemTable.Levels.Where(pair => IsKindOn(pair.Key))) {
             var highest = saves.Values.Where(save => IsReal(save, pair.Key)).Select(save => GetNumber(save, pair.Key)).Concat([0]).Max();
             for (var level = pair.Value; level <= highest; level++) {
                 AddEntry(GetLevelSource(pair.Key, level), "", new Dictionary<string, int> { [pair.Key] = level });
@@ -171,6 +232,23 @@ internal class SharedItems {
         Mapping.PersistentBoolIndices.TryGetValue(index, out var item) && SharedItemTable.IsItem(item.Id) &&
         Mapping.PersistentBoolVarProperties.TryGetValue(item, out var props) &&
         props.SyncType == SaveDataMapping.SyncType.Player;
+
+    /// <summary>
+    /// Get what an object with an item holds if that is known from the object itself: a mask shard or a vessel fragment.
+    /// </summary>
+    private static string GetObjectCounter(ushort index) =>
+        !IsItemObject(index) || !Mapping.PersistentBoolIndices.TryGetValue(index, out var item) ? null :
+        item.Id.StartsWith("Heart Piece") ? SharedItemTable.HeartPieces :
+        item.Id.StartsWith("Vessel Fragment") ? SharedItemTable.VesselFragments : null;
+
+    /// <summary>
+    /// Whether a player already has what an entry gives, because they took the same object or have the same thing.
+    /// </summary>
+    private static bool HasEntry(Dictionary<ushort, byte[]> save, SharedItemEntry entry) {
+        var index = GetSourceIndex(entry.Source);
+        return index >= 0 && IsItemObject((ushort) index) && save.TryGetValue((ushort) index, out var value) && IsTrue(value) ||
+               entry.Items.Any(item => !SharedItemTable.Counters.Contains(item.Key) && HasValue(save, item.Key, item.Value));
+    }
 
     private static string GetObjectSource(ushort index) =>
         Mapping.PersistentBoolIndices.TryGetValue(index, out var item) ? $"{item.Id}|{item.SceneName}" : "";
@@ -260,7 +338,7 @@ internal class SharedItems {
         }
 
         foreach (var entry in Log.Entries) {
-            if (!Log.IsMissing(player.AuthKey, entry.Id) || !connection.Sent.Add(entry.Id)) {
+            if (!Log.IsMissing(player.AuthKey, entry.Id) || !IsEntryOn(entry) || !connection.Sent.Add(entry.Id)) {
                 continue;
             }
 
@@ -350,7 +428,7 @@ internal class SharedItems {
         Log.Skipped.Remove(authKey);
 
         var skipped = Log.Entries
-            .Where(entry => !(entry.Items.ContainsKey(SharedItemTable.Essence) ? _isEssenceOn : _areItemsOn))
+            .Where(entry => !IsEntryOn(entry))
             .Select(entry => entry.Id)
             .ToList();
         if (skipped.Count > 0) {
@@ -404,7 +482,7 @@ internal class SharedItems {
             return;
         }
 
-        if (!_areItemsOn || !Mapping.PlayerDataIndices.TryGetValue(index, out var name)) {
+        if (!Mapping.PlayerDataIndices.TryGetValue(index, out var name) || !IsKindOn(name)) {
             return;
         }
 
@@ -446,7 +524,16 @@ internal class SharedItems {
         if (roomEvent.Key is < 0 or > ushort.MaxValue || values.Length != 2 ||
             values[0] is not (>= 0 and <= ushort.MaxValue) || values[1] is not (>= 1 and <= SharedItemTable.MaxBossEssence) ||
             !Mapping.PlayerDataIndices.TryGetValue((ushort) values[0], out var counter) ||
-            !SharedItemTable.Counters.Contains(counter) || !IsCounterOn(counter)) {
+            !SharedItemTable.Counters.Contains(counter)) {
+            return;
+        }
+
+        if (!IsCounterOn(counter)) {
+            // Someone who takes the same thing themselves while it is not shared already has it when it is again
+            if (_entries.TryGetValue(GetObjectSource((ushort) roomEvent.Key), out var known)) {
+                SharedItemLog.Get(Log.Received, player.AuthKey).Add(known.Id);
+            }
+
             return;
         }
 

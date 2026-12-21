@@ -1,3 +1,4 @@
+using Hkmp.Game.Client.Skin;
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using Modding;
@@ -37,6 +38,7 @@ internal class FocusBurst : DamageAnimationEffect {
             playerObject.transform
         );
         burstAnimation.SetActive(true);
+        SpellLook.Dress(burstAnimation, playerObject);
 
         // Destroy after some time
         Object.Destroy(burstAnimation, 2.0f);
@@ -75,6 +77,7 @@ internal class FocusBurst : DamageAnimationEffect {
         );
         cloud.SetActive(true);
         RemoteNail.Mark(cloud, playerObject);
+        RemoteNail.PreventBounce(cloud);
         cloud.layer = 17;
 
         // Destroy the FSM so it doesn't use local player variables

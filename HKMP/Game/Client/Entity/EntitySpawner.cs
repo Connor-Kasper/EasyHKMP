@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using Modding;
@@ -14,17 +15,11 @@ namespace Hkmp.Game.Client.Entity;
 /// </summary>
 internal static class EntitySpawner {
     /// <summary>
-    /// Prefab for the Vengefly that can be summoned from a jar in The Collector boss fight.
+    /// The enemies that can come out of a jar in The Collector boss fight, with their health. In Godhome these are
+    /// other enemies than in the Tower of Love (Primal Aspids, Armoured Squits and Sharp Baldurs in the Attuned and
+    /// harder fights), so they are taken from the FSM of the Collector itself.
     /// </summary>
-    private static GameObject _collectorVengeflyPrefab;
-    /// <summary>
-    /// Prefab for the Aspid Hunter that can be summoned from a jar in The Collector boss fight.
-    /// </summary>
-    private static GameObject _collectorAspidPrefab;
-    /// <summary>
-    /// Prefab for the Baldur that can be summoned from a jar in The Collector boss fight.
-    /// </summary>
-    private static GameObject _collectorBaldurPrefab;
+    private static readonly List<(GameObject prefab, int health)> CollectorJarContents = new();
 
     /// <summary>
     /// Spawn the game object for an entity with the given type that is spawned from the other given type.
@@ -95,7 +90,7 @@ internal static class EntitySpawner {
             return SpawnCollectorJarContents(clientObject, spawnedType);
         }
 
-        if (spawningType == EntityType.DungDefender) {
+        if (spawningType is EntityType.DungDefender or EntityType.WhiteDefender) {
             return SpawnDungBallObject(clientFsms[0], spawnedType);
         }
 
@@ -181,7 +176,50 @@ internal static class EntitySpawner {
             return SpawnWingedNoskGlobDropper(clientFsms[0]);
         }
         
+        var spawned = SpawnFromAnyAction(spawnedType, clientFsms);
+        if (spawned != null) {
+            return spawned;
+        }
+
         Logger.Warn($"No implementation for spawning entity game object: {spawningType}, {spawnedType}");
+
+        return null;
+    }
+
+    /// <summary>
+    /// Spawn the game object with an action of the FSMs of the spawning entity that makes an object of the spawned type.
+    /// This is for entities that have no implementation above, such as other versions of a boss or objects that spawn
+    /// enemies for a boss, which otherwise never appeared for the players who do not simulate the room.
+    /// </summary>
+    /// <param name="spawnedType">The type of the spawned entity.</param>
+    /// <param name="clientFsms">The list of client FSMs from the spawning entity.</param>
+    /// <returns>The game object for the spawned entity, or null if no action makes it.</returns>
+    private static GameObject SpawnFromAnyAction(EntityType spawnedType, List<PlayMakerFSM> clientFsms) {
+        foreach (var fsm in clientFsms) {
+            foreach (var state in fsm.FsmStates) {
+                foreach (var action in state.Actions) {
+                    var prefab = action switch {
+                        CreateObject create => create.gameObject.Value,
+                        SpawnObjectFromGlobalPool spawn => spawn.gameObject.Value,
+                        FlingObjectsFromGlobalPool fling => fling.gameObject.Value,
+                        FlingObjectsFromGlobalPoolTime fling => fling.gameObject.Value,
+                        _ => null
+                    };
+                    if (prefab == null || !EntityRegistry.TryGetEntry(prefab, out var entry) || entry.Type != spawnedType) {
+                        continue;
+                    }
+
+                    Logger.Info($"Spawning entity game object with action: {fsm.Fsm.Name}, {state.Name}, {action.GetType().Name}");
+
+                    return action switch {
+                        CreateObject create => SpawnFromCreateObject(create),
+                        SpawnObjectFromGlobalPool spawn => SpawnFromGlobalPool(spawn, prefab),
+                        FlingObjectsFromGlobalPool fling => SpawnFromFlingGlobalPool(fling, prefab),
+                        _ => SpawnFromFlingGlobalPoolTime((FlingObjectsFromGlobalPoolTime) action, prefab)
+                    };
+                }
+            }
+        }
 
         return null;
     }
@@ -428,13 +466,14 @@ internal static class EntitySpawner {
     }
     
     private static GameObject SpawnCollectorJarObject(PlayMakerFSM fsm) {
-        var setContents = fsm.GetFirstAction<SetSpawnJarContents>("Buzzer");
-        _collectorVengeflyPrefab = setContents.enemyPrefab.Value;
-        setContents = fsm.GetFirstAction<SetSpawnJarContents>("Spitter");
-        _collectorAspidPrefab = setContents.enemyPrefab.Value;
-        setContents = fsm.GetFirstAction<SetSpawnJarContents>("Roller");
-        _collectorBaldurPrefab = setContents.enemyPrefab.Value;
-        
+        CollectorJarContents.Clear();
+        foreach (var state in new[] { "Buzzer", "Spitter", "Roller" }) {
+            var setContents = fsm.GetFirstAction<SetSpawnJarContents>(state);
+            if (setContents?.enemyPrefab.Value != null) {
+                CollectorJarContents.Add((setContents.enemyPrefab.Value, setContents.enemyHealth.Value));
+            }
+        }
+
         var spawnAction = fsm.GetFirstAction<SpawnObjectFromGlobalPool>("Spawn");
         var gameObject = spawnAction.gameObject.Value;
 
@@ -448,27 +487,17 @@ internal static class EntitySpawner {
             return null;
         }
 
-        GameObject gameObject;
-        int health;
-        var position = spawnJarControl.transform.position;
-        
-        switch (spawnedType) {
-            case EntityType.Vengefly:
-                gameObject = _collectorVengeflyPrefab.Spawn(position);
-                health = 8;
-                break;
-            case EntityType.AspidHunter:
-                gameObject = _collectorAspidPrefab.Spawn(position);
-                health = 15;
-                break;
-            case EntityType.Baldur:
-                gameObject = _collectorBaldurPrefab.Spawn(position);
-                health = 15;
-                break;
-            default:
-                Logger.Error($"Could not spawn object from collector jar: {spawnedType}");
-                return null;
+        // The prefab whose registry entry has the spawned type
+        var contents = CollectorJarContents.FirstOrDefault(
+            c => EntityRegistry.TryGetEntry(c.prefab, out var entry) && entry.Type == spawnedType
+        );
+        if (contents.prefab == null) {
+            Logger.Error($"Could not spawn object from collector jar: {spawnedType}");
+            return null;
         }
+
+        var gameObject = contents.prefab.Spawn(spawnJarControl.transform.position);
+        var health = contents.health;
 
         var healthManager = gameObject.GetComponent<HealthManager>();
         if (healthManager != null) {
