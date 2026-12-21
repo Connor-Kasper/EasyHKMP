@@ -69,6 +69,12 @@ internal static class EntityFsmActions {
     private static readonly List<ActionInState> ActionsInState = new();
     
     /// <summary>
+    /// The objects that a <see cref="FlingObjectsFromGlobalPoolTime"/> of a host entity flung in this update and that
+    /// are not entities themselves. They are sent as they are, so that the others see the same number of them.
+    /// </summary>
+    private static readonly List<GameObject> FlungObjects = new();
+    
+    /// <summary>
     /// Static constructor that initializes the set and dictionaries by checking all methods in the class.
     /// </summary>
     /// <exception cref="Exception"></exception>
@@ -103,6 +109,16 @@ internal static class EntityFsmActions {
         IL.HutongGames.PlayMaker.Actions.FlingObjectsFromGlobalPool.OnEnter += FlingObjectsFromGlobalPoolOnEnter;
         IL.HutongGames.PlayMaker.Actions.FlingObjectsFromGlobalPoolVel.OnEnter += FlingObjectsFromGlobalPoolVelOnEnter;
         IL.HutongGames.PlayMaker.Actions.FlingObjectsFromGlobalPoolTime.OnUpdate += FlingObjectsFromGlobalPoolTimeOnUpdate;
+        // After an update that flung objects, send them like an action that is entered (see the get method below)
+        On.HutongGames.PlayMaker.Actions.FlingObjectsFromGlobalPoolTime.OnUpdate += (orig, self) => {
+            FlungObjects.Clear();
+            orig(self);
+            if (FlungObjects.Count > 0) {
+                FsmActionHooks.InvokeHook(self);
+            }
+
+            FlungObjects.Clear();
+        };
         IL.HutongGames.PlayMaker.Actions.GetRandomChild.DoGetRandomChild += GetRandomChildOnDoGetRandomChild;
         
         // Register IL hooks for the OnEnter method of certain classes. These OnEnter methods do not
@@ -417,11 +433,13 @@ internal static class EntityFsmActions {
 
             // Emit a delegate that pops the spawned object off the stack and pushes it onto it again
             c.EmitDelegate<Func<GameObject, FlingObjectsFromGlobalPoolTime, GameObject>>((gameObject, action) => {
-                EntitySpawnEvent?.Invoke(new EntitySpawnDetails {
+                if (EntitySpawnEvent?.Invoke(new EntitySpawnDetails {
                     Type = EntitySpawnType.FsmAction,
                     Action = action,
                     GameObject = gameObject
-                });
+                }) != true) {
+                    FlungObjects.Add(gameObject);
+                }
                 
                 return gameObject;
             });
@@ -944,7 +962,7 @@ internal static class EntityFsmActions {
 
     private static bool GetNetworkDataFromAction(EntityNetworkData data, SetScale action) {
         var gameObject = action.Fsm.GetOwnerDefaultTarget(action.gameObject);
-        if (gameObject == action.Fsm.GameObject) {
+        if (!gameObject || gameObject == action.Fsm.GameObject) {
             return false;
         }
 
@@ -3153,66 +3171,51 @@ internal static class EntityFsmActions {
     
     #region FlingObjectsFromGlobalPoolTime
     
+    /// <summary>
+    /// Objects that are flung one after the other while the state lasts (the shadow darts of Pure Vessel, the vomit of
+    /// Nosk). The others used to fling them with a timer of their own between the moments that the action and the next
+    /// state arrived, so they saw one dart more or less, at other angles. Now every update of the scene host that
+    /// flung something sends those objects with their place and speed, and nothing is sent on entering the state.
+    /// </summary>
     private static bool GetNetworkDataFromAction(EntityNetworkData data, FlingObjectsFromGlobalPoolTime action) {
+        if (FlungObjects.Count == 0) {
+            return false;
+        }
+
+        var count = Mathf.Min(FlungObjects.Count, byte.MaxValue);
+        data.Packet.Write((byte) count);
+        for (var i = 0; i < count; i++) {
+            var gameObject = FlungObjects[i];
+            var position = gameObject.transform.position;
+            var rigidBody = gameObject.GetComponent<Rigidbody2D>();
+            var velocity = rigidBody == null ? Vector2.zero : rigidBody.velocity;
+
+            data.Packet.Write(position.x);
+            data.Packet.Write(position.y);
+            data.Packet.Write(position.z);
+            data.Packet.Write(velocity.x);
+            data.Packet.Write(velocity.y);
+        }
+
         return true;
     }
 
     private static void ApplyNetworkDataFromAction(EntityNetworkData data, FlingObjectsFromGlobalPoolTime action) {
-        var coroutine = MonoBehaviourUtil.Instance.StartCoroutine(Behaviour());
-        
-        new ActionInState {
-            Fsm = action.Fsm,
-            StateName = action.State.Name,
-            Coroutine = coroutine
-        }.Register();
+        var count = data.Packet.ReadByte();
+        for (var i = 0; i < count; i++) {
+            var position = new Vector3(data.Packet.ReadFloat(), data.Packet.ReadFloat(), data.Packet.ReadFloat());
+            var velocity = new Vector2(data.Packet.ReadFloat(), data.Packet.ReadFloat());
 
-        IEnumerator Behaviour() {
-            while (true) {
-                yield return new WaitForSeconds(action.frequency.Value);
+            if (action.gameObject.Value == null) {
+                continue;
+            }
 
-                if (action.gameObject.Value == null) {
-                    break;
-                }
+            var gameObject = action.gameObject.Value.Spawn(position, Quaternion.Euler(Vector3.zero));
+            gameObject.transform.position = position;
 
-                var position = Vector3.zero;
-
-                var spawnPoint = action.spawnPoint.Value;
-                if (spawnPoint != null) {
-                    position = spawnPoint.transform.position;
-                    if (!action.position.IsNone) {
-                        position += action.position.Value;
-                    }
-                } else if (!action.position.IsNone) {
-                    position = action.position.Value;
-                }
-
-                var numSpawns = Random.Range(action.spawnMin.Value, action.spawnMax.Value + 1);
-                for (var i = 0; i < numSpawns; i++) {
-                    var gameObject = action.gameObject.Value.Spawn(position, Quaternion.Euler(Vector3.zero));
-
-                    if (action.originVariationX != null) {
-                        position.x += Random.Range(-action.originVariationX.Value, action.originVariationX.Value);
-                    }
-
-                    if (action.originVariationY != null) {
-                        position.y += Random.Range(-action.originVariationY.Value, action.originVariationY.Value);
-                    }
-
-                    gameObject.transform.position = position;
-
-                    var rigidBody = gameObject.GetComponent<Rigidbody2D>();
-                    if (rigidBody == null) {
-                        continue;
-                    }
-
-                    var speed = Random.Range(action.speedMin.Value, action.speedMax.Value);
-                    var angle = Random.Range(action.angleMin.Value, action.angleMax.Value);
-
-                    var x = speed * Mathf.Cos(angle * ((float) System.Math.PI / 180f));
-                    var y = speed * Mathf.Sin(angle * ((float) System.Math.PI / 180f));
-
-                    rigidBody.velocity = new Vector2(x, y);
-                }
+            var rigidBody = gameObject.GetComponent<Rigidbody2D>();
+            if (rigidBody != null) {
+                rigidBody.velocity = velocity;
             }
         }
     }

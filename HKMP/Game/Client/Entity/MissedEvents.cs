@@ -23,6 +23,13 @@ internal static class MissedEvents {
     private static bool _isHooked;
 
     /// <summary>
+    /// Whether the events that are sent now come from the mod, which runs the first states of the FSMs of a copy, and
+    /// not from the game. The copy of the corpse of Dung Defender sends "DUNG DEFENDER DEFEAT" to the whole room this
+    /// way. Noted, it was given to the trail of dirt of the boss later, which then turned itself off for the whole fight.
+    /// </summary>
+    public static bool IsIgnoring;
+
+    /// <summary>
     /// Start noting the events that the given entity misses.
     /// </summary>
     public static void Add(Entity entity) {
@@ -121,7 +128,7 @@ internal static class MissedEvents {
         string fsmName,
         FsmEvent fsmEvent
     ) {
-        if (Waiting.Count > 0 && go && Waiting.TryGetValue(go, out var entity)) {
+        if (Waiting.Count > 0 && !IsIgnoring && go && Waiting.TryGetValue(go, out var entity)) {
             entity.NoteMissedEvent(fsmEvent, fsmName);
         }
 
@@ -137,7 +144,7 @@ internal static class MissedEvents {
         FsmEvent fsmEvent,
         FsmEventData eventData
     ) {
-        if (Waiting.Count > 0 && !self.Active && self.GameObject && Waiting.TryGetValue(self.GameObject, out var entity)) {
+        if (Waiting.Count > 0 && !IsIgnoring && !self.Active && self.GameObject && Waiting.TryGetValue(self.GameObject, out var entity)) {
             entity.NoteMissedEvent(fsmEvent, self.Name);
         }
 
@@ -148,7 +155,7 @@ internal static class MissedEvents {
     /// Note the event for the waiting entities whose objects match.
     /// </summary>
     private static void NoteForAll(FsmEvent fsmEvent, System.Func<GameObject, bool> matches) {
-        if (Waiting.Count == 0 || FsmEvent.IsNullOrEmpty(fsmEvent)) {
+        if (Waiting.Count == 0 || IsIgnoring || FsmEvent.IsNullOrEmpty(fsmEvent)) {
             return;
         }
 

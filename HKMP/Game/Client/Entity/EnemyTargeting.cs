@@ -3,8 +3,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using Hkmp.Animation;
 using HutongGames.PlayMaker;
 using UnityEngine;
+using Logger = Hkmp.Logging.Logger;
 using PlayMakerFsm = HutongGames.PlayMaker.Fsm;
 using ReflectionHelper = Modding.ReflectionHelper;
 
@@ -28,6 +30,11 @@ internal class EnemyTargeting {
     /// The layer for terrain.
     /// </summary>
     private const int TerrainMask = 1 << 8;
+
+    /// <summary>
+    /// About the size of the body of the knight, for players without a collider. The depth does not matter in 2D.
+    /// </summary>
+    private static readonly Vector3 KnightSize = new(0.5f, 1.3f, float.MaxValue);
 
     /// <summary>
     /// The starts of the names of actions that do something with a game object, rather than only looking at where it is.
@@ -62,6 +69,18 @@ internal class EnemyTargeting {
     /// </summary>
     private readonly Dictionary<LineOfSightDetector, bool> _isOwnBoss = new();
 
+    /// <summary>
+    /// The alert ranges that only notice a player because we told them that another player is in them. The game itself
+    /// only changes whether a range noticed the player when something enters or leaves it, so we must never tell it that
+    /// nobody is there unless we were the ones who said somebody was.
+    /// </summary>
+    private readonly HashSet<AlertRange> _forcedRanges = [];
+
+    /// <summary>
+    /// The alert ranges of the enemies that we simulate, which we check for other players.
+    /// </summary>
+    private readonly HashSet<AlertRange> _checkedRanges = [];
+
     private float _nextCheckTime;
 
     public EnemyTargeting(Func<IEnumerable<GameObject>> getOtherPlayers) {
@@ -70,10 +89,14 @@ internal class EnemyTargeting {
 
     public void RegisterHooks() {
         On.LineOfSightDetector.Update += OnLineOfSightUpdate;
+        On.AlertRange.OnTriggerEnter2D += OnAlertRangeEnter;
+        On.AlertRange.OnTriggerExit2D += OnAlertRangeExit;
     }
 
     public void DeregisterHooks() {
         On.LineOfSightDetector.Update -= OnLineOfSightUpdate;
+        On.AlertRange.OnTriggerEnter2D -= OnAlertRangeEnter;
+        On.AlertRange.OnTriggerExit2D -= OnAlertRangeExit;
 
         Clear();
     }
@@ -82,6 +105,14 @@ internal class EnemyTargeting {
     /// Forget everything about the room.
     /// </summary>
     public void Clear() {
+        foreach (var range in _forcedRanges) {
+            if (range) {
+                SetInRange(range, false);
+            }
+        }
+
+        _forcedRanges.Clear();
+        _checkedRanges.Clear();
         _targets.Clear();
         _isOwnBoss.Clear();
         _otherPlayers.Clear();
@@ -112,6 +143,10 @@ internal class EnemyTargeting {
         foreach (var entity in entities) {
             var enemy = entity.Object.Host;
             if (!enemy) {
+                if (_targets.TryGetValue(entity, out var gone)) {
+                    Release(gone.AlertRanges);
+                }
+
                 continue;
             }
 
@@ -121,21 +156,113 @@ internal class EnemyTargeting {
             }
 
             if (!_targets.TryGetValue(entity, out var target)) {
-                _targets[entity] = target = new EntityTarget(enemy);
+                _targets[entity] = target = new EntityTarget(enemy, hero);
             }
 
             target.Update(GetTarget(enemy, target.Player, hero), hero);
 
-            // Enemies also notice other players that come close
+            // Enemies also notice other players that come close, while what the game noticed of our own player stays as it is
+            target.FindMovedRanges();
             foreach (var alertRange in target.AlertRanges) {
-                if (alertRange) {
-                    ReflectionHelper.SetField(
-                        alertRange,
-                        "isHeroInRange",
-                        IsInRange(alertRange, hero) || _otherPlayers.Any(player => IsInRange(alertRange, player))
-                    );
+                if (!alertRange) {
+                    continue;
+                }
+
+                _checkedRanges.Add(alertRange);
+                if (_otherPlayers.Any(player => IsInRange(alertRange, player))) {
+                    if (!alertRange.IsHeroInRange) {
+                        SetInRange(alertRange, true);
+                        _forcedRanges.Add(alertRange);
+                    }
+                } else if (_forcedRanges.Remove(alertRange)) {
+                    SetInRange(alertRange, false);
                 }
             }
+        }
+    }
+
+    private static void SetInRange(AlertRange range, bool value) =>
+        ReflectionHelper.SetField(range, "isHeroInRange", value);
+
+    /// <summary>
+    /// Switch off the given ranges if they only noticed another player because of us.
+    /// </summary>
+    private void Release(IEnumerable<AlertRange> ranges) {
+        foreach (var range in ranges) {
+            if (_forcedRanges.Remove(range) && range) {
+                SetInRange(range, false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether a collider belongs to another player: their body, their attacks, or a spell they cast.
+    /// </summary>
+    private bool IsOtherPlayer(Collider2D other) {
+        if (!other) {
+            return false;
+        }
+
+        var transform = other.transform;
+        if (transform.GetComponentInParent<RemoteNail>()) {
+            return true;
+        }
+
+        foreach (var player in _getOtherPlayers.Invoke()) {
+            if (player && transform.IsChildOf(player.transform.parent ? player.transform.parent : player.transform)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The game itself only gets to see our own player enter a range; other players are checked by <see cref="Update"/>.
+    /// When our player enters a range that only notices another player because of us, find out whether the game itself
+    /// now notices a player there, so that it stays noticed after the other player leaves.
+    /// </summary>
+    private void OnAlertRangeEnter(On.AlertRange.orig_OnTriggerEnter2D orig, AlertRange self, Collider2D other) {
+        if (IsOtherPlayer(other)) {
+            return;
+        }
+
+        if (!_forcedRanges.Contains(self)) {
+            orig(self, other);
+            return;
+        }
+
+        SetInRange(self, false);
+        orig(self, other);
+
+        if (self.IsHeroInRange) {
+            _forcedRanges.Remove(self);
+        } else {
+            SetInRange(self, true);
+        }
+    }
+
+    /// <summary>
+    /// The game itself only gets to see our own player leave a range, since it would otherwise forget our player when
+    /// another player leaves. If another player is still in the range, it keeps noticing them.
+    /// </summary>
+    private void OnAlertRangeExit(On.AlertRange.orig_OnTriggerExit2D orig, AlertRange self, Collider2D other) {
+        if (IsOtherPlayer(other)) {
+            return;
+        }
+
+        orig(self, other);
+
+        if (_forcedRanges.Contains(self)) {
+            SetInRange(self, true);
+        } else if (!self.IsHeroInRange && _checkedRanges.Contains(self) &&
+                   _otherPlayers.Any(player => IsInRange(self, player))) {
+            SetInRange(self, true);
+            _forcedRanges.Add(self);
+        } else if (self.IsHeroInRange && _checkedRanges.Contains(self) && HeroController.instance &&
+                   !IsInRange(self, HeroController.instance.gameObject) && _otherPlayers.Any(player => IsInRange(self, player))) {
+            // A range of more than one collider stays on for another player still in it: then it is ours to switch off
+            _forcedRanges.Add(self);
         }
     }
 
@@ -161,16 +288,48 @@ internal class EnemyTargeting {
         float GetDistance(GameObject player) => Vector2.Distance(position, player.transform.position);
     }
 
-    private static bool IsInRange(AlertRange range, GameObject player) =>
-        player && ReflectionHelper.GetField<AlertRange, Collider2D[]>(range, "colliders") is { } colliders && colliders.Any(
-            collider => collider && collider.enabled && collider.OverlapPoint(player.transform.position)
-        );
+    /// <summary>
+    /// Whether the body of a player touches a range, like the game checks it for our own player. Only checking where the
+    /// player is would miss them in flat ranges, such as the one of Massive Moss Charger.
+    /// </summary>
+    private static bool IsInRange(AlertRange range, GameObject player) {
+        if (!player || ReflectionHelper.GetField<AlertRange, Collider2D[]>(range, "colliders") is not { } colliders) {
+            return false;
+        }
+
+        var body = player.GetComponent<Collider2D>();
+        var hasBody = body && body.enabled;
+        var bounds = hasBody ? body.bounds : new Bounds(player.transform.position, KnightSize);
+
+        return colliders.Any(collider => collider && collider.enabled && collider.gameObject.activeInHierarchy && (
+            hasBody ? collider.Distance(body) is { isValid: true, isOverlapped: true } : collider.bounds.Intersects(bounds)
+        ));
+    }
 
     /// <summary>
     /// Enemies also see other players that are not behind a wall.
     /// </summary>
     private void OnLineOfSightUpdate(On.LineOfSightDetector.orig_Update orig, LineOfSightDetector self) {
-        orig(self);
+        var alertRanges = _forcedRanges.Count > 0
+            ? ReflectionHelper.GetField<LineOfSightDetector, AlertRange[]>(self, "alertRanges")
+            : null;
+        var forced = alertRanges?.Where(_forcedRanges.Contains).ToArray();
+
+        // The game looks for our own player once a range notices somebody, so it must not see the ranges that only notice
+        // other players, or the enemy would see us from across the room
+        if (forced is { Length: > 0 }) {
+            foreach (var range in forced) {
+                SetInRange(range, false);
+            }
+
+            orig(self);
+
+            foreach (var range in forced) {
+                SetInRange(range, true);
+            }
+        } else {
+            orig(self);
+        }
 
         if (_otherPlayers.Count == 0 || self.CanSeeHero) {
             return;
@@ -186,7 +345,7 @@ internal class EnemyTargeting {
             }
         }
 
-        var alertRanges = ReflectionHelper.GetField<LineOfSightDetector, AlertRange[]>(self, "alertRanges");
+        alertRanges ??= ReflectionHelper.GetField<LineOfSightDetector, AlertRange[]>(self, "alertRanges");
         Vector2 position = self.transform.position;
 
         foreach (var player in _otherPlayers) {
@@ -259,13 +418,80 @@ internal class EnemyTargeting {
         /// <summary>
         /// The areas in which the entity notices players.
         /// </summary>
-        public AlertRange[] AlertRanges { get; }
+        public AlertRange[] AlertRanges { get; private set; }
 
-        public EntityTarget(GameObject enemy) {
+        /// <summary>
+        /// The object variables of the FSMs, which can hold an alert range that the FSM moved out of the entity.
+        /// </summary>
+        private readonly List<FsmObject> _objectVariables = [];
+
+        public EntityTarget(GameObject enemy, GameObject hero) {
             AlertRanges = enemy.GetComponentsInChildren<AlertRange>(true);
 
             foreach (var fsm in enemy.GetComponentsInChildren<PlayMakerFSM>(true)) {
                 _variables.AddRange(fsm.FsmVariables.GameObjectVariables.Select(variable => (fsm.Fsm, variable)));
+                _variables.AddRange(CopyGlobalHero(fsm.Fsm, hero).Select(variable => (fsm.Fsm, variable)));
+                _objectVariables.AddRange(fsm.FsmVariables.ObjectVariables);
+            }
+        }
+
+        /// <summary>
+        /// Some enemies find our player through a global variable, which is the same for every FSM and so can't point to
+        /// another player. The Enraged Guardian noticed the nearest player with his own variables, but turned to the
+        /// player in the global "Hero" and shot his laser that way, away from the player he was fighting. The actions
+        /// of the given FSM get their own copy of such a variable instead, which can point to another player.
+        /// </summary>
+        private static List<FsmGameObject> CopyGlobalHero(PlayMakerFsm fsm, GameObject hero) {
+            var copies = new Dictionary<FsmGameObject, FsmGameObject>();
+            var globals = FsmVariables.GlobalVariables.GameObjectVariables;
+
+            foreach (var state in fsm.States) {
+                foreach (var action in state.Actions) {
+                    var type = action.GetType();
+                    if (!ActionFields.TryGetValue(type, out var fields)) {
+                        ActionFields[type] = fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public);
+                    }
+
+                    foreach (var field in fields) {
+                        var value = field.GetValue(action);
+                        if (value is FsmGameObject gameObject && IsGlobalHero(gameObject)) {
+                            field.SetValue(action, GetCopy(gameObject));
+                        } else if (value is FsmOwnerDefault { OwnerOption: OwnerDefaultOption.SpecifyGameObject } owner &&
+                                   IsGlobalHero(owner.GameObject)) {
+                            owner.GameObject = GetCopy(owner.GameObject);
+                        }
+                    }
+                }
+            }
+
+            if (copies.Count > 0) {
+                var names = string.Join(", ", copies.Keys.Select(variable => variable.Name).ToArray());
+                Logger.Info($"FSM '{fsm.GameObject.name}/{fsm.Name}' gets its own copy of global variable(s) {names}");
+            }
+
+            return copies.Values.ToList();
+
+            bool IsGlobalHero(FsmGameObject variable) =>
+                variable != null && hero && variable.Value == hero && globals.Any(global => ReferenceEquals(global, variable));
+
+            FsmGameObject GetCopy(FsmGameObject global) {
+                if (!copies.TryGetValue(global, out var copy)) {
+                    copies[global] = copy = new FsmGameObject(global);
+                }
+
+                return copy;
+            }
+        }
+
+        /// <summary>
+        /// Add the alert ranges that the FSM found and then moved out of the entity, like Massive Moss Charger does with
+        /// the range it waits in under the ground. Depending on when we first saw the entity, they are no longer children.
+        /// </summary>
+        public void FindMovedRanges() {
+            foreach (var variable in _objectVariables) {
+                if (variable.Value is AlertRange range && range && !AlertRanges.Contains(range)) {
+                    AlertRanges = AlertRanges.Append(range).ToArray();
+                }
             }
         }
 

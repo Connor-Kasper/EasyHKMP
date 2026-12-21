@@ -120,7 +120,14 @@ internal static class EntityInitializer {
 
                 Logger.Debug($"  Executing action {action.GetType()} for initialization");
 
-                EntityFsmActions.ApplyNetworkDataFromAction(null, action);
+                // An event that this sends is not one of the game, so the objects that are held back don't get it later
+                var wasIgnoring = MissedEvents.IsIgnoring;
+                MissedEvents.IsIgnoring = true;
+                try {
+                    EntityFsmActions.ApplyNetworkDataFromAction(null, action);
+                } finally {
+                    MissedEvents.IsIgnoring = wasIgnoring;
+                }
             }
         }
 

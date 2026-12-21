@@ -1,4 +1,6 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using System.Diagnostics;
+
 namespace Hkmp.Networking.Packet.Data;
 
 /// <summary>
@@ -38,6 +40,27 @@ internal class PantheonProgress : IPacketData {
     public byte Index { get; set; }
 
     /// <summary>
+    /// How long the player has been in this run of the pantheon, in seconds, as the game counts it for the time that it
+    /// shows at the end.
+    /// </summary>
+    public float Timer { get; set; }
+
+    /// <summary>
+    /// When this was received, in seconds of <see cref="Now"/>. It is not sent.
+    /// </summary>
+    public double ReceivedAt { get; set; }
+
+    /// <summary>
+    /// A clock in seconds, for <see cref="ReceivedAt"/>.
+    /// </summary>
+    public static double Now => Stopwatch.GetTimestamp() / (double) Stopwatch.Frequency;
+
+    /// <summary>
+    /// The time of the run of the player by now, counting on from when this was received.
+    /// </summary>
+    public float GetTimerNow() => Timer + (float) (Now - ReceivedAt);
+
+    /// <summary>
     /// Whether the player is in a pantheon.
     /// </summary>
     public bool IsInPantheon => Name.Length > 0;
@@ -45,7 +68,7 @@ internal class PantheonProgress : IPacketData {
     /// <summary>
     /// Whether the game of a player could have sent this.
     /// </summary>
-    public bool IsValid => Name.Length <= MaxNameLength;
+    public bool IsValid => Name.Length <= MaxNameLength && !float.IsNaN(Timer) && !float.IsInfinity(Timer) && Timer >= 0f;
 
     /// <inheritdoc />
     public void WriteData(IPacket packet) {
@@ -53,6 +76,7 @@ internal class PantheonProgress : IPacketData {
         packet.Write(Number);
         packet.Write(Name);
         packet.Write(Index);
+        packet.Write(Timer);
     }
 
     /// <inheritdoc />
@@ -61,5 +85,6 @@ internal class PantheonProgress : IPacketData {
         Number = packet.ReadInt();
         Name = packet.ReadString();
         Index = packet.ReadByte();
+        Timer = packet.ReadFloat();
     }
 }

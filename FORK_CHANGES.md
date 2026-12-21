@@ -113,8 +113,10 @@ Changes made in December 2026:
   moment about once a minute.
 - The multiplayer menu shows when a newer version is on GitHub, and can install it. For this, the mod asks GitHub for the
   latest version when the game starts. Set `CheckForUpdates` to `false` in `HKMP.GlobalSettings.json` to turn that off.
-- Players who share bosses stay together in a pantheon: the room of a player who is behind ends by itself, until everyone is
-  in the same room. Rest rooms never end by themselves.
+- Players who share bosses stay together in a pantheon. A player who enters a pantheon that others are already further in
+  (also after dying) starts right in the room of the player who is furthest, with the bindings they chose. A player who
+  is behind in a pantheon goes straight to that room in one step, instead of every room in between ending by itself one
+  after the other. Rest rooms never end by themselves, and a player who is in a rest room is joined there.
 - Fixed: the camera was stuck for players who entered some boss rooms of Godhome after the fight had started.
 - Fixed: a boss that died before a player entered its room was not counted for them in Godhome.
 - Fixed: a player could be stuck in a boss room of Godhome if the fight ended while they were still entering.
@@ -179,5 +181,29 @@ Changes made in December 2026:
 - Fixed: two update packets sent at the same moment (an overlapping send tick during a stutter, or the last packet when
   leaving) could get the same sequence number. The other side then dropped the important data of one of them for good.
   Stamping, registering and increasing the number now happen in one step, and a send tick waits out the previous one.
+- Fixed: since easy12, the dirt trail of Dung Defender was missing for everyone, even for the player who simulates the
+  fight, so nobody could see where he was under the ground. Preparing the copy of his corpse runs its first state, which
+  sends "DUNG DEFENDER DEFEAT" to the room; the events that held-back enemies miss when a room is entered were noting
+  that one too and gave it to the trail, which then turned itself off. Events that the mod sends while it prepares a
+  copy are no longer noted (such events were also noted for Broken Vessel, "STOP SPAWN", the spikes of Troupe Master
+  Grimm, "BOSS AWAKE", and Grey Prince Zote, "ZOTE KILLED").
+- Fixed: the Enraged Guardian (and the Crystal Guardian) noticed the nearest player, but turned to the scene host's own
+  player and shot his laser that way, so the player fighting him saw the lasers go out behind the boss. Enemies that find
+  the player through the game's global "Hero" variable (also Lost Kin and the Watcher Knights) now get a copy of it of
+  their own, which follows the player they go after like their other variables already did.
+- Fixed: a player who caught up with the others in a pantheon (who entered later, or died and entered again) saw only
+  the time since they entered on its end screen. They now take over the time of the run of the players they join (the
+  longest, if several), so everyone ends with the time of the whole run. Alone, or without shared bosses, the time is the
+  game's own. The game saves no times, only which pantheons were completed, so no record changes.
+- Fixed: enemies that wait until a player comes close (Massive Moss Charger after burrowing, and every enemy with an
+  alert range) could stop noticing anyone while another player was in the room. The simulating player overwrote the
+  game's own "player in range" flag every quarter second with a check of only the players' centre point, and the game
+  only sets that flag again when someone enters or leaves the range. Now the flag is only ever switched on for other
+  players (when their body touches the range) and only switched back off if the mod itself switched it on. Ranges that
+  an enemy moves out of itself (Massive Moss Charger's range under the ground) are now found through its FSM, so other
+  players can wake it too. The game's own range code only sees the simulating player's own colliders: before, another
+  player walking out of a range (on enemies with a rigidbody, like Brooding Mawlek's arms and most husks) made the enemy
+  forget the simulating player standing in it. Line of sight no longer looks for the simulating player across the room
+  just because another player is in the range.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.

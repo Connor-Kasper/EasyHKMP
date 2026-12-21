@@ -2183,6 +2183,7 @@ internal abstract class ServerManager : IServerManager {
         }
 
         progress.Id = id;
+        progress.ReceivedAt = PantheonProgress.Now;
         playerData.PantheonProgress = progress;
 
         foreach (var other in _playerData.Values.Where(other => other.Id != id)) {
@@ -2190,10 +2191,21 @@ internal abstract class ServerManager : IServerManager {
 
             // The player may have joined after the others told where they are
             if (progress.IsInPantheon && other.PantheonProgress.IsInPantheon) {
-                _netServer.GetUpdateManagerForClient(id)?.AddPantheonProgress(other.PantheonProgress);
+                _netServer.GetUpdateManagerForClient(id)?.AddPantheonProgress(GetProgressNow(other.PantheonProgress));
             }
         }
     }
+
+    /// <summary>
+    /// A copy of the last progress of a player, with the time of their run counted on to now.
+    /// </summary>
+    private static PantheonProgress GetProgressNow(PantheonProgress progress) => new() {
+        Id = progress.Id,
+        Number = progress.Number,
+        Name = progress.Name,
+        Index = progress.Index,
+        Timer = progress.GetTimerNow()
+    };
 
     /// <summary>
     /// Callback method for when a server settings update is received from a player.

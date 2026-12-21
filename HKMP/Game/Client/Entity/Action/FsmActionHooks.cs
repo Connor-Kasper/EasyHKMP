@@ -73,13 +73,28 @@ internal static class FsmActionHooks {
     /// <param name="self">The instance on which it was called.</param>
     private static void OnActionEntered(Action<FsmStateAction> orig, FsmStateAction self) {
         orig(self);
-        
+
         if (!TypeEvents.TryGetValue(self.GetType(), out var fsmActionHook)) {
             Logger.Warn("Hook was fired but no associated hook class was found");
             return;
         }
 
-        fsmActionHook.InvokeEvent(self);
+        // An error of ours must not stop the other actions of the state, which would leave the enemy stuck in it
+        try {
+            fsmActionHook.InvokeEvent(self);
+        } catch (Exception e) {
+            Logger.Error($"Could not handle action {self.GetType().Name} of FSM '{self.Fsm?.Name}' on '{self.Fsm?.GameObject?.name}':\n{e}");
+        }
+    }
+
+    /// <summary>
+    /// Fire the hook of an action as if it was entered, for an action that has something to send at a later moment.
+    /// </summary>
+    /// <param name="self">The FSM action instance.</param>
+    public static void InvokeHook(FsmStateAction self) {
+        if (TypeEvents.TryGetValue(self.GetType(), out var fsmActionHook)) {
+            fsmActionHook.InvokeEvent(self);
+        }
     }
 
     /// <summary>

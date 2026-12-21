@@ -59,6 +59,10 @@ internal static class EntityRegistry {
         var longestBaseName = 0;
         foundEntry = null;
 
+        if (!gameObject) {
+            return false;
+        }
+
         // Asked once, because each time the game makes a new copy, and this is done for every spawned object
         var name = gameObject.name;
         PlayMakerFSM[] fsms = null;
