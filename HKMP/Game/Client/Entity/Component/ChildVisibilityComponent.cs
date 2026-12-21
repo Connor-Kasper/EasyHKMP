@@ -161,6 +161,11 @@ internal class ChildVisibilityComponent : EntityComponent {
             var part = _parts[i];
             var host = part.Object.Host;
             if (host == null) {
+                // A destroyed part is gone, so it counts as hidden: inactive, nothing enabled, no damage. Leaving its slot
+                // as it was would let the two arrays, which are swapped after each send, differ in it forever, and its last
+                // two states would then be sent each frame
+                state[i * 2] = 0;
+                state[i * 2 + 1] = 0;
                 continue;
             }
 

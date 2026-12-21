@@ -482,6 +482,9 @@ internal abstract class ServerManager : IServerManager {
         RegisterCommands();
         RegisterPacketHandlers();
 
+        // Nothing of an earlier session, also not what came in while it stopped
+        _entityData.Clear();
+
         // Start server again with given port
         _netServer.Start(port);
     }
@@ -1432,7 +1435,7 @@ internal abstract class ServerManager : IServerManager {
                 // We check if the player is the scene host, which will never be the case if FullSync is disabled
                 if (playerData.IsSceneHost) {
                     // If the leaving player was the scene host, we can make this player the new scene host
-                    updateManager.SetSceneHostTransfer(sceneName, otherPlayerData.SceneVisit);
+                    updateManager?.SetSceneHostTransfer(sceneName, otherPlayerData.SceneVisit);
 
                     // Reset the scene host variable in the leaving player, so only a single other player
                     // becomes the scene host
@@ -1446,7 +1449,7 @@ internal abstract class ServerManager : IServerManager {
 
                 // All players are already told about a disconnect in ProcessPlayerDisconnect
                 if (!disconnected) {
-                    updateManager.AddPlayerLeaveSceneData(id, sceneName, playerData.SceneVisit);
+                    updateManager?.AddPlayerLeaveSceneData(id, sceneName, playerData.SceneVisit);
                 }
             }
         }
@@ -1681,6 +1684,8 @@ internal abstract class ServerManager : IServerManager {
         // Clear all existing player data
         _playerData.Clear();
         _skinRelay.Clear();
+        // And the enemies of this session, otherwise the next session replays them in the same rooms
+        _entityData.Clear();
     }
 
     /// <summary>
@@ -2207,7 +2212,7 @@ internal abstract class ServerManager : IServerManager {
             Logger.Info("  Player is not authorized");
             
             SendMessage(id, "Only the host can change Game Rules. They can allow you to in their pause menu.");
-            _netServer.GetUpdateManagerForClient(id).UpdateServerSettings(InternalServerSettings);
+            _netServer.GetUpdateManagerForClient(id)?.UpdateServerSettings(InternalServerSettings);
             
             return;
         }
@@ -2605,7 +2610,7 @@ internal abstract class ServerManager : IServerManager {
                     continue;
                 }
 
-                _netServer.GetUpdateManagerForClient(otherId).SetSaveUpdate(packet.SaveDataIndex, packet.Value);
+                _netServer.GetUpdateManagerForClient(otherId)?.SetSaveUpdate(packet.SaveDataIndex, packet.Value);
             }
 
             if (GuardianNames.Contains(pdVarName)) {

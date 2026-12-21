@@ -168,5 +168,16 @@ Changes made in December 2026:
   away when the copy is destroyed.
 - Fixed: every dung ball of Dung Defender made an error in the log of the other players (SpinSelfSimple without the
   Rigidbody2D that the copy of an enemy has removed). The copy no longer keeps that component.
+- Fixed: a player who dropped out while joining (accepted, but gone before the connection was finished) stayed on the
+  server as a ghost: the others kept seeing them, the same name could not join again ("Username already in use"), and
+  shared doors and levers threw an error on the server. Such a player is now removed like one who timed out. The
+  server also forgets the enemies of a session when hosting stops, so hosting again in the same game run no longer
+  shows enemies dead or damaged from the last session to the players who come into the room later.
+- Fixed: when a tracked part of an enemy (a boss part) changed and was destroyed right after, its visibility was sent
+  every frame for the rest of the room and the other players' copy of that part switched on and off. A destroyed part
+  now counts as hidden, so its state is sent once and players who come in later get it too.
+- Fixed: two update packets sent at the same moment (an overlapping send tick during a stutter, or the last packet when
+  leaving) could get the same sequence number. The other side then dropped the important data of one of them for good.
+  Stamping, registering and increasing the number now happen in one step, and a send tick waits out the previous one.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.

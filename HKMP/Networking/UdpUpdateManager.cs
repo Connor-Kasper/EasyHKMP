@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Threading;
 using System.Timers;
 using Hkmp.Concurrency;
 using Hkmp.Logging;
@@ -106,6 +107,11 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     /// Object to lock asynchronous accesses.
     /// </summary>
     protected readonly object Lock = new object();
+
+    /// <summary>
+    /// Object that only one tick of the send timer holds at a time.
+    /// </summary>
+    private readonly object _sendTickLock = new object();
 
     /// <summary>
     /// The current instance of the update packet.
@@ -321,12 +327,15 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
             // but keep the original instance for reliability data re-sending
             updatePacket = CurrentUpdatePacket;
             CurrentUpdatePacket = new TOutgoing();
+
+            // Still in the lock, because this can run on two threads at once (an overlapping timer tick, or the last
+            // packet from StopUpdates). Two packets with the same sequence would make the other side drop the reliable
+            // data of one of them, and one ack would count for both, so it would never be sent again.
+            _udpCongestionManager.OnSendPacket(_localSequence, updatePacket);
+
+            // Increase (and potentially wrap) the current local sequence number
+            _localSequence++;
         }
-
-        _udpCongestionManager.OnSendPacket(_localSequence, updatePacket);
-
-        // Increase (and potentially wrap) the current local sequence number
-        _localSequence++;
 
         // Check if the packet exceeds (usual) MTU and break it up if so
         if (packet.Length > PacketMtu) {
@@ -396,15 +405,24 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     /// timer interval in case the send rate changes.
     /// </summary>
     private void OnSendTimerElapsed(object sender, ElapsedEventArgs elapsedEventArgs) {
-        CreateAndSendUpdatePacket();
-
-        for (var i = 0; i < MaxSkinPackets && _hasMoreSkinChunks && CanSendSkinPacket(); i++) {
-            CreateAndSendUpdatePacket();
+        // The timer doesn't wait for the previous tick, so skip this one if that is still sending
+        if (!Monitor.TryEnter(_sendTickLock)) {
+            return;
         }
 
-        if (_lastSendRate != CurrentSendRate) {
-            _sendTimer.Interval = CurrentSendRate;
-            _lastSendRate = CurrentSendRate;
+        try {
+            CreateAndSendUpdatePacket();
+
+            for (var i = 0; i < MaxSkinPackets && _hasMoreSkinChunks && CanSendSkinPacket(); i++) {
+                CreateAndSendUpdatePacket();
+            }
+
+            if (_lastSendRate != CurrentSendRate) {
+                _sendTimer.Interval = CurrentSendRate;
+                _lastSendRate = CurrentSendRate;
+            }
+        } finally {
+            Monitor.Exit(_sendTickLock);
         }
     }
 

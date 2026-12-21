@@ -301,10 +301,9 @@ internal class NetServer : INetServer {
     private void HandleClientTimeout(NetServerClient client, string reason) {
         var id = client.Id;
 
-        // Only execute the client timeout callback if the client is registered and thus has an ID
-        if (client.IsRegistered) {
-            ClientTimeoutEvent?.Invoke(id);
-        }
+        // Also when the client is not registered yet: its connection may already have been accepted, and then the
+        // server manager has player data for it that must be removed. Clients without player data are ignored there
+        ClientTimeoutEvent?.Invoke(id);
 
         client.Disconnect();
         _dtlsServer.DisconnectClient(client.Peer);
