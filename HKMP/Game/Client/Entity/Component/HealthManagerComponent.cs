@@ -1,3 +1,4 @@
+using Hkmp.Game.Client.Save;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Util;
@@ -350,9 +351,10 @@ internal class HealthManagerComponent : EntityComponent {
             return;
         }
 
+        var key = PersistentItemKey.Of(item);
         SceneData.instance.SaveMyState(new PersistentBoolData {
-            id = string.IsNullOrEmpty(item.persistentBoolData?.id) ? item.name : item.persistentBoolData.id,
-            sceneName = global::GameManager.GetBaseSceneName(item.gameObject.scene.name),
+            id = key.Id,
+            sceneName = key.SceneName,
             activated = true,
             semiPersistent = item.semiPersistent
         });

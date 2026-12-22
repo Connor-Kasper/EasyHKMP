@@ -59,6 +59,11 @@ internal class RoomManager {
     /// </summary>
     public Func<bool> IsWorldShared { get; set; } = () => false;
 
+    /// <summary>
+    /// Whether bosses are shared entities: full synchronisation without own bosses.
+    /// </summary>
+    public Func<bool> AreBossesShared { get; set; } = () => false;
+
     public RoomManager(
         NetClient netClient,
         SaveManager saveManager,
@@ -71,7 +76,7 @@ internal class RoomManager {
         _netClient = netClient;
         _getPlayerObject = getPlayerObject;
 
-        _roomObjects = new RoomObjects(Send, getPlayerObject);
+        _roomObjects = new RoomObjects(Send, getPlayerObject, () => AreBossesShared());
         _movementEffects = new MovementEffects(Send, getPlayerObject);
         _scuttlerSync = new ScuttlerSync(Send, _roomObjects);
         GeoSync = new GeoSync(Send, getPlayersInRoom);
@@ -193,6 +198,7 @@ internal class RoomManager {
     public void OnRoomEvent(RoomEvent roomEvent) {
         // While one of the players changes rooms, events of the previous room can still arrive
         if (!roomEvent.IsForEveryone && !roomEvent.IsGeo && !roomEvent.IsItem && !roomEvent.IsFromServer &&
+            roomEvent.Type != RoomEventType.Unlock &&
             !_getPlayerObject.Invoke(roomEvent.PlayerId)) {
             return;
         }
@@ -257,6 +263,9 @@ internal class RoomManager {
                     break;
                 case RoomEventType.ItemsGone:
                     ItemSync.ApplyGone(roomEvent);
+                    break;
+                case RoomEventType.Unlock:
+                    ItemSync.ApplyUnlock(roomEvent);
                     break;
                 case RoomEventType.RulePermission:
                     RulePermissionEvent?.Invoke(roomEvent.Key == 1);

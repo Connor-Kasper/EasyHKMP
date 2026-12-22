@@ -46,6 +46,11 @@ namespace HkmpServer {
         /// </summary>
         private string _saveFilePath;
 
+        /// <summary>
+        /// The text that was last written to the save file, so the same text is not written again.
+        /// </summary>
+        private string _savedText;
+
         public ConsoleServerManager(
             NetServer netServer,
             PacketManager packetManager,
@@ -105,7 +110,9 @@ namespace HkmpServer {
         protected override void OnSaveUpdate(ushort id, SaveUpdate packet) {
             base.OnSaveUpdate(id, packet);
 
-            // After the server manager has processed the save update, we write the current save data to file
+            // After the server manager has processed the save update, we write the current save data to file. An update
+            // that it ignored (such as a play time that is not higher than the stored one) changes nothing, so then the
+            // file is not written
             WriteToSaveFile(ServerSaveData);
         }
 
@@ -175,8 +182,12 @@ namespace HkmpServer {
                 try {
                     var consoleSaveFile = ConsoleSaveFile.FromServerSaveData(serverSaveData);
                     var saveFileText = JsonConvert.SerializeObject(consoleSaveFile, Formatting.Indented);
+                    if (saveFileText == _savedText) {
+                        return;
+                    }
 
                     File.WriteAllText(_saveFilePath, saveFileText);
+                    _savedText = saveFileText;
                 } catch (Exception e) {
                     Logger.Error($"Exception occurred while serializing/writing to save file:\n{e}");
                 }

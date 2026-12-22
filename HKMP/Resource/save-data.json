@@ -8283,7 +8283,7 @@
             "VarType": "System.Boolean"
         },
         "liftArrival": {
-            "Sync": true,
+            "Sync": false,
             "SyncType": "Server",
             "IgnoreSceneHost": false,
             "VarType": "System.Boolean"
@@ -9561,6 +9561,12 @@
             "VarType": "System.Boolean",
             "Enemy": true,
             "Boss": true
+        },
+        "playTime": {
+            "Sync": true,
+            "SyncType": "Server",
+            "IgnoreSceneHost": true,
+            "VarType": "System.Single"
         }
     },
     "geoRocks": [
@@ -12746,6 +12752,16 @@
         },
         {
             "Key": {
+                "id": "Break Wall 2",
+                "sceneName": "Crossroads_27"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
                 "id": "Zombie Shield 1",
                 "sceneName": "Crossroads_15"
             },
@@ -13244,6 +13260,16 @@
                 "SyncType": "Server",
                 "Reset": true,
                 "Enemy": true
+            }
+        },
+        {
+            "Key": {
+                "id": "Vine Platform",
+                "sceneName": "Fungus1_21"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
             }
         },
         {
@@ -16056,6 +16082,16 @@
         },
         {
             "Key": {
+                "id": "Inverse Remasker",
+                "sceneName": "Ruins1_32"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
                 "id": "Heart Piece",
                 "sceneName": "Crossroads_38"
             },
@@ -18431,6 +18467,16 @@
                 "SyncType": "Server",
                 "Reset": true,
                 "Enemy": true
+            }
+        },
+        {
+            "Key": {
+                "id": "Inverse Remasker (1)",
+                "sceneName": "Abyss_01"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
             }
         },
         {
@@ -23069,6 +23115,16 @@
         },
         {
             "Key": {
+                "id": "Remasker",
+                "sceneName": "Cliffs_06"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
                 "id": "Quake Floor",
                 "sceneName": "Cliffs_04"
             },
@@ -25318,6 +25374,16 @@
         },
         {
             "Key": {
+                "id": "Inverse Remasker (1)",
+                "sceneName": "RestingGrounds_10"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
                 "id": "Death Respawn Trigger",
                 "sceneName": "RestingGrounds_12"
             },
@@ -25542,6 +25608,26 @@
                 "SyncType": "Server",
                 "Reset": true,
                 "Enemy": true
+            }
+        },
+        {
+            "Key": {
+                "id": "Inverse Remasker",
+                "sceneName": "Ruins2_07"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
+                "id": "Remasker (1)",
+                "sceneName": "Ruins2_07"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
             }
         },
         {
@@ -28001,6 +28087,16 @@
         },
         {
             "Key": {
+                "id": "Secret Mask",
+                "sceneName": "Fungus1_24"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
                 "id": "Dream Plant Orb (20)",
                 "sceneName": "Fungus3_11"
             },
@@ -28775,6 +28871,16 @@
         },
         {
             "Key": {
+                "id": "Inverse Remasker",
+                "sceneName": "Fungus3_40"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
                 "id": "Lesser Mawlek",
                 "sceneName": "Abyss_17"
             },
@@ -29141,6 +29247,16 @@
         {
             "Key": {
                 "id": "Cloth Ghost NPC",
+                "sceneName": "Fungus3_23"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
+                "id": "Secret Mask",
                 "sceneName": "Fungus3_23"
             },
             "Value": {
@@ -30815,6 +30931,36 @@
         },
         {
             "Key": {
+                "id": "Secret Mask (1)",
+                "sceneName": "Ruins2_11"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
+                "id": "Grub Bottle 2",
+                "sceneName": "Ruins2_11"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
+                "id": "Grub Bottle 3",
+                "sceneName": "Ruins2_11"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
                 "id": "Grub Bottle",
                 "sceneName": "Ruins_House_01"
             },
@@ -31218,6 +31364,16 @@
                 "Sync": true,
                 "SyncType": "Server",
                 "Enemy": true
+            }
+        },
+        {
+            "Key": {
+                "id": "Remasker (1)",
+                "sceneName": "Deepnest_East_04"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
             }
         },
         {
@@ -31890,6 +32046,16 @@
         {
             "Key": {
                 "id": "Secret Mask sounder",
+                "sceneName": "Fungus1_12"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
+                "id": "Breakable Wall",
                 "sceneName": "Fungus1_12"
             },
             "Value": {
@@ -32842,6 +33008,26 @@
         {
             "Key": {
                 "id": "Flamebearer Spawn",
+                "sceneName": "Tutorial_01"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
+                "id": "Inverse Remasker (1)",
+                "sceneName": "Tutorial_01"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
+                "id": "Inverse Remasker (2)",
                 "sceneName": "Tutorial_01"
             },
             "Value": {
@@ -34275,6 +34461,26 @@
         },
         {
             "Key": {
+                "id": "Secret Mask (1)",
+                "sceneName": "Deepnest_East_17"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
+                "id": "Secret Mask (2)",
+                "sceneName": "Deepnest_East_17"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
                 "id": "Shiny Item(Clone)",
                 "sceneName": "Deepnest_East_14"
             },
@@ -34645,6 +34851,16 @@
         {
             "Key": {
                 "id": "Breakable Wall_Silhouette",
+                "sceneName": "Room_Colosseum_Spectate"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
+                "id": "Remasker",
                 "sceneName": "Room_Colosseum_Spectate"
             },
             "Value": {
@@ -35145,6 +35361,16 @@
         },
         {
             "Key": {
+                "id": "Remasker",
+                "sceneName": "White_Palace_19"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
                 "id": "Inverse Remasker",
                 "sceneName": "White_Palace_20"
             },
@@ -35206,6 +35432,26 @@
         {
             "Key": {
                 "id": "gg_roof_lever",
+                "sceneName": "GG_Atrium_Roof"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
+                "id": "Remasker (1)",
+                "sceneName": "GG_Atrium_Roof"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
+                "id": "Secret Mask (1)",
                 "sceneName": "GG_Atrium_Roof"
             },
             "Value": {
@@ -36352,6 +36598,16 @@
         },
         {
             "Key": {
+                "id": "Remasker",
+                "sceneName": "Fungus3_39"
+            },
+            "Value": {
+                "Sync": true,
+                "SyncType": "Server"
+            }
+        },
+        {
+            "Key": {
                 "id": "Ruins Sentry 1",
                 "sceneName": "RestingGrounds_08"
             },
@@ -36365,29 +36621,7 @@
         {
             "Key": {
                 "id": "Shiny Item",
-                "sceneName": "Ruins1_05c"
-            },
-            "Value": {
-                "Sync": true,
-                "SyncType": "Player",
-                "IgnoreSceneHost": true
-            }
-        },
-        {
-            "Key": {
-                "id": "Shiny Item",
                 "sceneName": "Waterways_03"
-            },
-            "Value": {
-                "Sync": true,
-                "SyncType": "Player",
-                "IgnoreSceneHost": true
-            }
-        },
-        {
-            "Key": {
-                "id": "Shiny Item",
-                "sceneName": "Deepnest_26b"
             },
             "Value": {
                 "Sync": true,

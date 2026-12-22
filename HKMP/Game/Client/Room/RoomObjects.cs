@@ -28,6 +28,24 @@ internal class RoomObjects {
     private static readonly string[] LiftStates = ["Move Up", "Move Down"];
 
     /// <summary>
+    /// The state of the ghost of a dream warrior (Elder Hu, No Eyes, Markoth, Galien, Xero, Gorb and Marmu) in which the
+    /// fight starts, after a player dream-nailed it. From there it turns on the warrior.
+    /// </summary>
+    private const string WarriorFightState = "Ready";
+
+    /// <summary>
+    /// The states of the ghost of a dream warrior in which it waits, and can be woken by another player.
+    /// </summary>
+    private static readonly string[] WarriorWaitStates = ["Idle", "End"];
+
+    /// <summary>
+    /// The last state of the cutscene after a player takes a spell, in which the game of that player tells the gates of
+    /// the room to open after some of them, like Desolate Dive in Soul Master's room, and the event it sends for that.
+    /// </summary>
+    private const string RegainControlState = "Regain Control";
+    private const string GatesOpenEvent = "BG OPEN";
+
+    /// <summary>
     /// Sends an event to the other players in the room.
     /// </summary>
     private readonly Action<RoomEvent> _send;
@@ -58,9 +76,16 @@ internal class RoomObjects {
     /// </summary>
     private bool _isApplying;
 
-    public RoomObjects(Action<RoomEvent> send, Func<ushort, GameObject> getPlayerObject) {
+    /// <summary>
+    /// Whether bosses are shared entities (full synchronisation without own bosses). Only then is the dream warrior that
+    /// one player wakes the same for everyone; otherwise everyone fights their own.
+    /// </summary>
+    private readonly Func<bool> _areBossesShared;
+
+    public RoomObjects(Action<RoomEvent> send, Func<ushort, GameObject> getPlayerObject, Func<bool> areBossesShared) {
         _send = send;
         _getPlayerObject = getPlayerObject;
+        _areBossesShared = areBossesShared;
     }
 
     /// <summary>
@@ -76,6 +101,7 @@ internal class RoomObjects {
         On.JellyEgg.Burst += OnBurstEgg;
         On.InfectedBurstLarge.OnTriggerEnter2D += OnBurstInfection;
         On.BridgeLever.OnTriggerEnter2D += OnHitLever;
+        On.HutongGames.PlayMaker.Actions.SendEventByName.OnEnter += OnSendEvent;
         WaterEffects.RegisterHooks();
     }
 
@@ -92,6 +118,7 @@ internal class RoomObjects {
         On.JellyEgg.Burst -= OnBurstEgg;
         On.InfectedBurstLarge.OnTriggerEnter2D -= OnBurstInfection;
         On.BridgeLever.OnTriggerEnter2D -= OnHitLever;
+        On.HutongGames.PlayMaker.Actions.SendEventByName.OnEnter -= OnSendEvent;
         WaterEffects.DeregisterHooks();
 
         Clear();
@@ -108,11 +135,17 @@ internal class RoomObjects {
     }
 
     /// <summary>
-    /// Forget the objects that are not in the given room.
+    /// Forget the objects that are not in the given room. When a room is loaded again while the player is in it (dying
+    /// and coming back at a bench in the same room, for example), its new objects have the same keys as the old ones and
+    /// were already found when it loaded, so a key is only forgotten if it still belongs to the old object.
     /// </summary>
     public void ForgetOtherRooms(Scene scene) {
         foreach (var component in _keys.Keys.Where(key => !key || key.gameObject.scene != scene).ToList()) {
-            _objects.Remove(_keys[component]);
+            var key = _keys[component];
+            if (_objects.TryGetValue(key, out var current) && ReferenceEquals(current, component)) {
+                _objects.Remove(key);
+            }
+
             _keys.Remove(component);
         }
 
@@ -149,6 +182,18 @@ internal class RoomObjects {
             }
         }
 
+        // The game of the player who dream-nails the ghost of a dream warrior turns on the warrior, but only the scene host
+        // can do that for everyone. The others would see the ghost go away for that player and no fight
+        foreach (var fsm in Add<PlayMakerFSM>(scene, IsWarriorGhost)) {
+            if (fsm.GetState(WarriorFightState).Actions.FirstOrDefault() is not InvokeMethod) {
+                fsm.InsertMethod(WarriorFightState, 0, () => {
+                    if (_areBossesShared()) {
+                        Send(fsm, WarriorFightState);
+                    }
+                });
+            }
+        }
+
         foreach (var fsm in Add<PlayMakerFSM>(scene, WaterEffects.IsWater)) {
             // When connecting again in the same room, this was already done
             var states = WaterEffects.GetStates(fsm).ToList();
@@ -161,7 +206,23 @@ internal class RoomObjects {
                 fsm.InsertMethod(state, 0, () => Send(fsm, state));
             }
         }
+
+        // The cutscenes after a player takes a spell, at the end of which the gates of the room can open (see OnSendEvent)
+        Add<PlayMakerFSM>(scene, IsSpellCutscene);
     }
+
+    /// <summary>
+    /// Whether the FSM is the one of the ghost of a dream warrior that starts the fight.
+    /// </summary>
+    private static bool IsWarriorGhost(PlayMakerFSM fsm) =>
+        fsm.FsmName == "Conversation Control" && fsm.name.StartsWith("Ghost Warrior NPC") &&
+        fsm.GetState(WarriorFightState) != null && fsm.GetState("Start Fight") != null;
+
+    /// <summary>
+    /// Whether the FSM plays the cutscene after the player takes a spell or another ability, such as Desolate Dive.
+    /// </summary>
+    private static bool IsSpellCutscene(PlayMakerFSM fsm) =>
+        fsm.gameObject.name.StartsWith("Knight Get ") && fsm.FsmStates.Any(state => state.Name == RegainControlState);
 
     /// <summary>
     /// Get the key of an object in the room, which is the same for all players.
@@ -242,13 +303,23 @@ internal class RoomObjects {
     /// Set off the object that another player set off.
     /// </summary>
     public void Apply(RoomEvent roomEvent) {
-        if (!TryGet(roomEvent.Key, out var component) || !component.gameObject.activeInHierarchy) {
+        if (!TryGet(roomEvent.Key, out var component)) {
+            return;
+        }
+
+        // Each player takes the spell in their own game, so its cutscene does not play here, which is why its object
+        // can be inactive: only the gates of the room open, as they did in the game of the player who took it. Those of
+        // the scene host's game are the ones that count for everyone.
+        var opensGates = component is PlayMakerFSM && roomEvent.Text == GatesOpenEvent && _areBossesShared();
+        if (!opensGates && !component.gameObject.activeInHierarchy) {
             return;
         }
 
         _isApplying = true;
         try {
-            if (component is PlayMakerFSM fsm && WaterEffects.IsWater(fsm)) {
+            if (opensGates) {
+                PlayMakerFSM.BroadcastEvent(GatesOpenEvent);
+            } else if (component is PlayMakerFSM fsm && WaterEffects.IsWater(fsm)) {
                 var player = _getPlayerObject.Invoke(roomEvent.PlayerId);
                 if (player) {
                     WaterEffects.Play(fsm, roomEvent.Text, player);
@@ -337,6 +408,10 @@ internal class RoomObjects {
                 break;
             case PlayMakerFSM fsm:
                 if (fsm.ActiveStateName != text && LiftStates.Contains(text)) {
+                    fsm.SetState(text);
+                } else if (text == WarriorFightState && _areBossesShared() && IsWarriorGhost(fsm) &&
+                           WarriorWaitStates.Contains(fsm.ActiveStateName)) {
+                    // Another player woke the dream warrior: the scene host turns it on, the ghost goes away for everyone
                     fsm.SetState(text);
                 }
 
@@ -459,6 +534,26 @@ internal class RoomObjects {
 
         if (wasWhole && !self.circleCollider.enabled) {
             Send(self);
+        }
+    }
+
+    /// <summary>
+    /// When the cutscene after the local player took a spell tells the gates of the room to open, like the one of Desolate
+    /// Dive in Soul Master's room (Ruins1_24) does, tell the other players. The gates there are those of the scene host's
+    /// game, which the others only follow, so if the player who took it is not the scene host, the gates would otherwise
+    /// stay closed for everyone, that player too, until the scene host took the spell as well.
+    /// </summary>
+    private void OnSendEvent(
+        On.HutongGames.PlayMaker.Actions.SendEventByName.orig_OnEnter orig,
+        HutongGames.PlayMaker.Actions.SendEventByName self
+    ) {
+        orig(self);
+
+        if (self.sendEvent?.Value == GatesOpenEvent && _areBossesShared() &&
+            self.eventTarget?.target == HutongGames.PlayMaker.FsmEventTarget.EventTarget.BroadcastAll &&
+            self.State?.Name == RegainControlState &&
+            self.Fsm?.FsmComponent is { } fsm) {
+            Send(fsm, GatesOpenEvent);
         }
     }
 

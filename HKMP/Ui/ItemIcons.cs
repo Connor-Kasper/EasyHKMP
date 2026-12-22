@@ -49,8 +49,28 @@ internal static class ItemIcons {
         ["trinket2"] = "inv_item__0012_hallownest-seal",
         ["trinket3"] = "inv_item__0010_Kings_idol",
         ["trinket4"] = "inv_item__0011_arcane-egg",
-        [SharedItemTable.Essence] = "Dream_Orb_smaller0000"
+        [SharedItemTable.Essence] = "Dream_Orb_smaller0000",
+        ["hasMap"] = "inv_item__0006_area_map",
+        ["hasQuill"] = "inv_item__0004_quill",
+        [SharedItemTable.Journal] = "achievement_Hunter_Journal",
+        [StagStation] = "Inv_0011_Stag_Map",
+        [Grub] = "pin_grub_location",
+        // The nail after each upgrade
+        ["nail1"] = "nail_upgrade_0002_sharpened_nail",
+        ["nail2"] = "nail_upgrade_0001_channel-nail",
+        ["nail3"] = "nail_upgrade_03_coil_nail",
+        ["nail4"] = "nail_upgrade_0000_pure-nail"
     };
+
+    /// <summary>
+    /// The name for the picture of a Stag Station.
+    /// </summary>
+    public const string StagStation = "stagStation";
+
+    /// <summary>
+    /// The name for the picture of a grub.
+    /// </summary>
+    public const string Grub = "grub";
 
     private const string GlowName = "light_effect_v02";
 
@@ -73,6 +93,15 @@ internal static class ItemIcons {
     public static Sprite Get(string name, int value) {
         if (name.StartsWith("gotCharm_") && int.TryParse(name.Substring("gotCharm_".Length), out var charm)) {
             return CharmIconList.Instance ? CharmIconList.Instance.GetSprite(charm) : null;
+        }
+
+        // The maps of areas, pins and markers have no picture in the inventory
+        if (SharedItemTable.AreaMaps.ContainsKey(name) || SharedItemTable.PinsAndMarkers.Contains(name)) {
+            name = "hasMap";
+        }
+
+        if (name == SharedItemTable.NailUpgrades) {
+            name = "nail" + value;
         }
 
         if (!SpriteNames.TryGetValue(name, out var spriteName)) {

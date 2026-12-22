@@ -1,5 +1,6 @@
 using System.Linq;
 using Hkmp.Util;
+using HutongGames.PlayMaker;
 using HutongGames.PlayMaker.Actions;
 using Modding;
 using UnityEngine;
@@ -13,9 +14,18 @@ namespace Hkmp.Game.Client.Save;
 /// </summary>
 internal class SaveChanges {
     /// <summary>
-    /// The name of the FSM of the large door at the end of King's Pass, and of its state in which the door is gone.
+    /// The name of the FSM of the large door at the end of King's Pass.
     /// </summary>
     public const string MainGateFsm = "Great Door";
+
+    /// <summary>
+    /// The path of that door's object in King's Pass, for finding it with GameObject.Find.
+    /// </summary>
+    public const string MainGatePath = "Hallownest_Main_Gate/Door";
+
+    /// <summary>
+    /// The state of the door's FSM in which the door is gone, and the state in which it breaks.
+    /// </summary>
     public const string MainGateOpenState = "Activate";
     private const string MainGateBreakState = "Break";
 
@@ -30,6 +40,50 @@ internal class SaveChanges {
     public static bool IsAtMainGate(GameObject door) {
         var hero = HeroController.SilentInstance;
         return hero && Mathf.Abs(hero.transform.position.x - door.transform.position.x) < MainGateDistance;
+    }
+
+    /// <summary>
+    /// The event that opens the large door of King's Pass without bringing the local player to the next room.
+    /// </summary>
+    private const string MainGateOpenEvent = "HKMP MAIN GATE OPEN";
+
+    /// <summary>
+    /// Change the FSM of the large door of King's Pass for when another player breaks it. Each game counts the hits of
+    /// all players, so it can also break in the game of a player who is not next to it. Its break state makes the screen
+    /// black at once and stops the wind, for going to the next room. A player who is not next to it only sees it open,
+    /// with its sound. Does nothing if the FSM was already changed.
+    /// </summary>
+    /// <param name="fsm">The FSM of the door.</param>
+    /// <param name="isConnected">Whether the local player plays with others now.</param>
+    public static void PatchMainGate(PlayMakerFSM fsm, System.Func<bool> isConnected) {
+        var breakState = fsm.GetState(MainGateBreakState);
+        if (breakState == null || breakState.Transitions.Any(t => t.EventName == MainGateOpenEvent)) {
+            return;
+        }
+
+        var openEvent = FsmEvent.GetFsmEvent(MainGateOpenEvent);
+        breakState.Transitions = breakState.Transitions.Append(new FsmTransition {
+            FsmEvent = openEvent,
+            ToState = MainGateOpenState,
+            ToFsmState = fsm.GetState(MainGateOpenState)
+        }).ToArray();
+
+        var breakAudio = fsm.GetFirstAction<AudioPlay>(MainGateBreakState);
+        var breakSound = breakAudio?.oneShotClip.Value as AudioClip;
+        fsm.InsertMethod(MainGateBreakState, 0, () => {
+            if (!isConnected() || IsAtMainGate(fsm.gameObject)) {
+                return;
+            }
+
+            fsm.FsmVariables.GetFsmBool("Activated").Value = true;
+            var audioSource = fsm.GetComponent<AudioSource>();
+            if (audioSource && breakSound) {
+                // As loud as the break state plays it
+                audioSource.PlayOneShot(breakSound, breakAudio.volume is { IsNone: false } volume ? volume.Value : 1f);
+            }
+
+            fsm.Fsm.Event(openEvent);
+        });
     }
 
     /// <summary>
@@ -467,7 +521,18 @@ internal class SaveChanges {
             fsm.SetState("Box Disappear Anim");
             return;
         }
-        
+
+        // The lever in Ruins1_31b opens the gate in Ruins1_31, which the game saves under the key of the lever
+        if (itemKey.Id == "Ruins Lever" && itemKey.SceneName == "Ruins1_31" && currentScene == "Ruins1_31") {
+            var go = GameObject.Find("Ruins Gate");
+            var fsm = go ? go.LocateMyFSM("Toll Gate") : null;
+            if (fsm && fsm.ActiveStateName == "Idle") {
+                fsm.SetState("Open");
+            }
+
+            return;
+        }
+
         if (itemKey.Id == "Collapser Tute 01" && itemKey.SceneName == "Tutorial_01" && currentScene == "Tutorial_01") {
             var go = GameObject.Find("Collapser Tute 01");
             if (go == null) {
@@ -486,7 +551,7 @@ internal class SaveChanges {
             var isOpen = SceneData.instance.FindMyState(new PersistentBoolData {
                 id = itemKey.Id, sceneName = itemKey.SceneName
             })?.activated == true;
-            var go = GameObject.Find("Hallownest_Main_Gate/Door");
+            var go = GameObject.Find(MainGatePath);
             var fsm = go ? go.LocateMyFSM(MainGateFsm) : null;
             if (isOpen && fsm && fsm.ActiveStateName is not (MainGateBreakState or "Extra Frame" or "Move")) {
                 fsm.SetState(IsAtMainGate(go) ? MainGateBreakState : MainGateOpenState);
@@ -540,10 +605,12 @@ internal class SaveChanges {
     }
 
     /// <summary>
-    /// The FSMs of walls, floors, levers, grub bottles and chests that can be set off by <see cref="SetOff" />.
+    /// The FSMs of walls, floors, levers, grub bottles and chests that can be set off by <see cref="SetOff" />. The switch
+    /// in Crossroads_03 that opens its two Toll Gates has an FSM of its own, "toll switch".
     /// </summary>
     private static readonly string[] BreakableFsms = [
-        "breakable_wall_v2", "break_floor", "Switch Control", "Pillar", "Bottle Control", "Chest Control", "FSM"
+        "breakable_wall_v2", "break_floor", "Switch Control", "toll switch", "Pillar", "Bottle Control", "Chest Control",
+        "FSM"
     ];
 
     /// <summary>

@@ -145,6 +145,21 @@ public class ServerSettings : IServerSettings, IEquatable<ServerSettings> {
     [ModMenuSetting("Rancid Eggs", "For getting a shade back from Confessor Jiji")]
     public bool ShareEggs { get; set; } = true;
 
+    /// <inheritdoc cref="ShareMovement" />
+    [SettingAlias("sharemaps")]
+    [ModMenuSetting("Maps", "The map, the quill, the maps of areas, and the pins and markers from Iselda")]
+    public bool ShareMaps { get; set; } = true;
+
+    /// <inheritdoc cref="ShareMovement" />
+    [SettingAlias("sharejournal")]
+    [ModMenuSetting("Hunter's Journal", "The journal itself. The enemies in it are always shared")]
+    public bool ShareJournal { get; set; } = true;
+
+    /// <inheritdoc cref="ShareMovement" />
+    [SettingAlias("sharenails", "sharenail")]
+    [ModMenuSetting("Nail Upgrades", "When one player upgrades the nail at the Nailsmith, everyone's nail gets better. The buyer pays")]
+    public bool ShareNails { get; set; } = true;
+
     /// <summary>
     /// Whether players who join the world of the host for the first time start where the host is, instead of at the start
     /// of the game. Only the host can change this.

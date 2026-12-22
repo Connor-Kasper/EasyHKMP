@@ -81,7 +81,8 @@ internal class ChildAnimationComponent : EntityComponent {
         var clientIndex = 0;
         for (var i = 0; i < host.childCount && _animators.Count < MaxAnimators; i++) {
             var hostChild = host.GetChild(i);
-            if (EntityRegistry.TryGetEntry(hostChild.gameObject, out _) || _hostPartsWithoutCopy.Contains(hostChild)) {
+            if (EntityRegistry.TryGetEntry(hostChild.gameObject, out _) || _hostPartsWithoutCopy.Contains(hostChild) ||
+                ChildVisibilityComponent.TakesPlayerAway(hostChild)) {
                 continue;
             }
 

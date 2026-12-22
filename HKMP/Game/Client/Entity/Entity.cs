@@ -90,6 +90,12 @@ internal class Entity {
     private bool _originalIsActive;
 
     /// <summary>
+    /// Whether the host object was only active when the entity was made because the game prepares it, see
+    /// <see cref="PreparedHosts"/>.
+    /// </summary>
+    public bool WasOnlyPrepared { get; }
+
+    /// <summary>
     /// Whether the entity is controlled, i.e. in control by updates from the server.
     /// </summary>
     private bool _isControlled;
@@ -166,6 +172,12 @@ internal class Entity {
     private static readonly Dictionary<GameObject, Entity> WatchedHosts = new();
 
     /// <summary>
+    /// Objects that the game turned on for a moment while their room loads, so that they are prepared, and turns off again
+    /// in the next Start (AwakenChildren, for example on the dream warriors).
+    /// </summary>
+    private static readonly HashSet<GameObject> PreparedHosts = new();
+
+    /// <summary>
     /// Events that the FSMs of the host object did not get while it was held back, before the scene host was
     /// determined. They are given to the FSMs when we turn out to be the scene host.
     /// </summary>
@@ -229,7 +241,8 @@ internal class Entity {
         _clientScale = _lastScale;
 
         // Store whether the host object was active and set it not active until we know if we are scene host
-        _originalIsActive = Object.Host.activeSelf;
+        WasOnlyPrepared = PreparedHosts.Contains(hostObject);
+        _originalIsActive = Object.Host.activeSelf && !WasOnlyPrepared;
 
         _lastIsActive = _hasParent ? Object.Host.activeSelf : Object.Host.activeInHierarchy;
 
@@ -1046,6 +1059,11 @@ internal class Entity {
         On.tk2dSpriteAnimator.Play_tk2dSpriteAnimationClip_float_float += OnAnyAnimationPlayed;
         On.ObjectPool.Recycle_GameObject += OnAnyObjectRecycled;
         ActivateGameObject.DoActivateGameObject += OnAnyDoActivateGameObject;
+#if GAME_12620
+        On.AwakenChildren.Awake += OnAnyAwakenChildrenAwake;
+        On.AwakenChildren.Start += OnAnyAwakenChildrenStart;
+#endif
+        ActivateAllChildren.OnEnter += OnAnyActivateAllChildren;
     }
 
     /// <summary>
@@ -1055,6 +1073,12 @@ internal class Entity {
         On.tk2dSpriteAnimator.Play_tk2dSpriteAnimationClip_float_float -= OnAnyAnimationPlayed;
         On.ObjectPool.Recycle_GameObject -= OnAnyObjectRecycled;
         ActivateGameObject.DoActivateGameObject -= OnAnyDoActivateGameObject;
+#if GAME_12620
+        On.AwakenChildren.Awake -= OnAnyAwakenChildrenAwake;
+        On.AwakenChildren.Start -= OnAnyAwakenChildrenStart;
+#endif
+        PreparedHosts.Clear();
+        ActivateAllChildren.OnEnter -= OnAnyActivateAllChildren;
 
         AnimatorEntities.Clear();
         ClientObjects.Clear();
@@ -1106,6 +1130,95 @@ internal class Entity {
         }
 
         orig(self);
+    }
+
+#if GAME_12620
+    /// <summary>
+    /// The game turns some objects on for a moment when a room loads, so that they are prepared, and turns them off again
+    /// in the next Start (AwakenChildren, for example on the dream warriors Elder Hu, No Eyes, Markoth, Xero and
+    /// Gorb). Entities are made in between, also for a part of the room that is loaded later (Xero, Gorb). They noted their
+    /// object as active and turned it on when the scene host was known (or showed it to the others for a moment), so a
+    /// dream warrior fought without being woken with the Dream Nail. Note these objects, so the entity starts with the
+    /// state that the game gives back.
+    /// </summary>
+    private static void OnAnyAwakenChildrenAwake(On.AwakenChildren.orig_Awake orig, AwakenChildren self) {
+        orig(self);
+
+        ForEachPrepared(self, target => PreparedHosts.Add(target));
+    }
+
+    /// <summary>
+    /// The game turned the prepared objects off again, see <see cref="OnAnyAwakenChildrenAwake"/>.
+    /// </summary>
+    private static void OnAnyAwakenChildrenStart(On.AwakenChildren.orig_Start orig, AwakenChildren self) {
+        orig(self);
+
+        ForEachPrepared(self, target => PreparedHosts.Remove(target));
+    }
+
+    /// <summary>
+    /// Do something for each object that an AwakenChildren turned on to prepare it. It only does that for objects that were
+    /// not active, and never touches the others.
+    /// </summary>
+    private static void ForEachPrepared(AwakenChildren awaken, System.Action<GameObject> action) {
+        if (!ReflectionHelper.GetField<AwakenChildren, bool>(awaken, "didAwaken")) {
+            return;
+        }
+
+        var targets = ReflectionHelper.GetField<AwakenChildren, List<GameObject>>(awaken, "awakenTarget");
+        var states = ReflectionHelper.GetField<AwakenChildren, bool[]>(awaken, "activeState");
+        if (targets == null || states == null) {
+            return;
+        }
+
+        for (var i = 0; i < targets.Count && i < states.Length; i++) {
+            if (!states[i] && (object) targets[i] != null) {
+                action.Invoke(targets[i]);
+            }
+        }
+    }
+#endif
+
+    /// <summary>
+    /// Pass a change of the 'active' of the children of an object to the entities of those children, while they are
+    /// watched, like <see cref="OnAnyDoActivateGameObject"/>. When a room loads after its fight was won, some fights turn
+    /// off all of their parts this way, the gates included (the arena in Abyss_17). Before, the entity of such a gate turned
+    /// it on again once it was known who simulates the room, and the gate stayed closed for good.
+    /// </summary>
+    private static void OnAnyActivateAllChildren(
+        ActivateAllChildren.orig_OnEnter orig,
+        HutongGames.PlayMaker.Actions.ActivateAllChildren self
+    ) {
+        var parent = WatchedHosts.Count > 0 && self.gameObject != null ? self.gameObject.Value : null;
+        if (parent == null || !parent.transform.Cast<Transform>().Any(child => WatchedHosts.ContainsKey(child.gameObject))) {
+            orig(self);
+            return;
+        }
+
+        foreach (Transform child in parent.transform) {
+            if (!WatchedHosts.TryGetValue(child.gameObject, out var entity) || entity.LetGameActivate(self.activate)) {
+                child.gameObject.SetActive(self.activate);
+            }
+        }
+
+        self.Finish();
+    }
+
+    /// <summary>
+    /// Whether the game may turn the host object on or off itself now. If not, the entity keeps what the game wanted, for
+    /// when it is known who simulates the room. The same choice as <see cref="OnDoActivateGameObject"/> makes.
+    /// </summary>
+    private bool LetGameActivate(bool active) {
+        if (Object.Host == null) {
+            return true;
+        }
+
+        if (_isSceneHostDetermined) {
+            return !(_isControlled && active);
+        }
+
+        _originalIsActive = active;
+        return false;
     }
 
     /// <summary>
@@ -1502,6 +1615,7 @@ internal class Entity {
             clientActive = _originalIsActive;
         }
 
+        var enteringDream = KeepPartsTakingPlayerAway();
         Object.Client.SetActive(false);
         Object.Host.SetActive(clientActive);
 
@@ -1608,6 +1722,14 @@ internal class Entity {
             fsm.SetState(snapshot.CurrentState);
             _restoringState = null;
             state.Actions = oldActions;
+        }
+
+        if (Type == EntityType.HollowKnight) {
+            RestoreHornetHold();
+        }
+
+        if (Type == EntityType.HollowKnight && !enteringDream) {
+            MonoBehaviourUtil.Instance.StartCoroutine(ContinueAfterDreamEntry());
         }
     }
 
@@ -1909,6 +2031,210 @@ internal class Entity {
     }
 
     /// <summary>
+    /// The event that the place where a boss is dream nailed sends when it takes the player into the dream (the Hollow
+    /// Knight, held by Hornet, for the Radiance).
+    /// </summary>
+    private const string DreamEntryEvent = "START DREAM ENTRY";
+
+    /// <summary>
+    /// The event of the Hollow Knight's dream entry for a hit of the dream nail.
+    /// </summary>
+    private const string NailHitEvent = "NAIL HIT";
+
+    /// <summary>
+    /// The state of the Hollow Knight's FSM in which Hornet starts to hold him, which also turns on his dream entry, and
+    /// the state in which he breaks free of her.
+    /// </summary>
+    private const string HornetHoldState = "H Collapse";
+    private const string BreakFreeState = "H StunOut";
+
+    /// <summary>
+    /// The state of the Hollow Knight's FSM while Hornet holds him, after <see cref="HornetHoldState"/>.
+    /// </summary>
+    private const string HornetHeldState = "H Collapsed";
+
+    /// <summary>
+    /// The scene host dream nailed the Hollow Knight, so the other players in the room go into the dream with them. Each
+    /// player's own copy of his dream entry does it, with their own player. A player who can't follow now stays, and gets
+    /// the knight back as their own game would have him when they take him over (see <see cref="ContinueAfterDreamEntry"/>).
+    /// </summary>
+    private void FollowIntoDream() {
+        if (Type != EntityType.HollowKnight || !_isControlled || Object.Client == null) {
+            return;
+        }
+
+        if (!CanFollowIntoDream()) {
+            Logger.Info("The scene host entered the dream, but our player can't follow now");
+            return;
+        }
+
+        foreach (Transform part in Object.Client.transform) {
+            if (!ChildVisibilityComponent.TakesPlayerAway(part)) {
+                continue;
+            }
+
+            foreach (var fsm in part.GetComponents<PlayMakerFSM>()) {
+                if (IsDreamEntry(fsm)) {
+                    MonoBehaviourUtil.Instance.StartCoroutine(Follow(fsm));
+                }
+            }
+        }
+
+        return;
+
+        IEnumerator Follow(PlayMakerFSM fsm) {
+            Logger.Info($"The scene host entered the dream from '{Object.Client.name}', following");
+
+            // Our copy can still be off if we came in just now: the scene host's was on, or it could not have taken them.
+            // Its FSM only starts in a later frame, so the hit waits until the FSM waits for it
+            fsm.gameObject.SetActive(true);
+            var end = Time.realtimeSinceStartup + 2f;
+            while (fsm && Time.realtimeSinceStartup < end) {
+                if (fsm.isActiveAndEnabled && fsm.Fsm.ActiveState != null &&
+                    fsm.Fsm.ActiveState.Transitions.Any(t => t.EventName == NailHitEvent)) {
+                    if (CanFollowIntoDream()) {
+                        Logger.Info($"Dream nailing our own '{fsm.gameObject.name}' to follow the scene host");
+                        fsm.SendEvent(NailHitEvent);
+                    } else {
+                        Logger.Info("Our player can't follow the scene host into the dream anymore");
+                    }
+
+                    yield break;
+                }
+
+                yield return null;
+            }
+
+            Logger.Warn($"Our '{(fsm ? fsm.gameObject.name : "dream entry")}' never waited for the dream nail, not following");
+        }
+    }
+
+    /// <summary>
+    /// Whether our own player can go into the dream now: alive, not respawning or changing scene already, and with Void
+    /// Heart. Without it their own game never has Hornet hold the Hollow Knight, so it would not allow the dream.
+    /// </summary>
+    private static bool CanFollowIntoDream() {
+        var hero = HeroController.SilentInstance;
+        var gameManager = global::GameManager.instance;
+        return hero && gameManager && gameManager.gameState == GlobalEnums.GameState.PLAYING &&
+               !gameManager.IsInSceneTransition && !hero.cState.dead && !hero.cState.hazardDeath &&
+               !hero.cState.hazardRespawning && !hero.cState.transitioning && HasVoidHeart();
+    }
+
+    /// <summary>
+    /// Whether our own player has Void Heart, which the game checks before Hornet holds the Hollow Knight.
+    /// </summary>
+    private static bool HasVoidHeart() => global::PlayerData.instance.GetBool("gotShadeCharm");
+
+    /// <summary>
+    /// Whether the given state of the boss's FSM is the one that its dream entry sends it to when it takes the player into
+    /// the dream ("Entering Dream" of the Hollow Knight, which waits for nothing while the player leaves).
+    /// </summary>
+    private static bool IsDreamEntryState(PlayMakerFSM fsm, string stateName) =>
+        fsm.FsmGlobalTransitions.Any(t => t.EventName == DreamEntryEvent && t.ToState == stateName);
+
+    /// <summary>
+    /// Whether the given FSM of a part is a dream entry: it waits for a hit of the dream nail and then changes the scene.
+    /// The body of the Hollow Knight changes the scene too, but is never hit like that.
+    /// </summary>
+    private static bool IsDreamEntry(PlayMakerFSM fsm) =>
+        fsm.FsmStates.Any(state => state.Transitions.Any(t => t.EventName == NailHitEvent)) &&
+        ChildVisibilityComponent.ChangesScene(fsm);
+
+    /// <summary>
+    /// Whether the given FSM of a part is the dream entry and was hit, so that it is taking our own player into the dream:
+    /// it has left the state that waits for the dream nail.
+    /// </summary>
+    private static bool IsEnteringDream(PlayMakerFSM fsm) {
+        var state = fsm.Fsm.ActiveState;
+        return fsm.isActiveAndEnabled && state != null && state.Name != fsm.Fsm.StartState &&
+               !state.Transitions.Any(t => t.EventName == NailHitEvent) && IsDreamEntry(fsm);
+    }
+
+    /// <summary>
+    /// Takes the parts of our copy that are taking our own player to another scene right now out of it, so that they go on
+    /// when the copy is turned off because we take over the entity. Otherwise our player would be left in the middle of it
+    /// without control: the Hollow Knight's dream entry, once hit (or told to follow the scene host), waits a moment before
+    /// the dream starts, and the scene host can leave in that time.
+    /// </summary>
+    /// <returns>Whether such a part was kept, so that our player is on the way into the dream.</returns>
+    private bool KeepPartsTakingPlayerAway() {
+        var kept = false;
+        foreach (var part in Object.Client.transform.Cast<Transform>().ToList()) {
+            if (!ChildVisibilityComponent.TakesPlayerAway(part) ||
+                !part.GetComponents<PlayMakerFSM>().Any(IsEnteringDream)) {
+                continue;
+            }
+
+            Logger.Info($"Part '{part.name}' of the client object takes our player into the dream, keeping it");
+            part.SetParent(null, true);
+            kept = true;
+        }
+
+        return kept;
+    }
+
+    /// <summary>
+    /// When we take over the Hollow Knight while Hornet holds him, turns on the parts of our host object that the start of
+    /// the hold turned on (see <see cref="HornetHoldState"/>), such as the collider that he lies on. The state that is
+    /// restored does not do it again, and our host object was off when it happened. Without that collider he fell out of
+    /// the room, out of reach of the dream nail, after the scene host left during the hold.
+    /// </summary>
+    private void RestoreHornetHold() {
+        foreach (var fsm in _fsms.Host) {
+            var start = fsm != null && fsm.ActiveStateName == HornetHeldState ? fsm.GetState(HornetHoldState) : null;
+            if (start == null) {
+                continue;
+            }
+
+            foreach (var action in start.Actions) {
+                if (action is not HutongGames.PlayMaker.Actions.ActivateGameObject { Enabled: true } activate) {
+                    continue;
+                }
+
+                var target = fsm.Fsm.GetOwnerDefaultTarget(activate.gameObject);
+                var active = activate.activate.Value;
+                if (target != null && target != Object.Host && target.activeSelf != active) {
+                    Logger.Info($"Entity ({Id}, {Type}) is held by Hornet, turning '{target.name}' {(active ? "on" : "off")}");
+                    target.SetActive(active);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// After the scene host went into the Radiance's dream, the Hollow Knight that we take over waits for nothing: he would
+    /// stay in Hornet's hold forever, and our player, who did not follow (dead, changing scene, or without Void Heart), could
+    /// not end the game. He goes on as he would in our own game without that dream nail. With Void Heart, Hornet holds him
+    /// again: there is time to dream nail him, and otherwise he breaks free and the fight ends with his body (ending B).
+    /// Without Void Heart he breaks free at once and the fight ends with his body (ending A). This waits until the FSMs have
+    /// started, so that the one that counts his phases is in its state when he breaks free and tells it so.
+    /// </summary>
+    private IEnumerator ContinueAfterDreamEntry() {
+        yield return null;
+        yield return null;
+
+        if (_isControlled || Object.Host == null) {
+            yield break;
+        }
+
+        foreach (var fsm in _fsms.Host) {
+            if (fsm == null || !IsDreamEntryState(fsm, fsm.ActiveStateName)) {
+                continue;
+            }
+
+            var next = HasVoidHeart() ? HornetHoldState : BreakFreeState;
+            if (fsm.GetState(next) == null) {
+                Logger.Warn($"Entity ({Id}, {Type}) waits in '{fsm.ActiveStateName}' and has no state '{next}'");
+                continue;
+            }
+
+            Logger.Info($"Entity ({Id}, {Type}) was left in '{fsm.ActiveStateName}', going on with '{next}'");
+            fsm.SetState(next);
+        }
+    }
+
+    /// <summary>
     /// Update the FSMs of the host entity to prepare for host transfer or disconnects.
     /// </summary>
     /// <param name="hostFsmData">Dictionary mapping FSM index to data.</param>
@@ -1937,6 +2263,10 @@ internal class Entity {
                     // Also propagate this state change to the EntityFsmActions class with the client FSM for the
                     // same index
                     EntityFsmActions.RegisterStateChange(_fsms.Client[fsmIndex].Fsm, stateName);
+
+                    if (IsDreamEntryState(hostFsm, stateName)) {
+                        FollowIntoDream();
+                    }
                 }
             }
 

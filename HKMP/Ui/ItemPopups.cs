@@ -176,9 +176,9 @@ internal class ItemPopups {
             text.font = UiFonts.UIFontRegular;
             text.fontSize = fontSize;
             text.alignment = TextAnchor.MiddleLeft;
-            text.horizontalOverflow = HorizontalWrapMode.Overflow;
-            text.verticalOverflow = VerticalWrapMode.Overflow;
-            // Long names get smaller instead of going out of the popup
+            // Long names get smaller instead of going out of the popup, which only works with text that wraps and is cut off
+            text.horizontalOverflow = HorizontalWrapMode.Wrap;
+            text.verticalOverflow = VerticalWrapMode.Truncate;
             text.resizeTextForBestFit = true;
             text.resizeTextMinSize = 13;
             text.resizeTextMaxSize = fontSize;

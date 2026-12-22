@@ -318,6 +318,7 @@ internal class ClientManager : IClientManager {
         _roomManager.ItemSync.AreItemsOn = () => _shareSaves && _serverSettings.AreItemsShared;
         _roomManager.ItemSync.IsEssenceOn = () => _shareSaves && _serverSettings.IsEssenceShared;
         _roomManager.IsWorldShared = () => _shareSaves;
+        _roomManager.AreBossesShared = () => _fullSynchronisation && !OwnBosses.IsOn;
 
         _pantheonSync = new PantheonSync(
             netClient,

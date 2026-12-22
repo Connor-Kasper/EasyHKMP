@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace Hkmp.Game.Client.Save; 
 
@@ -59,6 +60,41 @@ internal class PersistentItemKey : IEquatable<PersistentItemKey> {
     public static bool operator !=(PersistentItemKey left, PersistentItemKey right) {
         return !Equals(left, right);
     }
+
+    /// <summary>
+    /// The key under which the game saves the state of this object. Some objects carry their own ID or scene name, for
+    /// example a lever in Ruins1_05c that saves itself as part of Ruins1_05. Otherwise the game uses the name of the
+    /// object and its room.
+    /// </summary>
+    public static PersistentItemKey Of(PersistentBoolItem item) => new() {
+        Id = string.IsNullOrEmpty(item.persistentBoolData?.id) ? item.name : item.persistentBoolData.id,
+        SceneName = string.IsNullOrEmpty(item.persistentBoolData?.sceneName)
+            ? global::GameManager.GetBaseSceneName(item.gameObject.scene.name)
+            : item.persistentBoolData.sceneName
+    };
+
+    /// <inheritdoc cref="Of(PersistentBoolItem)"/>
+    public static PersistentItemKey Of(PersistentIntItem item) => new() {
+        Id = string.IsNullOrEmpty(item.persistentIntData?.id) ? item.name : item.persistentIntData.id,
+        SceneName = string.IsNullOrEmpty(item.persistentIntData?.sceneName)
+            ? global::GameManager.GetBaseSceneName(item.gameObject.scene.name)
+            : item.persistentIntData.sceneName
+    };
+
+    /// <summary>
+    /// Keys under which older versions of the mod saved objects that the game saves under another key, with that key.
+    /// </summary>
+    private static readonly Dictionary<PersistentItemKey, PersistentItemKey> OldKeys = new() {
+        [new PersistentItemKey { Id = "Shiny Item", SceneName = "Ruins1_05c" }] =
+            new PersistentItemKey { Id = "Shiny Item", SceneName = "Ruins1_05" },
+        [new PersistentItemKey { Id = "Shiny Item", SceneName = "Deepnest_26b" }] =
+            new PersistentItemKey { Id = "Shiny Item", SceneName = "Deepnest_26" }
+    };
+
+    /// <summary>
+    /// The key that the game uses for this key from a save file of an older version, or this key itself.
+    /// </summary>
+    public PersistentItemKey GetCurrent() => OldKeys.TryGetValue(this, out var key) ? key : this;
 
     /// <inheritdoc />
     public override string ToString() {

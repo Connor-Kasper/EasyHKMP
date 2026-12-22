@@ -91,12 +91,16 @@ internal class EnemyTargeting {
         On.LineOfSightDetector.Update += OnLineOfSightUpdate;
         On.AlertRange.OnTriggerEnter2D += OnAlertRangeEnter;
         On.AlertRange.OnTriggerExit2D += OnAlertRangeExit;
+        On.EnemyWakeRegion.OnTriggerEnter2D += OnWakeRegionEnter;
+        On.EnemyWakeRegion.OnTriggerExit2D += OnWakeRegionExit;
     }
 
     public void DeregisterHooks() {
         On.LineOfSightDetector.Update -= OnLineOfSightUpdate;
         On.AlertRange.OnTriggerEnter2D -= OnAlertRangeEnter;
         On.AlertRange.OnTriggerExit2D -= OnAlertRangeExit;
+        On.EnemyWakeRegion.OnTriggerEnter2D -= OnWakeRegionEnter;
+        On.EnemyWakeRegion.OnTriggerExit2D -= OnWakeRegionExit;
 
         Clear();
     }
@@ -267,6 +271,36 @@ internal class EnemyTargeting {
     }
 
     /// <summary>
+    /// A wake region, such as the one of a Fungling or a Fungoon, wakes its enemy when anything enters it and puts it to
+    /// sleep when anything leaves it. The bodies of other players touch it too, so the enemy fell asleep and stood still
+    /// next to a player as soon as another player left the region. Only our own player goes through here; the first other
+    /// player that enters and the last one that leaves are passed on by <see cref="BattleTriggers"/>.
+    /// </summary>
+    private void OnWakeRegionEnter(On.EnemyWakeRegion.orig_OnTriggerEnter2D orig, EnemyWakeRegion self, Collider2D other) {
+        if (IsOtherPlayer(other)) {
+            return;
+        }
+
+        orig(self, other);
+    }
+
+    /// <summary>
+    /// When our own player leaves a wake region, the enemy only sleeps if no other player is still in it.
+    /// </summary>
+    private void OnWakeRegionExit(On.EnemyWakeRegion.orig_OnTriggerExit2D orig, EnemyWakeRegion self, Collider2D other) {
+        if (IsOtherPlayer(other)) {
+            return;
+        }
+
+        var colliders = self.GetComponents<Collider2D>();
+        if (_getOtherPlayers.Invoke().Any(player => player && player.activeInHierarchy && IsInRange(colliders, player))) {
+            return;
+        }
+
+        orig(self, other);
+    }
+
+    /// <summary>
     /// Get the player that the given enemy should go after.
     /// </summary>
     private GameObject GetTarget(GameObject enemy, GameObject current, GameObject hero) {
@@ -292,8 +326,16 @@ internal class EnemyTargeting {
     /// Whether the body of a player touches a range, like the game checks it for our own player. Only checking where the
     /// player is would miss them in flat ranges, such as the one of Massive Moss Charger.
     /// </summary>
-    private static bool IsInRange(AlertRange range, GameObject player) {
-        if (!player || ReflectionHelper.GetField<AlertRange, Collider2D[]>(range, "colliders") is not { } colliders) {
+    private static bool IsInRange(AlertRange range, GameObject player) =>
+        IsInRange(ReflectionHelper.GetField<AlertRange, Collider2D[]>(range, "colliders"), player);
+
+    /// <summary>
+    /// Whether the body of a player touches any of the given colliders. A body that is switched off for a moment (in a
+    /// shadow dash) counts by where the player is. <see cref="BattleTriggers"/> uses this too, so that both agree whether
+    /// another player is still in a wake region.
+    /// </summary>
+    internal static bool IsInRange(Collider2D[] colliders, GameObject player) {
+        if (!player || colliders == null) {
             return false;
         }
 

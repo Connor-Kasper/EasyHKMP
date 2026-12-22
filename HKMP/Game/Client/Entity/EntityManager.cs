@@ -86,6 +86,7 @@ internal class EntityManager {
         _netClient = netClient;
         _getOtherPlayers = getOtherPlayers;
         _enemyTargeting = new EnemyTargeting(getOtherPlayers);
+        DreamPlatformComponent.GetOtherPlayers = getOtherPlayers;
         _entities = new Dictionary<ushort, Entity>();
         _receivedUpdates = new Queue<BaseEntityUpdate>();
     }

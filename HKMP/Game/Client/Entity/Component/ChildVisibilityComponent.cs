@@ -2,7 +2,9 @@ using System.Collections.Generic;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Util;
+using HutongGames.PlayMaker.Actions;
 using UnityEngine;
+using Logger = Hkmp.Logging.Logger;
 
 namespace Hkmp.Game.Client.Entity.Component;
 
@@ -29,6 +31,11 @@ internal class ChildVisibilityComponent : EntityComponent {
     /// is never this high.
     /// </summary>
     private const byte FlippedBit = 0x80;
+    /// <summary>
+    /// The bit of the second byte of a part of each player's own that says that it was taken out of the entity, as the
+    /// Hollow Knight's FSM takes his body out of him when he dies. Such parts have no damage or facing to send.
+    /// </summary>
+    private const byte ReleasedBit = 0x01;
 
     /// <summary>
     /// A child of the host object and the same child of the client object, with the components that are followed.
@@ -38,6 +45,16 @@ internal class ChildVisibilityComponent : EntityComponent {
         public HostClientPair<Renderer> Renderer;
         public HostClientPair<Collider2D[]> Colliders;
         public HostClientPair<DamageHero> DamageHero;
+        /// <summary>
+        /// Whether the part runs in each player's own game (see <see cref="TakesPlayerAway"/>), so that only whether it is
+        /// active and its colliders are enabled is followed.
+        /// </summary>
+        public bool IsOwn;
+        /// <summary>
+        /// Whether a part of each player's own was taken out of the entity by the player who simulates it. It stays set, so
+        /// that a player who takes over the entity, whose host object still holds the part, keeps saying so.
+        /// </summary>
+        public bool Released;
     }
 
     /// <summary>
@@ -62,6 +79,11 @@ internal class ChildVisibilityComponent : EntityComponent {
     /// </summary>
     private readonly ICollection<Transform> _hostPartsWithoutCopy;
 
+    /// <summary>
+    /// Whether data with another number of parts than ours was received and logged, so that it is logged only once.
+    /// </summary>
+    private bool _loggedOtherLength;
+
     public ChildVisibilityComponent(
         NetClient netClient,
         ushort entityId,
@@ -69,6 +91,7 @@ internal class ChildVisibilityComponent : EntityComponent {
         ICollection<Transform> hostPartsWithoutCopy
     ) : base(netClient, entityId, gameObject) {
         _hostPartsWithoutCopy = hostPartsWithoutCopy;
+        AddOwnParts(gameObject.Host.transform, gameObject.Client.transform);
         AddParts(gameObject.Host.transform, gameObject.Client.transform);
         if (!HasParts) {
             return;
@@ -82,6 +105,39 @@ internal class ChildVisibilityComponent : EntityComponent {
     }
 
     /// <summary>
+    /// Collect the parts that take the player to another scene (see <see cref="TakesPlayerAway"/>), first so that the limit
+    /// of parts never leaves them out. They run in each player's own game, with their own sprite, animation and children,
+    /// so only whether they are there and can be touched follows the player who simulates the entity. The server keeps that
+    /// for players who come in later, and the host object gets it for whoever takes over the entity. The place where the
+    /// Hollow Knight is dream nailed is turned on when Hornet holds him and can't be touched anymore when he breaks free:
+    /// without this, a player who came in after Hornet caught him, or who took him over, had no way into the dream.
+    /// </summary>
+    private void AddOwnParts(Transform host, Transform client) {
+        var clientIndex = 0;
+        for (var i = 0; i < host.childCount; i++) {
+            var hostChild = host.GetChild(i);
+            if (_hostPartsWithoutCopy.Contains(hostChild) || !TakesPlayerAway(hostChild)) {
+                continue;
+            }
+
+            var clientChild = FindSameChild(client, hostChild.name, ref clientIndex);
+            if (clientChild == null) {
+                continue;
+            }
+
+            _parts.Add(new Part {
+                Object = new HostClientPair<GameObject> { Host = hostChild.gameObject, Client = clientChild.gameObject },
+                Renderer = new HostClientPair<Renderer>(),
+                Colliders = new HostClientPair<Collider2D[]> {
+                    Host = hostChild.GetComponents<Collider2D>(), Client = clientChild.GetComponents<Collider2D>()
+                },
+                DamageHero = new HostClientPair<DamageHero>(),
+                IsOwn = true
+            });
+        }
+    }
+
+    /// <summary>
     /// Collect the children of the host and client object together that draw something or hurt the player, and the
     /// children that contain such children. The client object is a copy, so its children are in the same order.
     /// </summary>
@@ -91,7 +147,8 @@ internal class ChildVisibilityComponent : EntityComponent {
         var clientIndex = 0;
         for (var i = 0; i < host.childCount && _parts.Count < MaxParts; i++) {
             var hostChild = host.GetChild(i);
-            if (EntityRegistry.TryGetEntry(hostChild.gameObject, out _) || _hostPartsWithoutCopy.Contains(hostChild)) {
+            if (EntityRegistry.TryGetEntry(hostChild.gameObject, out _) || _hostPartsWithoutCopy.Contains(hostChild) ||
+                TakesPlayerAway(hostChild)) {
                 continue;
             }
 
@@ -145,6 +202,52 @@ internal class ChildVisibilityComponent : EntityComponent {
     }
 
     /// <summary>
+    /// Whether the given part is one of the parts of the Hollow Knight with an FSM that takes the player to another scene:
+    /// his body, which the player takes in to start the ending, and the place where the player dream nails him to fight
+    /// the Radiance. These parts run in each player's own game with their own player, so the game ends for every player in
+    /// the room. Following the scene host's part instead left the other players without a body to take in, stuck in the
+    /// room. Only the Hollow Knight's parts count: the same kind of FSM is also on parts that were never tested this way,
+    /// such as the corpse of White Defender and every item that Shiny Control gives (the reward of the Colosseum, the key of
+    /// Pale Lurker), whose FSM has a scene change that items don't use.
+    /// </summary>
+    public static bool TakesPlayerAway(Transform part) {
+        var parent = part.parent;
+        if (parent == null || part.GetComponent<PlayMakerFSM>() == null ||
+            !EntityRegistry.TryGetEntry(parent.gameObject, out var entry) || entry.Type != EntityType.HollowKnight) {
+            return false;
+        }
+
+        foreach (var fsm in part.GetComponents<PlayMakerFSM>()) {
+            if (ChangesScene(fsm)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the given FSM takes the player to another scene in one of its actions. Actions that are turned off don't
+    /// count, such as the unused direct scene change next to the dream transition of the Hollow Knight's dream entry.
+    /// </summary>
+    public static bool ChangesScene(PlayMakerFSM fsm) {
+        if (fsm.Fsm?.States == null) {
+            return false;
+        }
+
+        foreach (var state in fsm.Fsm.States) {
+            foreach (var action in state.Actions) {
+                if (action.Enabled &&
+                    action is BeginSceneTransition or CallMethodProper { methodName.Value: "ChangeToScene" }) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// The renderer of a sprite on the given object, if any. Particles are left out.
     /// </summary>
     private static Renderer GetRenderer(Transform transform) {
@@ -182,8 +285,20 @@ internal class ChildVisibilityComponent : EntityComponent {
             }
 
             state[i * 2] = (byte) flags;
+            if (part.IsOwn) {
+                // The Hollow Knight's FSM takes his body out of him and then turns him off, which resets his FSMs, so
+                // the state that did it can't tell players who come in later to take the body out of their copy
+                if (host.transform.parent != GameObject.Host.transform) {
+                    part.Released = true;
+                }
+
+                state[i * 2 + 1] = part.Released ? ReleasedBit : (byte) 0;
+                continue;
+            }
+
             var damage = part.DamageHero.Host != null ? part.DamageHero.Host.damageDealt & ~FlippedBit : 0;
-            state[i * 2 + 1] = (byte) (host.transform.localScale.x < 0f ? damage | FlippedBit : damage);
+            var flipped = host.transform.localScale.x < 0f;
+            state[i * 2 + 1] = (byte) (flipped ? damage | FlippedBit : damage);
         }
     }
 
@@ -231,7 +346,7 @@ internal class ChildVisibilityComponent : EntityComponent {
     private void KeepFacing() {
         for (var i = 0; i < _parts.Count; i++) {
             var client = _parts[i].Object.Client;
-            if (client != null && client.activeSelf) {
+            if (client != null && client.activeSelf && !_parts[i].IsOwn) {
                 SetFlipped(client, (_lastState[i * 2 + 1] & FlippedBit) != 0);
             }
         }
@@ -253,6 +368,13 @@ internal class ChildVisibilityComponent : EntityComponent {
     /// <inheritdoc />
     public override void Update(EntityNetworkData data, bool alreadyInSceneUpdate) {
         var length = data.Packet.ReadUShort();
+        if (length != _lastState.Length && !_loggedOtherLength) {
+            // The rooms of the two players differ, so no part can be matched. The dream entry and body of the Hollow
+            // Knight depend on this
+            _loggedOtherLength = true;
+            Logger.Warn($"Child visibility of '{GameObject.Client?.name}' has {length / 2} parts, ours has {_parts.Count}");
+        }
+
         if (!IsControlled || length != _lastState.Length) {
             return;
         }
@@ -266,10 +388,31 @@ internal class ChildVisibilityComponent : EntityComponent {
             var flags = _lastState[i * 2];
             var damage = _lastState[i * 2 + 1];
 
+            if (part.IsOwn && (damage & ReleasedBit) != 0) {
+                part.Released = true;
+                Release(part.Object.Client);
+            }
+
             // The host object gets it too, for when this player takes over the entity
             Apply(part, part.Object.Host, part.Renderer.Host, part.Colliders.Host, part.DamageHero.Host, flags, damage);
             Apply(part, part.Object.Client, part.Renderer.Client, part.Colliders.Client, part.DamageHero.Client, flags, damage);
         }
+    }
+
+    /// <summary>
+    /// Takes the given part of each player's own out of the client object, as the player who simulates the entity did, if
+    /// it is still in it. The copy of the Hollow Knight is turned off after his death, and his body would stay off in it.
+    /// The action that does it is only sent to players who are there and to those who come in within a few seconds, and
+    /// even then it is left out once the state that did it is over. The part of the host object stays in it: that object is
+    /// off, and the part only runs when this player takes over the entity before it dies.
+    /// </summary>
+    private void Release(GameObject part) {
+        if (part == null || GameObject.Client == null || part.transform.parent != GameObject.Client.transform) {
+            return;
+        }
+
+        Logger.Info($"Taking own part '{part.name}' out of '{GameObject.Client.name}', as the scene host did");
+        part.transform.SetParent(null, true);
     }
 
     /// <summary>
@@ -303,7 +446,9 @@ internal class ChildVisibilityComponent : EntityComponent {
             damageHero.damageDealt = damage & ~FlippedBit;
         }
 
-        SetFlipped(gameObject, (damage & FlippedBit) != 0);
+        if (!part.IsOwn) {
+            SetFlipped(gameObject, (damage & FlippedBit) != 0);
+        }
 
         var active = (flags & 1) != 0;
         if (gameObject.activeSelf != active) {

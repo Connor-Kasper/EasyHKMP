@@ -78,6 +78,18 @@ internal enum RoomEventType : byte {
     /// <summary>Other players took these objects. Only sent by the server.</summary>
     ItemsGone = 33,
 
+    /// <summary>
+    /// The player unlocked something in the world, such as a Stag Station. The server tells the others, with the name of the
+    /// player.
+    /// </summary>
+    Unlock = 34,
+
+    /// <summary>
+    /// The game of the player took away something that is counted, such as a relic sold to Lemm. Only for the server, which
+    /// takes it from the others with <see cref="ItemGrant"/>.
+    /// </summary>
+    ItemSpent = 35,
+
     /// <summary>Whether the player may change the Game Rules. Only sent by the server.</summary>
     RulePermission = 40
 }
@@ -130,7 +142,7 @@ internal class RoomEvent : IPacketData {
     /// Whether the event is about shared items, which go between a player and the server.
     /// </summary>
     public bool IsItem => Type is RoomEventType.ItemFound or RoomEventType.ItemGrant or RoomEventType.ItemReceived
-        or RoomEventType.ItemsGone;
+        or RoomEventType.ItemsGone or RoomEventType.ItemSpent;
 
     /// <summary>
     /// Whether only the server sends the event, about the player that gets it.

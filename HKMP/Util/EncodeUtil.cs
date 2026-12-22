@@ -437,8 +437,22 @@ public static class EncodeUtil {
         }
 
         foreach (var persistentBoolData in sceneData.PersistentBoolData) {
+            // Older versions saved some objects under another key, which only counts if it is set
+            var key = persistentBoolData.GetKey();
+            if (key.GetCurrent() != key && !persistentBoolData.Activated) {
+                continue;
+            }
+
+            // When the old and the new key are both in the list, the object is set if either of them is, in any order
+            if (!persistentBoolData.Activated &&
+                SaveDataMapping.Instance.PersistentBoolIndices.TryGetValue(key.GetCurrent(), out var boolIndex) &&
+                encodedSaveData.TryGetValue(boolIndex, out var encodedBool) &&
+                encodedBool.Length > 0 && encodedBool[0] == 1) {
+                continue;
+            }
+
             CheckEncodeAddData(
-                persistentBoolData.GetKey(), 
+                key.GetCurrent(),
                 SaveDataMapping.Instance.PersistentBoolIndices, 
                 persistentBoolData.Activated
             );

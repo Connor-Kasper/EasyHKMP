@@ -27,6 +27,13 @@ internal class HostWorldManager {
     private const float MaxGroundDistance = 10f;
 
     /// <summary>
+    /// How far below the bottom of a room (rooms start at a height of zero) the player can be, and how long they can keep
+    /// falling there, before they fell out of it.
+    /// </summary>
+    private const float FallOutDistance = 30f;
+    private const float FallOutTime = 2f;
+
+    /// <summary>
     /// Starts of the names of scenes that only work when entered in the normal way, such as dreams and arenas. Players
     /// that left there continue at their last bench.
     /// </summary>
@@ -45,7 +52,18 @@ internal class HostWorldManager {
     /// </summary>
     private PlayerLocation _spawnLocation;
 
+    /// <summary>
+    /// Whether the player was sent to their bench after falling out of a room, until they are there.
+    /// </summary>
+    private bool _isRescuing;
+
+    /// <summary>
+    /// Since when the player is falling below the room, or null.
+    /// </summary>
+    private float? _fallOutStart;
+
     public void Initialize() {
+        ModHooks.HeroUpdateHook += OnHeroUpdate;
         On.GameManager.SaveGame_int_Action1 += OnSaveGame;
         On.HeroController.LocateSpawnPoint += OnLocateSpawnPoint;
         On.HeroController.Respawn += OnRespawn;
@@ -85,6 +103,7 @@ internal class HostWorldManager {
         if (newScene.name == MenuScene) {
             _inHostWorld = false;
             _spawnLocation = null;
+            _isRescuing = false;
         }
     }
 
@@ -106,6 +125,9 @@ internal class HostWorldManager {
 
         // The game also uses this to remember the state of the scene
         self.SaveLevelState();
+
+        // And it adds the time played to the play time, which the screen after the ending shows
+        WorldPlayTime.Add();
 
         if (callback != null) {
             MonoBehaviourUtil.Instance.StartCoroutine(InvokeNextFrame());
@@ -162,5 +184,38 @@ internal class HostWorldManager {
 
         // Only the first spawn is at the last location, dying should go to the bench
         _spawnLocation = null;
+        _isRescuing = false;
+    }
+
+    /// <summary>
+    /// A player that fell out of the bottom of a room (as a lift could make happen) falls forever. On their own file,
+    /// quitting and continuing brings them to their bench. In the world of a host they would continue where they last
+    /// stood, which can be in the same room, so send them to their bench now.
+    /// </summary>
+    private void OnHeroUpdate() {
+        var hc = HeroController.instance;
+        var gm = global::GameManager.instance;
+        if (!_inHostWorld || _isRescuing || !hc || !gm || gm.gameState != GlobalEnums.GameState.PLAYING ||
+            hc.cState.dead || hc.cState.transitioning || hc.cState.onGround || gm.RespawningHero ||
+            hc.transform.position.y > -FallOutDistance ||
+            SceneUtil.IsNonGameplayScene(gm.sceneName) || BenchOnlyScenes.Any(gm.sceneName.StartsWith)) {
+            _fallOutStart = null;
+            return;
+        }
+
+        _fallOutStart ??= Time.unscaledTime;
+        if (Time.unscaledTime - _fallOutStart < FallOutTime) {
+            return;
+        }
+
+        Logger.Warn($"Fell out of {gm.sceneName} at {hc.transform.position}, continuing from the last bench");
+        _isRescuing = true;
+
+        if (hc.transform.parent) {
+            hc.transform.SetParent(null);
+            Object.DontDestroyOnLoad(hc.gameObject);
+        }
+
+        gm.ReadyForRespawn(false);
     }
 }

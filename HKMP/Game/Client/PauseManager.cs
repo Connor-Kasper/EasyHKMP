@@ -39,6 +39,11 @@ internal class PauseManager : IPauseManager {
         On.TransitionPoint.OnTriggerEnter2D += TransitionPointOnTryDoTransition;
 #endif
         On.HeroController.DieFromHazard += HeroControllerOnDieFromHazard;
+#if GAME_12620
+        On.GameManager.SetIsInventoryOpen += GameManagerOnSetIsInventoryOpen;
+        On.DisplayFrozenCamera.Freeze += DisplayFrozenCameraOnFreeze;
+        On.HeroController.CanOpenInventory += HeroControllerOnCanOpenInventory;
+#endif
 
         ModHooks.BeforePlayerDeadHook += OnDeath;
     }
@@ -57,6 +62,11 @@ internal class PauseManager : IPauseManager {
         On.TransitionPoint.OnTriggerEnter2D -= TransitionPointOnTryDoTransition;
 #endif
         On.HeroController.DieFromHazard -= HeroControllerOnDieFromHazard;
+#if GAME_12620
+        On.GameManager.SetIsInventoryOpen -= GameManagerOnSetIsInventoryOpen;
+        On.DisplayFrozenCamera.Freeze -= DisplayFrozenCameraOnFreeze;
+        On.HeroController.CanOpenInventory -= HeroControllerOnCanOpenInventory;
+#endif
 
         ModHooks.BeforePlayerDeadHook -= OnDeath;
     }
@@ -84,6 +94,77 @@ internal class PauseManager : IPauseManager {
             SetTimeScale(1f);
         }
     }
+
+#if GAME_12620
+    /// <summary>
+    /// Callback method for the GameManager#SetIsInventoryOpen method.
+    /// Since game version 1.5.12620 opening the inventory (and the map in it) pauses the game: time scale 0 and the
+    /// paused sound. While connected the world has to keep going, like in the pause menu, otherwise the enemies of
+    /// this player stop (also for the others if this player is the scene host) and this player can't be hit.
+    /// Closing still runs the original method, which sets everything back to normal. If the player disconnects while
+    /// the inventory is open, the world keeps running until the inventory is closed.
+    /// </summary>
+    /// <param name="orig">The original method.</param>
+    /// <param name="self">The GameManager instance.</param>
+    /// <param name="isOpen">Whether the inventory opens.</param>
+    private void GameManagerOnSetIsInventoryOpen(
+        On.GameManager.orig_SetIsInventoryOpen orig,
+        global::GameManager self,
+        bool isOpen
+    ) {
+        if (isOpen && _netClient.IsConnected) {
+            // The inventory takes control right after this with RelinquishControlNotVelocity, which keeps the speed
+            // (harmless while time stands still). With time running the hero would slide on behind the menu, so stop
+            // the hero like the inventory of earlier game versions did (RelinquishControl -> ResetMotion).
+            var hero = HeroController.instance;
+            if (hero != null && !hero.controlReqlinquished) {
+                ReflectionHelper.CallMethod(hero, "ResetMotion");
+            }
+
+            return;
+        }
+
+        orig(self, isOpen);
+    }
+
+    /// <summary>
+    /// Callback method for the DisplayFrozenCamera#Freeze method.
+    /// When the inventory opens, the game stops drawing the world and shows a blurred picture of the screen instead.
+    /// While connected the world keeps going, so it is still drawn behind the inventory.
+    /// </summary>
+    /// <param name="orig">The original method.</param>
+    /// <param name="self">The DisplayFrozenCamera instance.</param>
+    private void DisplayFrozenCameraOnFreeze(On.DisplayFrozenCamera.orig_Freeze orig, DisplayFrozenCamera self) {
+        if (_netClient.IsConnected && Hkmp.Ui.Chat.ChatBox.IsInventoryOpen()) {
+            return;
+        }
+
+        orig(self);
+    }
+
+    /// <summary>
+    /// Callback method for the HeroController#CanOpenInventory method.
+    /// Since game version 1.5.12620 the inventory can also be opened in the air, because it pauses the game. While
+    /// connected time keeps running, so the hero would fall without control behind the menu. Like in earlier game
+    /// versions the inventory then only opens when the hero is on the ground (not in the air or on a wall).
+    /// </summary>
+    /// <param name="orig">The original method.</param>
+    /// <param name="self">The HeroController instance.</param>
+    /// <returns>Whether the inventory can be opened.</returns>
+    private bool HeroControllerOnCanOpenInventory(
+        On.HeroController.orig_CanOpenInventory orig,
+        HeroController self
+    ) {
+        if (!orig(self)) {
+            return false;
+        }
+
+        // As in 1.5.78: not in the air and not on a wall, unless sitting on a bench
+        return !_netClient.IsConnected ||
+               self.cState.onGround && self.hero_state != ActorStates.airborne ||
+               PlayerData.instance.GetBool("atBench");
+    }
+#endif
 
     /// <summary>
     /// Callback method for the InputHandler#Update method.

@@ -29,6 +29,7 @@ internal class SharedItemEntry {
 
     /// <summary>
     /// The names of the values of PlayerData with how much is added, or the new value for things that are not counted.
+    /// What a player spent is added as a negative amount.
     /// </summary>
     [JsonProperty("items")]
     public Dictionary<string, int> Items { get; set; } = new();

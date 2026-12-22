@@ -93,6 +93,16 @@ internal class SharedItems {
             _entries[entry.Source] = entry;
         }
 
+        // Older versions saved some objects under another key than the game, so who took one still has it
+        foreach (var entry in Log.Entries) {
+            var source = GetCurrentSource(entry.Source);
+            if (source != entry.Source && !_entries.ContainsKey(source)) {
+                _entries.Remove(entry.Source);
+                _entries[source] = entry;
+                entry.Source = source;
+            }
+        }
+
         MergeWorld();
     }
 
@@ -123,6 +133,11 @@ internal class SharedItems {
     /// Whether the kind of something is shared.
     /// </summary>
     private bool IsKindOn(string name) => SharedItemTable.GetKind(name) is { } kind ? _kinds.Contains(kind) : _areItemsOn;
+
+    /// <summary>
+    /// Whether something that a player has or does not have is shared now.
+    /// </summary>
+    public bool IsShared(string name) => _areItemsOn && IsKindOn(name);
 
     /// <summary>
     /// Whether what an entry gives is shared now.
@@ -255,6 +270,28 @@ internal class SharedItems {
 
     private static string GetLevelSource(string name, int level) => $"{name}#{level}";
 
+    /// <summary>
+    /// Get the source of an object as the game saves it, for a source from an older version, see
+    /// <see cref="PersistentItemKey.GetCurrent"/>.
+    /// </summary>
+    private static string GetCurrentSource(string source) {
+        var separator = source.LastIndexOf('|');
+        if (separator < 0) {
+            return source;
+        }
+
+        var key = new PersistentItemKey {
+            Id = source.Substring(0, separator),
+            SceneName = source.Substring(separator + 1)
+        }.GetCurrent();
+        return $"{key.Id}|{key.SceneName}";
+    }
+
+    /// <summary>
+    /// The start of the source of what a player spent. It is no value, so such an entry comes from nothing in the world.
+    /// </summary>
+    private const string SpentSource = "Spent";
+
     private static bool IsTrue(byte[] value) => value is { Length: > 0 } && value[0] == 1;
 
     /// <summary>
@@ -344,6 +381,11 @@ internal class SharedItems {
 
             var values = new List<float> { GetSourceIndex(entry.Source) };
             foreach (var item in entry.Items) {
+                // The Pale Ore that an upgrade of the nail cost, while Pale Ore is not shared any more
+                if (item.Value < 0 && !IsCounterOn(item.Key)) {
+                    continue;
+                }
+
                 if (SharedItemTable.TryGetIndex(item.Key, out var index)) {
                     values.AddRange([index, item.Value]);
                 }
@@ -497,7 +539,17 @@ internal class SharedItems {
         } else if (SharedItemTable.Levels.TryGetValue(name, out var firstLevel)) {
             var level = ToNumber(value);
             if (level >= firstLevel && level <= 4 && IsReal(GetSave(player), name)) {
-                Share(player, GetLevelSource(name, level), new Dictionary<string, int> { [name] = level });
+                var items = new Dictionary<string, int> { [name] = level };
+
+                // The others pay for an upgrade of the nail together with getting it. Every upgrade only counts once, so when
+                // two players buy the same one, nobody loses the Pale Ore for it twice. The name of the upgrade comes first,
+                // because that decides what kind of item this is
+                if (name == SharedItemTable.NailUpgrades && SharedItemTable.GetNailOre(level) is var ore and > 0 &&
+                    IsCounterOn(SharedItemTable.Ore)) {
+                    items[SharedItemTable.Ore] = -ore;
+                }
+
+                Share(player, GetLevelSource(name, level), items);
             }
         }
     }
@@ -513,7 +565,29 @@ internal class SharedItems {
             case RoomEventType.ItemReceived:
                 HandleReceived(player, roomEvent.Key);
                 break;
+            case RoomEventType.ItemSpent:
+                HandleSpent(player, roomEvent);
+                break;
         }
+    }
+
+    /// <summary>
+    /// The game of a player took away something that is counted, such as a relic that they sold. While that kind is shared,
+    /// the others lose it too: also those who are not connected or join later, through an entry with a negative amount. Pale
+    /// Ore does not get here, see <see cref="OnSaveUpdate"/>.
+    /// </summary>
+    private void HandleSpent(ServerPlayerData player, RoomEvent roomEvent) {
+        var values = roomEvent.Values;
+        if (roomEvent.Key is < 0 or > ushort.MaxValue || values.Length != 1 ||
+            values[0] is not (>= 1 and <= SharedItemTable.MaxSpent) || values[0] != (int) values[0] ||
+            !Mapping.PlayerDataIndices.TryGetValue((ushort) roomEvent.Key, out var counter) ||
+            !SharedItemTable.Spendable.Contains(counter) || !IsCounterOn(counter)) {
+            return;
+        }
+
+        // Each time is new, so every entry has a source of its own
+        var id = Log.Entries.Count == 0 ? 1 : Log.Entries[Log.Entries.Count - 1].Id + 1;
+        Share(player, $"{SpentSource}#{counter}#{id}", new Dictionary<string, int> { [counter] = -(int) values[0] });
     }
 
     /// <summary>

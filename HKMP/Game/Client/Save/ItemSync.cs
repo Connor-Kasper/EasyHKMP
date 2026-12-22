@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using GlobalEnums;
+using Hkmp.Game.Server.Save;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Ui;
 using Hkmp.Util;
@@ -35,6 +36,12 @@ internal class ItemSync {
     /// How long in seconds to wait for more of the same before showing it, such as the Essence of several orbs.
     /// </summary>
     private const float MessageTime = 1f;
+
+    /// <summary>
+    /// How long in seconds an open shop or a conversation with Cornifer is watched at most after the local player got
+    /// something from another player, see <see cref="RefreshTrades"/>.
+    /// </summary>
+    private const float TradeTime = 60f;
 
     /// <summary>
     /// How long in seconds the game takes at most between the Essence of a boss and storing that it was taken.
@@ -98,8 +105,106 @@ internal class ItemSync {
         ["trinket2"] = "INV_NAME_TRINKET2",
         ["trinket3"] = "INV_NAME_TRINKET3",
         ["trinket4"] = "INV_NAME_TRINKET4",
-        [SharedItemTable.Essence] = "INV_NAME_DREAMCORE"
+        [SharedItemTable.Essence] = "INV_NAME_DREAMCORE",
+        ["hasMap"] = "INV_NAME_MAP",
+        ["hasQuill"] = "INV_NAME_QUILL",
+        ["hasPinBench"] = "PIN_NAME_BENCH",
+        ["hasPinCocoon"] = "PIN_NAME_COCOON",
+        ["hasPinDreamPlant"] = "PIN_NAME_DREAMPLANT",
+        ["hasPinShop"] = "PIN_NAME_SHOP",
+        ["hasPinSpa"] = "PIN_NAME_SPA",
+        ["hasPinStag"] = "PIN_NAME_STAG",
+        ["hasPinTram"] = "PIN_NAME_TRAM",
+        ["hasPinGhost"] = "PIN_NAME_GHOST",
+        ["hasMarker_r"] = "MARKER_R_NAME",
+        ["hasMarker_b"] = "MARKER_B_NAME",
+        ["hasMarker_y"] = "MARKER_Y_NAME",
+        ["hasMarker_w"] = "MARKER_W_NAME",
+        [SharedItemTable.Journal] = "INV_NAME_JOURNAL",
+        // The first nail is the one that the player starts with
+        [SharedItemTable.NailUpgrades] = "INV_NAME_NAIL"
     };
+
+    /// <summary>
+    /// The damage of the nail before upgrades, and what each upgrade adds.
+    /// </summary>
+    private const int BaseNailDamage = 5;
+    private const int NailDamagePerUpgrade = 4;
+
+    /// <summary>
+    /// The upgrades of the nail that the Nailsmith has. After the last one he leaves his hut.
+    /// </summary>
+    private const int MaxNailUpgrades = 4;
+
+    /// <summary>
+    /// The room of the Nailsmith and his object, with the states of his conversation in which nobody talks to him.
+    /// </summary>
+    private const string NailsmithRoom = "Room_nailsmith";
+    private const string NailsmithName = "Nailsmith";
+    private static readonly string[] NailsmithQuietStates = ["Init", "Idle"];
+
+    /// <summary>
+    /// The FSMs of a shop: the shop itself, the list of what it sells and the question whether to buy it. Also the states in
+    /// which the shop is closed.
+    /// </summary>
+    private const string ShopFsm = "shop_control";
+    private const string ShopListFsm = "Item List Control";
+    private const string ShopConfirmFsm = "Confirm Control";
+    private static readonly string[] ShopQuietStates = ["Init", "Set Figurehead", "Idle"];
+
+    /// <summary>
+    /// The states of the question whether to buy, before it can be answered.
+    /// </summary>
+    private static readonly string[] ShopConfirmStartStates = ["Init", "Set Text"];
+
+    /// <summary>
+    /// The variable of the conversation of Cornifer with the map that he sells, and that of the Nailsmith with how many
+    /// upgrades the player had when it started.
+    /// </summary>
+    private const string CorniferMapVariable = "Got Map Bool";
+    private const string NailsmithUpgradesVariable = "Upgrades Completed";
+
+    /// <summary>
+    /// The FSM of conversations and of doors with a question, their state in which they ask something with Yes and No, and the
+    /// box for such questions.
+    /// </summary>
+    private const string ConversationFsm = "Conversation Control";
+    private const string QuestionState = "Send Text";
+    private const string QuestionBoxName = "Text YN";
+
+    /// <summary>
+    /// The time in seconds between checks whether another player opened the door in the room.
+    /// </summary>
+    private const float DoorCheckTime = 0.1f;
+
+    private const string QuestionBoxFsm = "Dialogue Page Control";
+
+    /// <summary>
+    /// The rooms where something asks whether to use up one of something that is counted: the object that asks, what it asks
+    /// for, and what the game stores when it was used there. These are all that the game has, besides the Nailsmith and
+    /// shops: the doors to Jiji, the Royal Waterways and the Pleasure House, the coffin of the Godseeker, Jiji and Jinn.
+    /// </summary>
+    private static readonly Dictionary<string, (string Name, string Counter, string Mark)> Askers = new() {
+        ["Town"] = ("Jiji Door", "simpleKeys", "jijiDoorUnlocked"),
+        ["Ruins1_05b"] = ("Waterways Machine", "simpleKeys", "openedWaterwaysManhole"),
+        ["Ruins2_04"] = ("Bathhouse Door/Inspect", "simpleKeys", "bathHouseOpened"),
+        ["GG_Waterways"] = ("Godseeker Waterways/Coffin", "simpleKeys", "godseekerUnlocked"),
+        ["Room_Ouiji"] = ("Jiji NPC", "rancidEggs", null),
+        ["Room_Jinn"] = ("Jinn NPC", "rancidEggs", null)
+    };
+
+    /// <summary>
+    /// The states of <see cref="Askers"/> from where they look how many the player has until they take one. Some then set the
+    /// number that they saw minus one, so it must not change in between.
+    /// </summary>
+    private static readonly HashSet<string> AskingStates = [
+        "Key?", "Got Key?", "Box Up YN", QuestionState, "Yes",
+        // Jiji
+        "Convo Choice", "Meet 1", "Meet 2", "Greet", "Has Shade?", "Check Location", "Found shade", "Not Found",
+        "Shade Offered?", "First Offer", "Offer", "Have Eggs?", "Box Down 2",
+        // Jinn
+        "Has Egg?", "Has Egg? R", "Accept", "Box Up 3", "Accept Msg", "Accept Msg 2", "Box Down 3"
+    ];
 
     /// <summary>
     /// Something that the server gives to the local player.
@@ -121,10 +226,20 @@ internal class ItemSync {
     /// </summary>
     private class Message {
         /// <summary>
-        /// The picture, name and number of each item.
+        /// The picture, name and number of each item, and what it is in PlayerData.
         /// </summary>
-        public List<(Sprite Icon, string Name, int Count)> Items { get; } = [];
+        public List<(Sprite Icon, string Name, int Count, string Key)> Items { get; } = [];
         public float Time { get; set; }
+
+        /// <summary>
+        /// The player that got or spent it, or an empty string if others had it before the rule was on.
+        /// </summary>
+        public string Finder { get; set; }
+
+        /// <summary>
+        /// Whether the other player spent these, so the local player lost them too.
+        /// </summary>
+        public bool IsSpent { get; set; }
     }
 
     private readonly Action<RoomEvent> _send;
@@ -153,6 +268,14 @@ internal class ItemSync {
     private readonly Dictionary<string, Message> _messages = new();
 
     /// <summary>
+    /// Whether the local player got something from another player that an open shop or Cornifer may still sell to them, since
+    /// when, and the lists of shops and conversations that were already handled since then.
+    /// </summary>
+    private bool _isTradeStale;
+    private float _tradeTime;
+    private readonly HashSet<PlayMakerFSM> _handledTrades = [];
+
+    /// <summary>
     /// The orb of Essence that the local player touches right now.
     /// </summary>
     private DreamPlantOrb _orb;
@@ -166,6 +289,11 @@ internal class ItemSync {
     private PlayMakerFsm _markFsm;
     private string _mark;
     private float _markTime;
+
+    /// <summary>
+    /// When to check again whether another player opened the door in the room.
+    /// </summary>
+    private float _nextDoorCheck;
 
     /// <summary>
     /// Essence that the local player got a second time.
@@ -244,12 +372,23 @@ internal class ItemSync {
     private int OnSetInt(string name, int value) {
         try {
             if (SharedItemTable.Counters.Contains(name)) {
+                value = Mathf.Max(0, value);
+
                 var added = value - PlayerData.instance.GetIntInternal(name);
                 if (added > 0 && !OnAdd(name, added)) {
                     return value - added;
                 }
+
+                if (added < 0 && SharedItemTable.Spendable.Contains(name)) {
+                    OnSpend(name, -added);
+                }
             } else {
+                if (name == SharedItemTable.NailUpgrades) {
+                    value = OnUpgradeNail(value);
+                }
+
                 OnSetMark(name, value);
+                CheckUnlock(name, value);
             }
         } catch (Exception e) {
             Logger.Error($"Could not check change of {name}:\n{e}");
@@ -262,6 +401,7 @@ internal class ItemSync {
         if (value) {
             try {
                 OnSetMark(name, 1);
+                CheckUnlock(name, 1);
 
                 // Some objects only store that they were taken a while later
                 if (AreItemsOn.Invoke() && SharedItemTable.OneTime.Contains(name) && GetItem(out var key, out var index)) {
@@ -325,6 +465,42 @@ internal class ItemSync {
     }
 
     /// <summary>
+    /// The game of the local player took away something that is counted, such as a relic sold to Lemm. The server takes it
+    /// from the others too if that kind is shared.
+    /// </summary>
+    private void OnSpend(string name, int amount) {
+        if (!AreItemsOn.Invoke() || !SharedItemTable.TryGetIndex(name, out var index)) {
+            return;
+        }
+
+        Logger.Info($"Spent {amount} {name}, telling the server");
+        _send.Invoke(new RoomEvent {
+            Type = RoomEventType.ItemSpent,
+            Key = index,
+            Values = [Mathf.Min(amount, SharedItemTable.MaxSpent)]
+        });
+    }
+
+    /// <summary>
+    /// The Nailsmith of the local player upgrades the nail. An upgrade from another player that came in between would make it
+    /// one too many, after which his conversation can not go on, so there are never more than he has.
+    /// </summary>
+    /// <returns>The number of upgrades that the player has now.</returns>
+    private static int OnUpgradeNail(int value) {
+        value = Mathf.Min(value, MaxNailUpgrades);
+
+        // He sets the damage of the upgrade that he made just before this
+        var pd = PlayerData.instance;
+        var damage = BaseNailDamage + NailDamagePerUpgrade * value;
+        if (pd.nailDamage < damage) {
+            pd.nailDamage = damage;
+            PlayMakerFSM.BroadcastEvent("UPDATE NAIL DAMAGE");
+        }
+
+        return value;
+    }
+
+    /// <summary>
     /// The game marks that the local player got something that only exists once.
     /// </summary>
     private void OnSetMark(string name, int value) {
@@ -373,10 +549,7 @@ internal class ItemSync {
         }
     }
 
-    private static PersistentItemKey GetKey(PersistentBoolItem item) => new() {
-        Id = item.name,
-        SceneName = global::GameManager.GetBaseSceneName(item.gameObject.scene.name)
-    };
+    private static PersistentItemKey GetKey(PersistentBoolItem item) => PersistentItemKey.Of(item);
 
     /// <summary>
     /// Handle that the local player gets something.
@@ -400,7 +573,9 @@ internal class ItemSync {
             }
         }
 
-        _grants.Add(grant);
+        // In the order in which it happened, which can be another one than that of the messages
+        var next = _grants.FindIndex(other => other.Id > grant.Id);
+        _grants.Insert(next < 0 ? _grants.Count : next, grant);
     }
 
     /// <summary>
@@ -420,9 +595,36 @@ internal class ItemSync {
             _extraEssence = 0;
         }
 
+        // Players who got the last upgrade from another player before the Nailsmith left for them too
+        var pd = PlayerData.instance;
+        if (pd.nailSmithUpgrades >= MaxNailUpgrades && !pd.nailsmithCliff && CanGive() && !IsTalkingToNailsmith()) {
+            SendNailsmithAway();
+            _sendChanges.Invoke();
+        }
+
+        CheckOpenedDoor();
+
         if (_grants.Count > 0 && CanGive()) {
             var isTaking = Object.FindObjectsOfType<PersistentBoolItem>().Any(IsTaking);
-            var given = _grants.Where(grant => CanGive(grant, isTaking)).ToList();
+            var isTrading = _grants.Any(IsForTrade) && (IsTalkingToNailsmith() || IsShopOpen());
+            var askedCounter = _grants.Any(IsForQuestion) ? GetAskedCounter() : null;
+            if (isTrading) {
+                CheckNailsmithQuestion();
+            }
+
+            // What changes the same counted thing is given in order, so something spent that has to wait is never taken
+            // after a later pickup, which would take that pickup from a player who had none to lose
+            var waiting = new HashSet<string>();
+            var given = new List<Grant>();
+            foreach (var grant in _grants) {
+                var counters = grant.Items.Select(item => item.Key).Where(SharedItemTable.Counters.Contains).ToList();
+                if (!counters.Any(waiting.Contains) && CanGive(grant, isTaking, isTrading, askedCounter)) {
+                    given.Add(grant);
+                } else {
+                    waiting.UnionWith(counters);
+                }
+            }
+
             foreach (var grant in given) {
                 _grants.Remove(grant);
                 try {
@@ -433,6 +635,10 @@ internal class ItemSync {
             }
 
             if (given.Count > 0) {
+                _isTradeStale = true;
+                _tradeTime = Time.time;
+                _handledTrades.Clear();
+
                 // These belong together: what the player has now, and that they got it
                 _sendChanges.Invoke();
                 foreach (var grant in given) {
@@ -441,9 +647,13 @@ internal class ItemSync {
             }
         }
 
+        if (_isTradeStale && (RefreshTrades() || Time.time > _tradeTime + TradeTime)) {
+            _isTradeStale = false;
+        }
+
         foreach (var pair in _messages.Where(pair => Time.time > pair.Value.Time + MessageTime).ToList()) {
             _messages.Remove(pair.Key);
-            Show(pair.Key, pair.Value);
+            Show(pair.Value);
         }
     }
 
@@ -462,7 +672,15 @@ internal class ItemSync {
     /// </summary>
     /// <param name="grant">What they get.</param>
     /// <param name="isTaking">Whether they are taking something at this moment, which can be the same thing.</param>
-    private static bool CanGive(Grant grant, bool isTaking) {
+    /// <param name="isTrading">Whether they talk to the Nailsmith or have a shop open.</param>
+    /// <param name="askedCounter">What they are asked to use up, or null.</param>
+    private static bool CanGive(Grant grant, bool isTaking, bool isTrading, string askedCounter) {
+        // What the Nailsmith, a shop or a door counts on must not change while the player is busy there, however long that
+        // takes. Something spent after that is still taken away, so nothing is spent twice
+        if (isTrading && IsForTrade(grant) || askedCounter != null && grant.Items.Any(item => item.Key == askedCounter)) {
+            return false;
+        }
+
         if (Time.time > grant.Time + MaxWait) {
             return true;
         }
@@ -477,9 +695,251 @@ internal class ItemSync {
         return !isTaking;
     }
 
+    /// <summary>
+    /// Whether a grant changes what the Nailsmith or a shop counts on: an upgrade of the nail, or something that another
+    /// player spent.
+    /// </summary>
+    private static bool IsForTrade(Grant grant) =>
+        grant.Items.Any(item => item.Key == SharedItemTable.NailUpgrades || item.Value < 0);
+
+    /// <summary>
+    /// Whether a grant changes how many the local player has of something that they can be asked to use up.
+    /// </summary>
+    private static bool IsForQuestion(Grant grant) =>
+        grant.Items.Any(item => Askers.Values.Any(asker => asker.Counter == item.Key));
+
+    /// <summary>
+    /// Get what the local player is being asked to use up, such as a Simple Key for a door. Says no for them if what is
+    /// waiting for them leaves none of it, or if another player just used one for the same thing.
+    /// </summary>
+    /// <returns>The name of what is counted, or null if nothing asks for it now.</returns>
+    private string GetAskedCounter() {
+        if (!Askers.TryGetValue(global::GameManager.instance.sceneName ?? "", out var asker)) {
+            return null;
+        }
+
+        var (name, counter, mark) = asker;
+        var holder = GameObject.Find(name);
+        var fsm = holder ? FSMUtility.LocateFSM(holder, ConversationFsm) : null;
+        if (!fsm || !AskingStates.Contains(fsm.ActiveStateName)) {
+            return null;
+        }
+
+        if (fsm.ActiveStateName == QuestionState) {
+            var pd = PlayerData.instance;
+            var count = _grants
+                .SelectMany(grant => grant.Items)
+                .Where(item => item.Key == counter)
+                .Aggregate(pd.GetIntInternal(counter), (current, item) => Mathf.Max(0, current + item.Value));
+            if (count == 0 || mark != null && pd.GetBoolInternal(mark)) {
+                AnswerQuestionNo($"Another player used {counter}, not using one here");
+            }
+        }
+
+        return counter;
+    }
+
+    /// <summary>
+    /// The doors of <see cref="Askers"/> that another player opened with a Simple Key only looked open after entering the room
+    /// again, so the local player could use another key on them. Open them right away, and say no for the local player if they
+    /// are being asked for a key just then. The door to the Royal Waterways is opened with the other changes of the world.
+    /// </summary>
+    private void CheckOpenedDoor() {
+        if (Time.time < _nextDoorCheck || !CanGive()) {
+            return;
+        }
+
+        _nextDoorCheck = Time.time + DoorCheckTime;
+
+        var sceneName = global::GameManager.instance.sceneName ?? "";
+        if (!Askers.TryGetValue(sceneName, out var asker) || asker.Mark == null ||
+            !PlayerData.instance.GetBoolInternal(asker.Mark)) {
+            return;
+        }
+
+        var holder = GameObject.Find(asker.Name);
+        var fsm = holder ? FSMUtility.LocateFSM(holder, ConversationFsm) : null;
+        if (!fsm) {
+            return;
+        }
+
+        if (fsm.ActiveStateName == QuestionState) {
+            AnswerQuestionNo($"Another player opened {asker.Name}, not using {asker.Counter} here");
+            return;
+        }
+
+        // After pressing up, the hero first walks to the door without control, while the door still looks idle. It gives the
+        // control back at the end of its question, so opening it now would leave the hero without control for good
+        if (HeroController.SilentInstance.controlReqlinquished) {
+            return;
+        }
+
+        // The game turns this collider off itself for a door that is open
+        var collider = holder.GetComponent<Collider2D>();
+        if (fsm.ActiveStateName != "Idle" || !collider || !collider.enabled) {
+            return;
+        }
+
+        switch (sceneName) {
+            case "Town":
+                collider.enabled = false;
+                fsm.SetState("Tween Antic");
+                break;
+            case "Ruins2_04":
+                collider.enabled = false;
+                var door = holder.transform.parent;
+                door.Find("Closed")?.gameObject.SetActive(false);
+                door.Find("Open")?.gameObject.SetActive(true);
+                if (door.Find("door_Ruin_Elevator")?.GetComponent<Collider2D>() is { } entrance) {
+                    entrance.enabled = true;
+                }
+
+                break;
+            case "GG_Waterways":
+                // Shows the Godseeker like when entering the room again
+                fsm.SetState("Inactive");
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Say no for the local player when the Nailsmith asks whether to buy an upgrade that they get from another player as soon
+    /// as they are done talking to him.
+    /// </summary>
+    private void CheckNailsmithQuestion() {
+        var fsm = GetNailsmithFsm();
+        if (!fsm || fsm.ActiveStateName != QuestionState ||
+            fsm.FsmVariables.FindFsmInt(NailsmithUpgradesVariable) is not { } upgrades) {
+            return;
+        }
+
+        if (_grants.Any(grant => grant.Items.Any(item =>
+                item.Key == SharedItemTable.NailUpgrades && item.Value > upgrades.Value
+            ))) {
+            AnswerQuestionNo($"Getting nail upgrade {upgrades.Value + 1} from another player, not buying it");
+        }
+    }
+
+    /// <summary>
+    /// Whether a shop is open, such as that of Iselda or Lemm.
+    /// </summary>
+    private static bool IsShopOpen() => Object.FindObjectsOfType<PlayMakerFSM>()
+        .Any(fsm => fsm.FsmName == ShopFsm && !ShopQuietStates.Contains(fsm.ActiveStateName));
+
+    /// <summary>
+    /// A shop that is open shows what the local player could buy when it opened, and Cornifer asks whether to buy his map.
+    /// Show the shop again without what they got from another player just now, and say no for them when they are asked to
+    /// buy that, so nobody pays for what they already have. Tried again in the next frames while a shop or question is busy,
+    /// at most for <see cref="TradeTime"/>.
+    /// </summary>
+    /// <returns>Whether that is done, or there was nothing to do.</returns>
+    private bool RefreshTrades() {
+        var pd = PlayerData.instance;
+        var isDone = true;
+        foreach (var fsm in Object.FindObjectsOfType<PlayMakerFSM>()) {
+            if (fsm.FsmName == ShopFsm && !ShopQuietStates.Contains(fsm.ActiveStateName)) {
+                isDone &= RefreshShop(fsm, pd);
+            } else if (fsm.FsmName == ConversationFsm && fsm.ActiveStateName != "Idle" &&
+                       !_handledTrades.Contains(fsm) &&
+                       fsm.FsmVariables.FindFsmString(CorniferMapVariable)?.Value is { Length: > 0 } mapName &&
+                       pd.GetBoolInternal(mapName)) {
+                // He checked whether he can sell it when the conversation started, so wait for his question
+                if (fsm.ActiveStateName == QuestionState &&
+                    AnswerQuestionNo($"Already got {mapName} from another player, not buying it from Cornifer")) {
+                    _handledTrades.Add(fsm);
+                } else {
+                    isDone = false;
+                }
+            }
+        }
+
+        return isDone;
+    }
+
+    /// <summary>
+    /// Show an open shop again without what the local player has now.
+    /// </summary>
+    /// <returns>Whether that is done, or the shop does that itself.</returns>
+    private bool RefreshShop(PlayMakerFSM shop, PlayerData pd) {
+        var fsms = shop.GetComponentsInChildren<PlayMakerFSM>();
+        var list = fsms.FirstOrDefault(fsm => fsm.FsmName == ShopListFsm);
+        var confirm = fsms.FirstOrDefault(fsm => fsm.FsmName == ShopConfirmFsm);
+
+        // The question whether to buy is not ready to be answered yet
+        if (confirm && ShopConfirmStartStates.Contains(confirm.ActiveStateName)) {
+            return false;
+        }
+
+        // The list starts at the item that the shop remembers from before the question, which can be past the end when the
+        // list is shorter now. The shop gets stuck on that, so start at the top
+        if ((!list || list.ActiveStateName == "Idle") && shop.FsmVariables.FindFsmInt("Current Item") is { } currentItem) {
+            currentItem.Value = 0;
+        }
+
+        // After the question, the shop builds its list again by itself
+        if (confirm && confirm.ActiveStateName == "Listen") {
+            if (confirm.FsmVariables.FindFsmString("PD Bool Name")?.Value is { Length: > 0 } boolName &&
+                pd.GetBoolInternal(boolName)) {
+                Logger.Info($"Already got {boolName} from another player, not buying it");
+                AnswerNo(confirm, confirm.gameObject);
+            }
+
+            return true;
+        }
+
+        // Without a list, the shop is still talking and builds the list later
+        if (!list || _handledTrades.Contains(list)) {
+            return true;
+        }
+
+        // Not while it moves to another item
+        if (list.ActiveStateName != "Idle") {
+            return false;
+        }
+
+        // Like after a purchase: it builds the list again
+        list.SetState("Init");
+        _handledTrades.Add(list);
+        return true;
+    }
+
+    /// <summary>
+    /// Say no for the local player in the box with a question, such as when Cornifer asks whether to buy a map that they got
+    /// from another player while he talked.
+    /// </summary>
+    /// <param name="reason">Why, for the log.</param>
+    /// <returns>Whether that is done, not while the question is still being written.</returns>
+    private static bool AnswerQuestionNo(string reason) {
+        var question = Object.FindObjectsOfType<PlayMakerFSM>().FirstOrDefault(fsm =>
+            fsm.FsmName == QuestionBoxFsm && fsm.gameObject.name == QuestionBoxName
+        );
+        if (!question || question.ActiveStateName != "Ready for Input") {
+            return false;
+        }
+
+        Logger.Info(reason);
+        AnswerNo(question, question.FsmVariables.FindFsmGameObject("UI List")?.Value);
+        return true;
+    }
+
+    /// <summary>
+    /// Choose No in a question with Yes and No, like the player does.
+    /// </summary>
+    /// <param name="question">The FSM that waits for the choice.</param>
+    /// <param name="choices">The object with the list of choices.</param>
+    private static void AnswerNo(PlayMakerFSM question, GameObject choices) {
+        var list = choices ? FSMUtility.LocateFSM(choices, "ui_list") : null;
+        if (!list) {
+            return;
+        }
+
+        list.FsmVariables.GetFsmInt("Current Item").Value = list.FsmVariables.GetFsmInt("Cancel Item").Value;
+        question.SendEvent("UI SELECTION MADE");
+    }
+
     private static IEnumerable<PersistentBoolItem> FindObjects(PersistentItemKey key) =>
         Object.FindObjectsOfType<PersistentBoolItem>(true)
-            .Where(item => item.name == key.Id && GetKey(item).SceneName == key.SceneName);
+            .Where(item => GetKey(item) == key);
 
     private static PlayMakerFSM GetItemFsm(PersistentBoolItem item) =>
         FSMUtility.FindFSMWithPersistentBool(item.GetComponents<PlayMakerFSM>());
@@ -510,16 +970,26 @@ internal class ItemSync {
         }
 
         // Everything that came with a counted thing, such as that it is gone from a shop, is not worth a message
-        var hasCounter = grant.Items.Any(item => SharedItemTable.Counters.Contains(item.Key));
+        var hasCounter = grant.Items.Any(item => SharedItemTable.Counters.Contains(item.Key) && item.Value > 0);
+
+        // Who bought the same upgrade of the nail in the meantime already paid for it
+        var hasUpgrade = grant.Items.Any(item =>
+            item.Key == SharedItemTable.NailUpgrades && PlayerData.instance.GetIntInternal(item.Key) >= item.Value
+        );
 
         foreach (var item in grant.Items) {
             Logger.Info($"Got shared item {grant.Id} from {grant.Finder}: {item.Key} {item.Value}");
 
-            if (SharedItemTable.Counters.Contains(item.Key)) {
+            if (SharedItemTable.Counters.Contains(item.Key) && item.Value < 0) {
+                var spent = hasUpgrade ? 0 : Spend(item.Key, -item.Value);
+                if (spent > 0) {
+                    AddMessage(grant.Finder, item.Key, -spent);
+                }
+            } else if (SharedItemTable.Counters.Contains(item.Key)) {
                 Add(item.Key, item.Value);
                 AddMessage(grant.Finder, item.Key, item.Value);
             } else {
-                if (SetValue(item.Key, item.Value) && !hasCounter) {
+                if (SetValue(item.Key, item.Value) && !hasCounter && !SharedItemTable.Silent.Contains(item.Key)) {
                     AddMessage(grant.Finder, item.Key, item.Value);
                 }
 
@@ -570,6 +1040,19 @@ internal class ItemSync {
     }
 
     /// <summary>
+    /// Take away something that is counted, because another player spent it. Never below zero, for players who had less
+    /// before the rule was on.
+    /// </summary>
+    /// <returns>How many the player lost.</returns>
+    private static int Spend(string name, int amount) {
+        var pd = PlayerData.instance;
+        var current = pd.GetIntInternal(name);
+        var spent = Mathf.Max(0, Mathf.Min(amount, current));
+        pd.SetIntInternal(name, current - spent);
+        return spent;
+    }
+
+    /// <summary>
     /// Give something that is not counted, with everything that the game does then.
     /// </summary>
     /// <returns>Whether the player did not have it yet.</returns>
@@ -580,6 +1063,11 @@ internal class ItemSync {
             // The game can already say that charm 36 would be Void Heart, because it is in the world, without the charm itself
             if (pd.GetIntInternal(name) >= value && (name != SharedItemTable.RoyalCharmState || pd.gotCharm_36)) {
                 return false;
+            }
+
+            if (name == SharedItemTable.NailUpgrades) {
+                UpgradeNail(value);
+                return true;
             }
 
             if (name == SharedItemTable.RoyalCharmState) {
@@ -633,9 +1121,87 @@ internal class ItemSync {
         } else if (name == "hasAcidArmour") {
             // Acid in the room becomes safe
             PlayMakerFSM.BroadcastEvent("GET ACID ARMOUR");
+        } else if (SharedItemTable.AreaMaps.ContainsKey(name) || name.StartsWith("hasPin")) {
+            UpdateMap(name);
+        } else if (name.StartsWith("hasMarker")) {
+            pd.hasMarker = true;
         }
 
         return SharedItemTable.OneTime.Contains(name);
+    }
+
+    /// <summary>
+    /// Show a new map or pin on the map, like the shop of Iselda does when it sells one.
+    /// </summary>
+    private static void UpdateMap(string name) {
+        var pd = PlayerData.instance;
+        var isPin = name.StartsWith("hasPin");
+        if (isPin) {
+            pd.hasPin = true;
+        } else {
+            // Without this, the map does not open at all
+            pd.hasMap = true;
+            global::GameManager.instance.CheckAllMaps();
+        }
+
+        var gameMap = global::GameManager.instance.gameMap;
+        if (gameMap && gameMap.GetComponent<GameMap>() is { } map) {
+            map.SetupMap(isPin);
+        }
+    }
+
+    /// <summary>
+    /// Give the nail of an upgrade like the Nailsmith does, without the cost. The nail never gets worse.
+    /// </summary>
+    private static void UpgradeNail(int upgrades) {
+        var pd = PlayerData.instance;
+        upgrades = Mathf.Min(upgrades, MaxNailUpgrades);
+        pd.nailSmithUpgrades = upgrades;
+        pd.nailDamage = Mathf.Max(pd.nailDamage, BaseNailDamage + NailDamagePerUpgrade * upgrades);
+        pd.honedNail = true;
+
+        // The attacks of the knight read the damage again
+        PlayMakerFSM.BroadcastEvent("UPDATE NAIL DAMAGE");
+
+        if (upgrades == MaxNailUpgrades) {
+            SendNailsmithAway();
+        }
+    }
+
+    /// <summary>
+    /// Get the FSM of the conversation with the Nailsmith in his hut, if the local player is there and he did not leave.
+    /// </summary>
+    private static PlayMakerFSM GetNailsmithFsm() {
+        var gameManager = global::GameManager.instance;
+        if (!gameManager || gameManager.sceneName != NailsmithRoom) {
+            return null;
+        }
+
+        var nailsmith = GameObject.Find(NailsmithName);
+        return nailsmith ? FSMUtility.LocateFSM(nailsmith, ConversationFsm) : null;
+    }
+
+    /// <summary>
+    /// Whether the local player talks to the Nailsmith in his hut right now.
+    /// </summary>
+    private static bool IsTalkingToNailsmith() {
+        var fsm = GetNailsmithFsm();
+        return fsm && !NailsmithQuietStates.Contains(fsm.ActiveStateName);
+    }
+
+    /// <summary>
+    /// After the last upgrade, the Nailsmith leaves his hut for the cliff, like he does after his own last upgrade. Without
+    /// this, talking to him gets stuck, because he has nothing left to offer.
+    /// </summary>
+    private static void SendNailsmithAway() {
+        PlayerData.instance.SetBoolInternal("nailsmithCliff", true);
+        Logger.Info("The Nailsmith has made every upgrade, he leaves his hut");
+
+        // If the player is in his hut, he checks again whether he is still there
+        var fsm = GetNailsmithFsm();
+        if (fsm && fsm.ActiveStateName == "Idle") {
+            fsm.SetState("Idle");
+        }
     }
 
     private static void AddCharm(int id) {
@@ -742,21 +1308,29 @@ internal class ItemSync {
     }
 
     private void AddMessage(string finder, string name, int value) {
-        if (!_messages.TryGetValue(finder, out var message)) {
-            _messages[finder] = message = new Message();
+        // What another player spent is shown apart from what they found
+        var isSpent = value < 0;
+        var messageKey = isSpent ? "-" + finder : finder;
+        if (!_messages.TryGetValue(messageKey, out var message)) {
+            _messages[messageKey] = message = new Message { Finder = finder, IsSpent = isSpent };
         }
 
         message.Time = Time.time;
 
         var text = GetName(name, value);
-        var count = SharedItemTable.Counters.Contains(name) ? value : 1;
+        var count = SharedItemTable.Counters.Contains(name) ? Mathf.Abs(value) : 1;
         var index = message.Items.FindIndex(item => item.Name == text);
         if (index >= 0) {
             count += message.Items[index].Count;
             message.Items.RemoveAt(index);
         }
 
-        message.Items.Add((ItemIcons.Get(name, value), text, count));
+        // Of something that gets better, only the best that the player got now
+        if (SharedItemTable.Levels.ContainsKey(name)) {
+            message.Items.RemoveAll(item => item.Key == name);
+        }
+
+        message.Items.Add((ItemIcons.Get(name, Mathf.Abs(value)), text, count, name));
     }
 
     /// <summary>
@@ -769,8 +1343,12 @@ internal class ItemSync {
             if (name == "gotCharm_40" && PlayerData.instance.grimmChildLevel == 5) {
                 key += "_N";
             }
+        } else if (SharedItemTable.AreaMaps.TryGetValue(name, out var areaKey)) {
+            return GetMapName(areaKey);
         } else if (!NameKeys.TryGetValue(name, out key)) {
             return name;
+        } else if (name == SharedItemTable.NailUpgrades) {
+            key += value + 1;
         } else if (SharedItemTable.Levels.ContainsKey(name) && name != SharedItemTable.RoyalCharmState) {
             key += value;
         }
@@ -778,8 +1356,98 @@ internal class ItemSync {
         return GameLanguage.Get(key, "UI");
     }
 
-    private static void Show(string finder, Message message) {
+    /// <summary>
+    /// Whether the game is in English, the language of the texts of the mod.
+    /// </summary>
+    private static bool IsEnglish() => GameLanguage.CurrentLanguage().ToString() == "EN";
+
+    /// <summary>
+    /// Get the name of the map of an area, such as "Greenpath Map". The game has no such names, only the area and "Map", so
+    /// in other languages it is the name of the area with the word of the game for a map.
+    /// </summary>
+    private static string GetMapName(string areaKey) {
+        var area = GameLanguage.Get(areaKey, "UI");
+        return IsEnglish() ? area + " Map" : $"{area} ({GameLanguage.Get("INV_NAME_MAP", "UI")})";
+    }
+
+    /// <summary>
+    /// Get the name of a Stag Station, in other languages the one in the menu of the Stag.
+    /// </summary>
+    private static string GetStationName((string Name, string MenuKey) station) =>
+        IsEnglish() ? station.Name : GameLanguage.Get(station.MenuKey, "StagMenu");
+
+    /// <summary>
+    /// Tell the others when the local player unlocks something in the world, such as a Stag Station, or upgrades the nail.
+    /// Only what the game of the local player does itself gets here: values from the server, a loaded save and shared items
+    /// are set without this.
+    /// </summary>
+    private void CheckUnlock(string name, int value) {
+        var gameManager = global::GameManager.instance;
+        if (!SharedItemTable.IsAnnounced(name) || !HeroController.SilentInstance || !gameManager ||
+            gameManager.gameState == GameState.MAIN_MENU || !SharedItemTable.TryGetIndex(name, out var index)) {
+            return;
+        }
+
+        var pd = PlayerData.instance;
+        if (name == SharedItemTable.NailUpgrades ? value <= pd.GetIntInternal(name) : pd.GetBoolInternal(name)) {
+            return;
+        }
+
+        Logger.Info($"Unlocked {name} {value}, telling the others");
+        _send.Invoke(new RoomEvent { Type = RoomEventType.Unlock, Key = index, Values = [value] });
+    }
+
+    /// <summary>
+    /// Show that another player unlocked something in the world, upgraded the nail or freed a grub.
+    /// </summary>
+    public void ApplyUnlock(RoomEvent roomEvent) {
+        if (!SaveDataMapping.Instance.PlayerDataIndices.TryGetValue((ushort) roomEvent.Key, out var name) ||
+            roomEvent.Values.Length < 2) {
+            return;
+        }
+
+        var value = (int) roomEvent.Values[0];
+        var isShared = roomEvent.Values[1] > 0;
+        var player = roomEvent.Text;
+        string title, text;
+        Sprite icon;
+        if (SharedItemTable.StagStations.TryGetValue(name, out var station)) {
+            title = GetStationName(station);
+            text = isShared ? $"{player} opened it \u2014 you can travel there too" : $"Opened by {player}";
+            icon = ItemIcons.Get(ItemIcons.StagStation, 0);
+        } else if (SharedItemTable.AreaMaps.TryGetValue(name, out var areaKey)) {
+            title = GetMapName(areaKey);
+            text = $"{player} got this map. Maps are not shared";
+            icon = ItemIcons.Get(name, 1);
+        } else if (name == SharedItemTable.NailUpgrades) {
+            title = GetName(name, value);
+            text = isShared ? GetNailText(player) : $"{player} upgraded the nail. Upgrades are not shared";
+            icon = ItemIcons.Get(name, value);
+        } else if (name == ServerSaveData.GrubsVarName) {
+            title = $"Grub freed ({value}/{SharedItemTable.MaxGrubs})";
+            text = $"Freed by {player}";
+            icon = ItemIcons.Get(ItemIcons.Grub, 0);
+        } else {
+            return;
+        }
+
+        UiManager.ItemPopups.Add(icon, title, text);
+        Logger.Info($"{title}: {text}");
+    }
+
+    /// <summary>
+    /// The text under an upgrade of the nail that the local player got from another player.
+    /// </summary>
+    private static string GetNailText(string player) => $"{player} upgraded the nail \u2014 yours is upgraded too";
+
+    private static void Show(Message message) {
+        var finder = message.Finder;
         var text = finder == "" ? "Others already had this" : $"Found by {finder}";
+        if (message.IsSpent) {
+            var isSold = message.Items.All(item => item.Key.StartsWith("trinket"));
+            var isOne = message.Items.Count == 1 && message.Items[0].Count == 1;
+            text = $"{finder} {(isSold ? "sold" : "used")} {(isOne ? "it" : "them")} \u2014 yours {(isOne ? "is" : "are")} gone too";
+        }
 
         var essence = GetName(SharedItemTable.Essence, 0);
 
@@ -787,7 +1455,8 @@ internal class ItemSync {
         var shown = message.Items.Count > ItemPopups.MaxRows ? ItemPopups.MaxRows - 1 : message.Items.Count;
         foreach (var item in message.Items.Take(shown)) {
             var number = item.Name == essence ? $"{item.Count} " : item.Count > 1 ? $"{item.Count} x " : "";
-            UiManager.ItemPopups.Add(item.Icon, number + item.Name, text);
+            var itemText = item.Key == SharedItemTable.NailUpgrades && finder != "" ? GetNailText(finder) : text;
+            UiManager.ItemPopups.Add(item.Icon, number + item.Name, itemText);
         }
 
         if (message.Items.Count > shown) {

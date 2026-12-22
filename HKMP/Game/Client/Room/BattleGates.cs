@@ -16,6 +16,11 @@ internal class BattleGates {
     private const string CloseEvent = "BG CLOSE";
 
     /// <summary>
+    /// The variable of gates that are closed from the start and only open when something else is done.
+    /// </summary>
+    private const string StartClosedVariable = "Start Closed";
+
+    /// <summary>
     /// How visible a gate is for a player that can walk through it.
     /// </summary>
     private const float OpenAlpha = 0.45f;
@@ -37,6 +42,13 @@ internal class BattleGates {
         /// Whether the local player can walk through it.
         /// </summary>
         public bool IsPassable { get; set; }
+
+        /// <summary>
+        /// Whether the gate was closed when the room loaded and has not opened since. Such a gate is not the gate of a fight
+        /// but a locked door, like the two that close off the lever in Ruins2_01 until the Great Husk Sentry is killed, so
+        /// nobody can walk through it.
+        /// </summary>
+        public bool IsLocked { get; set; }
     }
 
     /// <summary>
@@ -80,6 +92,13 @@ internal class BattleGates {
         var heroCollider = hero.GetComponent<Collider2D>();
         foreach (var gate in _gates.Where(gate => gate.Object && gate.Collider)) {
             if (!gate.Collider.enabled) {
+                // Once open, it closes like the gate of any other fight
+                gate.IsLocked = false;
+                SetPassable(gate, heroCollider, false);
+                continue;
+            }
+
+            if (gate.IsLocked) {
                 SetPassable(gate, heroCollider, false);
                 continue;
             }
@@ -161,10 +180,11 @@ internal class BattleGates {
                 Object = fsm.gameObject,
                 Collider = collider,
                 Sprite = fsm.GetComponent<tk2dSprite>(),
-                Inside = inside
+                Inside = inside,
+                IsLocked = fsm.FsmVariables.FindFsmBool(StartClosedVariable)?.Value == true
             });
 
-            Logger.Info($"Found arena gate '{fsm.name}' at {position}, arena: {inside}, flat: {isFlat}, start: {start}");
+            Logger.Info($"Found arena gate '{fsm.name}' at {position}, arena: {inside}, flat: {isFlat}, start: {start}, locked: {gates[gates.Count - 1].IsLocked}");
         }
 
         return gates;

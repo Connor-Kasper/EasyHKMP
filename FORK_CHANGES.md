@@ -213,5 +213,148 @@ Changes made in December 2026:
   called HKMP. With a second copy of HKMP in another folder of Mods, the Modding API started neither ("Duplicate mod
   detected"): the installer now moves such copies to Mods\Disabled, and the title screen tells players with such a copy
   what to do.
+- Sleeping enemies with a wake region (Funglings, Fungoons) no longer fall asleep and freeze next to the simulating
+  player when another player walks away from them. The region wakes its enemy when anything enters it and puts it to
+  sleep when anything leaves it, and other players' bodies count too: now only our own player goes through it, it only
+  sleeps when no other player is still in it, and the first other player to enter or the last to leave is passed on
+  like other areas that wake enemies.
+- Fixed: in dream rooms (the Dream Nail room, the dreams of Failed Champion, Soul Tyrant and Lost Kin, and the Backer
+  Shrine) platforms stopped appearing near a player once someone had fallen back into the room, while others stayed out
+  where nobody was. Each game counted the players near a platform from messages and only showed or hid it when that
+  count changed. A fall makes the player leave and enter the room again, so the room changes hands and the other copy of
+  each platform is used: that copy had never been shown, but the counts said it was. Now every game decides by itself,
+  each frame, for all players in the room: a platform appears while any player is in its inner area and disappears once
+  no player is in its outer area, like the game does for its own player. Nothing is sent for it any more. The falling
+  platforms of the Dream Nail sequence (which the game shows when it switches them on) are unchanged.
+- Fixed: a player who was not next to the large door at the end of King's Pass when another player broke it got a black
+  screen. The door breaking in that player's game faded the screen out for going to Dirtmouth, before the mod kept the
+  player in King's Pass. Now the door just opens for them, with its sound, and only players next to it go along.
+- Fixed: walking into a room of one of the big lifts (Forgotten Crossroads to the City of Tears, the City of Tears to the
+  Resting Grounds) could drop the player out of the bottom of the room, where they fell forever with the camera left
+  behind. The game sets "liftArrival" when a lift leaves a room with the player in it, and the lift in the next room
+  takes out the player standing in it and clears it. The mod shared this value with the whole world, and the arriving
+  player's clearing was never sent (a player only becomes scene host just after the room has loaded), so after anyone's
+  first ride everybody else's next lift room took them as if they came by lift. It is no longer shared, values of it in
+  a world or save file are ignored, and it is forgotten when the player enters a room any other way than by lift. A
+  player in the world of a host who still falls out of the bottom of a room is now sent to their bench, because
+  leaving and joining again brings them back where they last stood.
+- Fixed: players could walk through gates that the game keeps closed until something is done, like the two gates of
+  the City of Tears room Ruins2_01 that close off the lever to a shortcut until the Great Husk Sentry is killed. The mod
+  lets players walk into a fight whose gates are closed, and took these locked gates for the gates of a fight. Gates
+  that are closed when the room loads (22 gates in 19 rooms, among them the rooms of False Knight, Gruz Mother, Hornet,
+  Soul Master, Dung Defender and Uumuu) now stay solid until they open the normal way.
+- The inventory (and the map page in it) no longer pauses the game while connected. Since Hollow Knight 1.5.12620
+  opening it sets the time scale to 0 and shows a blurred still picture of the screen, so the enemies of that player
+  stood still (also for the others when that player was the scene host) and that player could not be hit. While
+  connected the world now keeps going behind the inventory and is still drawn there, like in the pause menu and like the
+  inventory of earlier game versions. Playing alone it still pauses. Because time keeps running, the hero stops when the
+  inventory opens (the new game only takes away control and keeps the speed, so the hero slid on behind the menu), and
+  while connected the inventory opens only when the hero is on the ground (not in the air or on a wall), as in game
+  version 1.5.78. Disconnecting while the inventory is open keeps the world running until the inventory is closed.
+- Fixed: some levers, gates and floors were only switched in the game of the player who hit them, like the two levers of
+  the City of Tears room Ruins1_05c that open its gates. The game saves some objects under an ID or a room other than
+  their own name and room (the levers in Ruins1_05c count as Ruins1_05, the lever in Ruins1_31b and the gate in
+  Ruins1_31 share one key, the Fungus3_04 lever drops the Garden Slide Floor, the Hall of Gods statue cages, a Shiny
+  Item in Deepnest_26b), and the mod looked them up by name and room, so it never sent them and never switched them for
+  the others. The mod now uses the key the game itself saves. Worlds that already shared the Rancid Egg of Ruins1_05c or
+  the Tram Pass of Deepnest_26b under the old key keep them. The gate in Ruins1_31 now also opens right away for players
+  in that room when someone pulls its lever in Ruins1_31b, and the arena of Ruins1_31b (its Battle Scene v2 saves under
+  Ruins1_31) is shared like the other arenas. A scan of all 501 rooms of the game also found 25 world objects the shared
+  save did not know at all, now shared like the others: 20 masks that hide secret areas (Remasker, Inverse Remasker,
+  Secret Mask), two breakable walls (Crossroads_27, Fungus1_12), a vine platform (Fungus1_21) and two of the grubs of
+  the Collector (Ruins2_11). Each of the Collector's three bottles counts as one grub (in 1.5.78, where the game saves
+  the three as one bottle, that one still counts as three).
+- Fixed: a player in the world of a host saw a play time of "0m 0s" on the screen after the ending, and the game gave
+  them the speedrun achievements for it (the end in under 10 and 5 hours, 100% in under 20 hours). The game only adds
+  the time played when it saves, and players in a host's world never save. The play time is now that of the world: every
+  player adds their time to it every 10 seconds and sends it, and the server and everyone keep the highest time, so the
+  time that players play together counts once. The host's save file shows the same time, which now also counts the time
+  that friends played while the host was paused. The percentage on that screen was already each player's own.
+- Fixed: dream warriors attacked at once when a player came into their room with shared enemies, before anyone woke
+  them with the Dream Nail: Elder Hu, No Eyes and Markoth even without the Dream Nail, Xero and Gorb once it was there
+  (their part of the room only loads then). The game turns them on for a moment while the room loads to prepare them
+  (AwakenChildren) and off again right after; the mod registered them in between, noted them as active and turned them
+  on for the player who simulates the room, and for everyone else through the shared state. The state that the game
+  gives back is noted now (also for the part of the room that loads later, which showed Xero and Gorb to the others).
+  Only game version 1.5.12620 prepares them this way.
+- Fixed: with shared enemies (and shared bosses), a player who did not simulate the room could not start a dream warrior fight. Their ghost went away and the
+  music started, but the warrior stayed off for everyone, because only the scene host's game turns it on. Dream-nailing
+  the ghost of any of the seven warriors now starts the fight in the game of every player in the room, so the scene host
+  turns the warrior on and the ghost goes away for everyone, whoever woke it.
+  the others. The mod now uses the key the game itself saves. Worlds that already shared the Rancid Egg of Ruins1_05c
+  or the Tram Pass of Deepnest_26b under the old key keep them. The gate in Ruins1_31 now also opens right away for
+  players in that room when someone pulls its lever in Ruins1_31b. A scan of all 501 rooms of the game also found 25
+  world objects the shared save did not know at all, now shared like the others: 20 masks that hide secret areas
+  (Remasker, Inverse Remasker, Secret Mask), two breakable walls (Crossroads_27, Fungus1_12), a vine platform
+  (Fungus1_21) and two of the grubs of the Collector (Ruins2_11). Each of the Collector's three bottles counts as one
+  grub (in 1.5.78, where the game saves the three as one bottle, that one still counts as three).
+- Fixed: the switch in the Forgotten Crossroads room Crossroads_03 that opens its two gates only opened them in the game of
+  the player who hit it; the others saw them open only after leaving the room. Its FSM has a name of its own ("toll
+  switch") that the mod did not know as a lever, so it only took over the saved state. It now opens the gates right away
+  for everyone in the room.
+- Fixed: after a room was loaded again while the player was already in it (for example dying and coming back at a bench
+  in the same room), that player's game ignored what the others set off there until they left the room: bridge levers
+  (the two bridges in Fungus2_21), breakable objects and poles, falling stalactites, dropping platforms, cut vines,
+  jelly eggs, lifeblood cocoons and some lifts. They now happen for that player too.
+- Fixed: when the Hollow Knight was beaten, only one player could end the game and the others were stuck in his room.
+  His body, which the player takes in to start the ending, now works in every player's own game, so each player in the
+  room takes in the body and sees the cinematic and the credits of their ending (with or without Void Heart). Before,
+  the other players' copy of the body followed the scene host's and stopped halfway. When the scene host dream nails
+  the Hollow Knight held by Hornet, the other players in the room go into the dream with them, instead of staying
+  behind with a knight that waits for nobody.
+- Fixed: Shared Items did not cover maps or the Hunter's Journal, so a player whose friend bought a map still could not open
+  the map at all. Worse, the journal is picked up from the floor in the Hunter's room, and that object counted as a shared
+  item: once one player took it, it was gone for the others too, but they never got the journal. Shared Items has two new
+  kinds, on by default: "Maps" (the map itself, the quill, the map of each area, and the pins and markers from Iselda) and
+  "Hunter's Journal". They work like the other one-time items: everyone gets them once, with the usual popup ("Found by"
+  the player who got it), also players who come back later and what someone already had before the rule was on. Getting
+  a map or pin also shows it on the map like Iselda's shop does. The enemies in the journal were already shared. The
+  Collector's Map stays each player's own, as before.
+- New: the others get a short popup when a player opens a Stag Station ("Bob opened it - you can travel there too"
+  in the host's world), gets the map of an area while maps are not shared, upgrades the nail while nail upgrades are not
+  shared, or frees a grub ("Grub freed (23/46)", "Freed by Bob"). With sharing on, the usual shared item popup is the
+  message. Only what a player's own game does counts, not loading a save, joining, or values that arrive from others; each
+  thing is told once, and the player who did it gets no popup. Grubs are counted by the server and only count when the
+  player is in the room of the bottle. In other languages, the popups for Stag Stations and maps use the game's own
+  words: the name of the station from the Stag's menu, and the name of the area with the game's word for map.
+- New: Shared Items has a "Nail Upgrades" kind, on by default. When one player upgrades the nail at the Nailsmith, everyone's
+  nail gets the same upgrade and damage ("Bob upgraded the nail - yours is upgraded too"). Only the buyer pays the Geo.
+  While Pale Ore is shared too, everyone's Pale Ore for it is used up, once for each upgrade, also when two players buy
+  the same one at the same moment: the game only has as much as the upgrades cost. The nail never gets worse, and
+  players who come back later get it too. After the last upgrade the Nailsmith leaves his hut for everyone, like after
+  his own last upgrade, so nobody gets stuck talking to him. An upgrade from another player waits while a player talks
+  to the Nailsmith; when he asks whether to buy that same upgrade, the answer is no for them, so nothing is paid.
+- Fixed: popups with a long text went out of the popup; the text now gets smaller.
+- Fixed: a shop that was open (Iselda, Sly, Salubra, Lemm and the others) kept showing what the player had just got from
+  another player through Shared Items, so it could be bought a second time. The open list is now built again without
+  it. When the player is being asked whether to buy that very item, or Cornifer asks whether to buy a map that just
+  arrived, the answer is no for them, so nothing is paid.
+- New: what a player spends of a shared kind is now taken from everyone, not only what they pick up: relics sold to Lemm
+  (with Shared Geo the Geo is still paid once), Pale Ore given to the Nailsmith, Rancid Eggs given to Jiji and Simple
+  Keys used on a door. Everyone loses as many as that player spent, but never goes below zero, and players who come back
+  later lose them too. While a player has a shop open or talks to the Nailsmith, this waits until they are done, so what
+  the shop shows stays true. The others get a popup ("TrueEnder sold it - yours is gone too"). Picking things up still
+  adds up as before. Masks, Vessel Fragments and notches are never taken away, like in the game.
+- Fixed: after the arena in the Ancient Basin room Abyss_17 was won, its gate was closed again for anyone who came back
+  into the room, the winner too, with no fight left to open it. When the room loads after the win, the game turns off
+  all parts of that fight at once, its gate included, in a way the mod did not watch: it turned the gate on again once
+  it knew who simulates the room. The mod now keeps such parts off, like those the game turns off one by one.
+  (with Shared Geo the Geo is still paid once), Pale Ore given to the Nailsmith (only while nail upgrades are shared
+  too, otherwise everyone keeps their own for their own nail), Rancid Eggs given to Jiji or Jinn, and Simple Keys used on
+  a door or the Godseeker's coffin. Everyone loses as many as that player spent, but never goes below zero, and players
+  who come back later lose them too. While a player has a shop open, talks to the Nailsmith, or is being asked for a key
+  or an egg, this waits until they are done. If another player just used the last one, or opened that same door, the
+  answer to that question is no for them. Doors that another player opened with a key now open right away for everyone
+  in the room. The others get a popup ("Bob sold it - yours is gone too"). Picking things up still adds up as before. Masks, Vessel Fragments and notches are never taken away, like in the game.
+  the Hollow Knight held by Hornet, the other players in the room who have Void Heart go into the dream with them,
+  instead of staying behind with a knight that waits for nobody.
+  A player who comes into the room after his death still gets his body, a player who comes in while Hornet holds him
+  can still dream nail him or follow, and when the scene host leaves during the hold, Hornet keeps holding him for the
+  others (before, he fell out of the room).
+- Fixed: in Soul Master's room in the City of Tears (Ruins1_24), when a player who does not simulate the room took
+  Desolate Dive after the fight, the gates of the room stayed closed for everyone, that player too, until the player who
+  simulates the room took it as well. The game opens them at the end of the cutscene after taking the spell, but only in
+  the game of the player who took it, and the gates are those of the player who simulates the room. Now the gates open
+  for everyone when any player takes it.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.

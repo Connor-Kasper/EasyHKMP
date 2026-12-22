@@ -135,6 +135,12 @@ internal class ServerSaveData {
     }
 
     /// <summary>
+    /// The version of Hollow Knight of the players. Every player whose login is accepted sets it (they all have the same
+    /// version); until then it is the version this build of the mod is for.
+    /// </summary>
+    public static string GameVersion { get; set; } = Version.Game;
+
+    /// <summary>
     /// Get how many grubs are in the bottles with the given index, or 0 if it is not a grub bottle.
     /// </summary>
     public static int GetGrubs(ushort index) {
@@ -143,8 +149,9 @@ internal class ServerSaveData {
             return 0;
         }
 
-        // The three bottles of the Collector have the same name, so the game cannot tell them apart
-        return item.SceneName == "Ruins2_11" ? 3 : 1;
+        // In 1.5.78 the three bottles of the Collector have the same name, so the game saves them as one. Newer versions
+        // call them Grub Bottle, Grub Bottle 2 and Grub Bottle 3
+        return item.SceneName == "Ruins2_11" && item.Id == "Grub Bottle" && GameVersion == "1.5.78" ? 3 : 1;
     }
 
     /// <summary>

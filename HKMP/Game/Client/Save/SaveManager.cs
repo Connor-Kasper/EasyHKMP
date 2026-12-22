@@ -29,6 +29,12 @@ internal class SaveManager {
     private static SaveDataMapping SaveDataMapping => SaveDataMapping.Instance;
 
     /// <summary>
+    /// The PlayerData value that says the player is arriving by lift, and the entry gate of rooms when they do.
+    /// </summary>
+    private const string LiftArrival = "liftArrival";
+    private const string LiftEntryGate = "elev_entrance";
+
+    /// <summary>
     /// The net client instance to send save updates.
     /// </summary>
     private readonly NetClient _netClient;
@@ -193,6 +199,27 @@ internal class SaveManager {
                 _playerDataChangeChecks.Add(PlayerDataFields.CreateChangeCheck(field));
             }
         }
+
+        On.GameManager.BeginSceneTransition += OnBeginSceneTransition;
+    }
+
+    /// <summary>
+    /// The big lifts (Crossroads to the City, the City to the Resting Grounds) set 'liftArrival' when they leave a room
+    /// with the player in them, and the lift in the next room takes the player out of it again. If it is still set when
+    /// the player walks into such a room, that lift takes the player into it and keeps them there: forget it then.
+    /// Older versions shared it with every player of a world, and a world or save file can still have it.
+    /// </summary>
+    private static void OnBeginSceneTransition(
+        On.GameManager.orig_BeginSceneTransition orig,
+        global::GameManager self,
+        global::GameManager.SceneLoadInfo info
+    ) {
+        if (info.EntryGateName != LiftEntryGate && PlayerData.instance.GetBoolInternal(LiftArrival)) {
+            Logger.Info($"Entering {info.SceneName} at '{info.EntryGateName}', not by lift, clearing {LiftArrival}");
+            PlayerData.instance.SetBoolInternal(LiftArrival, false);
+        }
+
+        orig(self, info);
     }
 
     /// <summary>
@@ -300,12 +327,7 @@ internal class SaveManager {
     ) {
         // Get these first, because the enemy can be destroyed when it dies
         var item = self.GetComponent<PersistentBoolItem>();
-        var key = item
-            ? new PersistentItemKey {
-                Id = string.IsNullOrEmpty(item.persistentBoolData?.id) ? item.name : item.persistentBoolData.id,
-                SceneName = global::GameManager.GetBaseSceneName(item.gameObject.scene.name)
-            }
-            : null;
+        var key = item ? PersistentItemKey.Of(item) : null;
         var wasDead = self.GetIsDead();
         var isOwnBoss = OwnBosses.IsOwnBoss(self.gameObject);
 
@@ -423,6 +445,8 @@ internal class SaveManager {
             return;
         }
 
+        WorldPlayTime.Update();
+
         // In a pantheon, the charms can be taken away for a while
         if (_isHostUnchecked && gm.gameState == GameState.PLAYING && !BossSequenceController.IsInSequence) {
             _isHostUnchecked = false;
@@ -519,10 +543,7 @@ internal class SaveManager {
                 continue;
             }
 
-            var persistentItemData = new PersistentItemKey {
-                Id = itemObject.name,
-                SceneName = global::GameManager.GetBaseSceneName(itemObject.scene.name)
-            };
+            var persistentItemData = PersistentItemKey.Of(persistentBoolItem);
 
             Logger.Info($"Found persistent bool in scene: {persistentItemData}");
 
@@ -595,10 +616,7 @@ internal class SaveManager {
                 continue;
             }
 
-            var persistentItemData = new PersistentItemKey {
-                Id = itemObject.name,
-                SceneName = global::GameManager.GetBaseSceneName(itemObject.scene.name)
-            };
+            var persistentItemData = PersistentItemKey.Of(persistentIntItem);
 
             Logger.Info($"Found persistent int in scene: {persistentItemData}");
 
@@ -977,7 +995,13 @@ internal class SaveManager {
     /// </summary>
     /// <param name="saveUpdate">The save update that was received.</param>
     public void UpdateSaveWithData(SaveUpdate saveUpdate) {
-        Logger.Info($"Received save update for index: {saveUpdate.SaveDataIndex}");
+        // The play time comes from every player every 10 seconds, which is not worth a line in the log each time
+        if (SaveDataMapping.PlayerDataIndices.TryGetValue(saveUpdate.SaveDataIndex, out var updateName) &&
+            updateName == WorldPlayTime.Name) {
+            Logger.Debug($"Received save update for index: {saveUpdate.SaveDataIndex}");
+        } else {
+            Logger.Info($"Received save update for index: {saveUpdate.SaveDataIndex}");
+        }
 
         var index = saveUpdate.SaveDataIndex;
         var value = saveUpdate.Value;
@@ -1077,9 +1101,27 @@ internal class SaveManager {
                 return;
             }
 
-            Logger.Info($"Received save update ({index}, {name})");
+            // A world saved by an older version can still hold values that are only for the local player, such as
+            // 'liftArrival', which made a lift treat a player that walked in as if they arrived in it
+            if (SaveDataMapping.PlayerDataVarProperties.TryGetValue(name, out var receivedProps) &&
+                !receivedProps.Sync) {
+                Logger.Info($"Received save update ({index}, {name}), but it is not synced, ignoring it");
+                return;
+            }
+
+            if (name == WorldPlayTime.Name) {
+                Logger.Debug($"Received save update ({index}, {name})");
+            } else {
+                Logger.Info($"Received save update ({index}, {name})");
+            }
 
             var decodedObject = DecodeSaveDataValue(name, encodedValue);
+
+            if (name == WorldPlayTime.Name && decodedObject is float playTime) {
+                WorldPlayTime.Receive(playTime, isLive);
+                _lastPlayerData?.SetFloatInternal(name, pd.playTime);
+                return;
+            }
 
             if (decodedObject is bool decodedBool) {
                 _lastPlayerData?.SetBoolInternal(name, decodedBool);

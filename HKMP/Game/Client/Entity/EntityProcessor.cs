@@ -206,8 +206,9 @@ internal class EntityProcessor {
                 // Its copy on other computers is made from what the copy of the spawning entity holds there
                 entity.SendInitialTransform();
             } else {
-                // Since this is a late load we need to update the 'active' state of the entity
-                entity.UpdateIsActive(true);
+                // Since this is a late load we need to update the 'active' state of the entity. An object that the game only
+                // turned on to prepare it stays hidden, until the scene host says otherwise
+                entity.UpdateIsActive(!entity.WasOnlyPrepared);
 
                 // The scene host gets the events for it in its own game. This also lets the game turn the host object on
                 // and off again once we become the scene host

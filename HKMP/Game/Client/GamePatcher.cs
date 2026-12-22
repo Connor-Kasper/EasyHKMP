@@ -54,7 +54,12 @@ internal class GamePatcher {
         
         On.HutongGames.PlayMaker.Actions.CallMethodProper.DoMethodCall += CallMethodProperOnDoMethodCall;
 
-        On.HutongGames.PlayMaker.Actions.BeginSceneTransition.OnEnter += BeginSceneTransitionOnEnter;
+        On.PlayMakerFSM.OnEnable += PlayMakerFsmOnEnable;
+        // The door may already be there when we connect
+        var mainGate = GameObject.Find(SaveChanges.MainGatePath);
+        if (mainGate) {
+            SaveChanges.PatchMainGate(mainGate.LocateMyFSM(SaveChanges.MainGateFsm), () => _netClient.IsConnected);
+        }
         
         IL.CameraLockArea.IsInApplicableGameState += CameraLockAreaOnIsInApplicableGameState;
 
@@ -81,7 +86,7 @@ internal class GamePatcher {
         
         On.HutongGames.PlayMaker.Actions.CallMethodProper.DoMethodCall -= CallMethodProperOnDoMethodCall;
 
-        On.HutongGames.PlayMaker.Actions.BeginSceneTransition.OnEnter -= BeginSceneTransitionOnEnter;
+        On.PlayMakerFSM.OnEnable -= PlayMakerFsmOnEnable;
         
         IL.CameraLockArea.IsInApplicableGameState -= CameraLockAreaOnIsInApplicableGameState;
 
@@ -438,21 +443,16 @@ internal class GamePatcher {
     }
     
     /// <summary>
-    /// Hook for the 'OnEnter' method in the 'BeginSceneTransition' FSM action. The large door of King's Pass counts the
-    /// hits of all players, and brings the player to the next room when it breaks. That is only for players close to it.
-    /// For others it is open.
+    /// Hook for the 'OnEnable' method of PlayMaker FSMs. The large door of King's Pass counts the hits of all players,
+    /// and brings the player to the next room when it breaks. That is only for players close to it. For others it is
+    /// open, see <see cref="SaveChanges.PatchMainGate"/>.
     /// </summary>
-    private void BeginSceneTransitionOnEnter(
-        On.HutongGames.PlayMaker.Actions.BeginSceneTransition.orig_OnEnter orig,
-        HutongGames.PlayMaker.Actions.BeginSceneTransition self
-    ) {
-        if (self.Fsm.Name == SaveChanges.MainGateFsm && _netClient.IsConnected &&
-            !SaveChanges.IsAtMainGate(self.Fsm.GameObject)) {
-            self.Fsm.SetState(SaveChanges.MainGateOpenState);
-            return;
-        }
-
+    private void PlayMakerFsmOnEnable(On.PlayMakerFSM.orig_OnEnable orig, PlayMakerFSM self) {
         orig(self);
+
+        if (self.FsmName == SaveChanges.MainGateFsm) {
+            SaveChanges.PatchMainGate(self, () => _netClient.IsConnected);
+        }
     }
 
     /// <summary>

@@ -132,6 +132,11 @@ internal abstract class ServerManager : IServerManager {
     protected bool ShareSaves = true;
 
     /// <summary>
+    /// What players were already told about since the server started, so they are told once. See <see cref="OnUnlock"/>.
+    /// </summary>
+    private readonly HashSet<string> _announced = [];
+
+    /// <summary>
     /// Lock for the save data, which changes on the networking thread while it can be saved on another.
     /// </summary>
     protected readonly object SaveDataLock = new object();
@@ -473,6 +478,10 @@ internal abstract class ServerManager : IServerManager {
         }
 
         FullSynchronisation = fullSynchronisation;
+        lock (SaveDataLock) {
+            _announced.Clear();
+        }
+
         SharedGeo.Start(ShareSaves && InternalServerSettings.IsGeoShared);
         SharedItems.Start(
             ShareSaves ? InternalServerSettings.GetSharedItemKinds() : [],
@@ -1873,6 +1882,11 @@ internal abstract class ServerManager : IServerManager {
         serverInfo.ConnectionResult = ServerConnectionResult.Accepted;
         serverInfo.AddonOrder = addonOrder.ToArray();
 
+        // All players have the same game version (checked above), and the save data below counts the grubs by it
+        if (!string.IsNullOrEmpty(clientInfo.GameVersion)) {
+            ServerSaveData.GameVersion = clientInfo.GameVersion;
+        }
+
         serverInfo.ServerSettingsUpdate = new ServerSettingsUpdate {
             ServerSettings = InternalServerSettings
         };
@@ -2087,6 +2101,11 @@ internal abstract class ServerManager : IServerManager {
             return;
         }
 
+        if (roomEvent.Type == RoomEventType.Unlock) {
+            OnUnlock(playerData, roomEvent);
+            return;
+        }
+
         if (roomEvent.IsItem) {
             if (ShareSaves) {
                 lock (SaveDataLock) {
@@ -2115,6 +2134,62 @@ internal abstract class ServerManager : IServerManager {
                 playerData.CurrentScene,
                 otherId => _netServer.GetUpdateManagerForClient(otherId)?.AddRoomEvent(roomEvent)
             );
+        }
+    }
+
+    /// <summary>
+    /// A player unlocked something in the world, such as a Stag Station or the map of an area, or upgraded the nail: tell the
+    /// others. Something that is shared as an item already comes with a message of its own.
+    /// </summary>
+    private void OnUnlock(ServerPlayerData playerData, RoomEvent roomEvent) {
+        if (roomEvent.Key is < 0 or > ushort.MaxValue ||
+            !SaveDataMapping.Instance.PlayerDataIndices.TryGetValue((ushort) roomEvent.Key, out var name) ||
+            !SharedItemTable.IsAnnounced(name)) {
+            return;
+        }
+
+        var value = 1;
+        if (name == SharedItemTable.NailUpgrades) {
+            if (roomEvent.Values.Length < 1 || roomEvent.Values[0] is not (>= 1 and <= 4)) {
+                return;
+            }
+
+            value = (int) roomEvent.Values[0];
+        }
+
+        // A Stag Station is open for everyone in the world of the host, so only the first player that opens it counts
+        var isStation = SharedItemTable.StagStations.ContainsKey(name);
+        bool isShared;
+        lock (SaveDataLock) {
+            isShared = isStation ? ShareSaves : SharedItems.IsShared(name);
+            if (!isStation && isShared ||
+                !_announced.Add(isStation && ShareSaves ? name : $"{playerData.AuthKey}|{name}|{value}")) {
+                return;
+            }
+        }
+
+        AnnounceUnlock(playerData, roomEvent.Key, value, isShared);
+    }
+
+    /// <summary>
+    /// Tell the players other than the given one that this player unlocked something.
+    /// </summary>
+    /// <param name="playerData">The player that unlocked it.</param>
+    /// <param name="index">The index of what it is in PlayerData.</param>
+    /// <param name="value">What it is now, such as the number of upgrades.</param>
+    /// <param name="isShared">Whether the others have it too.</param>
+    private void AnnounceUnlock(ServerPlayerData playerData, int index, int value, bool isShared) {
+        var unlock = new RoomEvent {
+            PlayerId = playerData.Id,
+            Type = RoomEventType.Unlock,
+            Key = index,
+            Text = playerData.Username,
+            Values = [value, isShared ? 1 : 0]
+        };
+
+        Logger.Info($"{playerData.Username} unlocked {index} {value}");
+        foreach (var otherId in _playerData.Keys.Where(otherId => otherId != playerData.Id)) {
+            _netServer.GetUpdateManagerForClient(otherId)?.AddRoomEvent(unlock);
         }
     }
 
@@ -2322,15 +2397,19 @@ internal abstract class ServerManager : IServerManager {
     /// Update the number of freed grubs and send it to all players.
     /// </summary>
     /// <param name="added">How many grubs were freed just now.</param>
-    private void SendGrubs(int added) {
+    /// <returns>The number of freed grubs.</returns>
+    private int SendGrubs(int added) {
         if (!SaveDataMapping.Instance.PlayerDataIndices.TryGetValue(ServerSaveData.GrubsVarName, out var index)) {
-            return;
+            return 0;
         }
 
-        var encodedCount = EncodeUtil.EncodeSaveDataValue(ServerSaveData.UpdateGrubs(added));
+        var count = ServerSaveData.UpdateGrubs(added);
+        var encodedCount = EncodeUtil.EncodeSaveDataValue(count);
         foreach (var playerId in _playerData.Keys) {
             _netServer.GetUpdateManagerForClient(playerId)?.SetSaveUpdate(index, encodedCount);
         }
+
+        return count;
     }
 
     /// <summary>
@@ -2421,7 +2500,14 @@ internal abstract class ServerManager : IServerManager {
             return;
         }
 
-        Logger.Info($"Save update from ({id}, {playerData.Username}), index: {packet.SaveDataIndex}");
+        // Every player sends the play time every 10 seconds, which is not worth a line in the log each time
+        var updateText = $"Save update from ({id}, {playerData.Username}), index: {packet.SaveDataIndex}";
+        if (SaveDataMapping.Instance.PlayerDataIndices.TryGetValue(packet.SaveDataIndex, out var updateName) &&
+            updateName == WorldPlayTime.Name) {
+            Logger.Debug(updateText);
+        } else {
+            Logger.Info(updateText);
+        }
 
         if (packet.SaveDataIndex == SaveUpdate.BenchRest) {
             HandleBenchRest(id, playerData);
@@ -2539,6 +2625,14 @@ internal abstract class ServerManager : IServerManager {
             return;
         }
 
+        // Each player sends the play time of the world as far as they know it, so only a higher one is new
+        if (pdVarName == WorldPlayTime.Name &&
+            ServerSaveData.GlobalSaveData.TryGetValue(packet.SaveDataIndex, out var storedTime) &&
+            EncodeUtil.DecodeSaveDataValue(pdVarName, storedTime) is float stored &&
+            EncodeUtil.DecodeSaveDataValue(pdVarName, packet.Value) is float sent && sent <= stored) {
+            return;
+        }
+
         // If players have their own enemies or bosses, the defeated ones only count for the player that defeated them
         if (varProps.SyncType == SaveDataMapping.SyncType.Player || isOwn) {
             Logger.Debug("  SyncType is Player");
@@ -2631,7 +2725,14 @@ internal abstract class ServerManager : IServerManager {
 
             // Also if it was freed before, because the sender counted it in their own game
             if (grubs > 0) {
-                SendGrubs(wasFreed ? 0 : grubs);
+                var count = SendGrubs(wasFreed ? 0 : grubs);
+
+                // Only a bottle that the player broke just now, in its room, not one from their save
+                if (!wasFreed && persistentItemData != null &&
+                    playerData.CurrentScene == persistentItemData.SceneName &&
+                    SaveDataMapping.Instance.PlayerDataIndices.TryGetValue(ServerSaveData.GrubsVarName, out var grubsIndex)) {
+                    AnnounceUnlock(playerData, grubsIndex, count, true);
+                }
             }
         }
     }

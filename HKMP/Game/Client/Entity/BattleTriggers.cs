@@ -109,6 +109,14 @@ internal class BattleTriggers {
             }
         }
 
+        // The regions that wake sleeping enemies, such as Funglings and Fungoons. They have no FSM of their own
+        foreach (var region in Resources.FindObjectsOfTypeAll<EnemyWakeRegion>()) {
+            if (region.gameObject.scene.IsValid() && region.GetComponent<Collider2D>() &&
+                IsPartOfEnemy(region.fsm ? region.fsm.transform : region.transform)) {
+                objects.Add(region.gameObject);
+            }
+        }
+
         return objects.Select(obj => new Area(obj)).ToList();
 
         bool IsPartOfEnemy(Transform transform) {
@@ -201,8 +209,11 @@ internal class BattleTriggers {
             }
         }
 
-        private bool IsInside(Collider2D player) => _colliders.Any(collider =>
-            collider && collider.enabled && collider.Distance(player).isOverlapped
-        );
+        /// <summary>
+        /// Whether the body of a player touches the area, checked like <see cref="EnemyTargeting"/> does. Before, a body
+        /// switched off in a shadow dash counted as gone: the area was told that the player left, but a wake region's
+        /// enemy stayed awake because that check still saw the player, and nothing told it again once they really left.
+        /// </summary>
+        private bool IsInside(Collider2D player) => EnemyTargeting.IsInRange(_colliders, player.gameObject);
     }
 }

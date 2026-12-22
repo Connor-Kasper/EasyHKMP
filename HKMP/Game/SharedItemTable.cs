@@ -21,12 +21,107 @@ internal static class SharedItemTable {
     public const int MaxBossEssence = 400;
 
     /// <summary>
-    /// Things that a player has several of and that can be used up. These are added up and never overwritten.
+    /// Things that a player has several of and that can be used up. These are added up and never overwritten. What a player
+    /// spends is taken away from the others, see <see cref="Spendable"/>.
     /// </summary>
     public static readonly HashSet<string> Counters = [
         HeartPieces, VesselFragments, "charmSlots", "simpleKeys", "rancidEggs", "ore", "trinket1", "trinket2", "trinket3",
         "trinket4", Essence
     ];
+
+    /// <summary>
+    /// Counted things that the game also takes away: relics sold to Lemm, Rancid Eggs for Jiji and Jinn, and Simple Keys used
+    /// on doors. While such a kind is shared, what one player spends is gone for everyone. The others never go below zero.
+    /// Pale Ore is not in here, because it is only spent on the nail: what an upgrade costs comes with the upgrade, see
+    /// <see cref="GetNailOre"/>. Masks, vessels, notches and Essence only go up.
+    /// </summary>
+    public static readonly HashSet<string> Spendable = [
+        "simpleKeys", "rancidEggs", "trinket1", "trinket2", "trinket3", "trinket4"
+    ];
+
+    /// <summary>
+    /// The most of one counted thing that a player can spend at once.
+    /// </summary>
+    public const int MaxSpent = 99;
+
+    public const string Journal = "hasJournal";
+    public const string NailUpgrades = "nailSmithUpgrades";
+    public const string Ore = "ore";
+
+    /// <summary>
+    /// Get how much Pale Ore the Nailsmith takes for an upgrade of the nail. The game has exactly enough for one of each.
+    /// </summary>
+    public static int GetNailOre(int upgrade) => upgrade - 1;
+
+    /// <summary>
+    /// The number of grubs in the game.
+    /// </summary>
+    public const int MaxGrubs = 46;
+
+    /// <summary>
+    /// The maps of the areas, by the name that the game has for the area.
+    /// </summary>
+    public static readonly Dictionary<string, string> AreaMaps = new() {
+        ["mapDirtmouth"] = "MAP_NAME_DIRTMOUTH",
+        ["mapCrossroads"] = "MAP_NAME_CROSSROADS",
+        ["mapGreenpath"] = "MAP_NAME_GREENPATH",
+        ["mapFogCanyon"] = "MAP_NAME_FOG_CANYON",
+        ["mapRoyalGardens"] = "MAP_NAME_ROYAL_GARDENS",
+        ["mapFungalWastes"] = "MAP_NAME_FUNGAL_WASTES",
+        ["mapCity"] = "MAP_NAME_CITY",
+        ["mapWaterways"] = "MAP_NAME_WATERWAYS",
+        ["mapMines"] = "MAP_NAME_MINES",
+        ["mapDeepnest"] = "MAP_NAME_DEEPNEST",
+        ["mapCliffs"] = "MAP_NAME_CLIFFS",
+        ["mapOutskirts"] = "MAP_NAME_OUTSKIRTS",
+        ["mapRestingGrounds"] = "MAP_NAME_RESTING_GROUNDS",
+        ["mapAbyss"] = "MAP_NAME_ABYSS"
+    };
+
+    /// <summary>
+    /// The pins and markers that Iselda sells. The pin of the Collector's Map is not shared, like that map.
+    /// </summary>
+    public static readonly string[] PinsAndMarkers = [
+        "hasPinBench", "hasPinCocoon", "hasPinDreamPlant", "hasPinShop", "hasPinSpa", "hasPinStag", "hasPinTram",
+        "hasPinGhost", "hasMarker_r", "hasMarker_b", "hasMarker_y", "hasMarker_w"
+    ];
+
+    /// <summary>
+    /// What the game also sets when a player gets their first map, pin or marker. Shared, but without a message of its own.
+    /// </summary>
+    public static readonly HashSet<string> Silent = ["hasMap", "hasPin", "hasMarker"];
+
+    /// <summary>
+    /// Everything of the rule for maps.
+    /// </summary>
+    private static readonly string[] Maps = [
+        "hasMap", "hasQuill", ..AreaMaps.Keys, "hasPin", "hasMarker", ..PinsAndMarkers
+    ];
+
+    /// <summary>
+    /// The Stag Stations, with clear English names and the key of their name in the menu of the Stag. When one player opens
+    /// one, it is open for everyone in the world of the host.
+    /// </summary>
+    public static readonly Dictionary<string, (string Name, string MenuKey)> StagStations = new() {
+        ["openedTown"] = ("Dirtmouth Stag Station", "DIRTMOUTH"),
+        ["openedCrossroads"] = ("Forgotten Crossroads Stag Station", "CROSSROADS"),
+        ["openedGreenpath"] = ("Greenpath Stag Station", "GREENPATH"),
+        ["openedFungalWastes"] = ("Queen's Station", "FUNGAL_WASTES"),
+        ["openedRuins1"] = ("City Storerooms Stag Station", "CITY_OF_TEARS_1"),
+        ["openedRuins2"] = ("King's Station", "KINGS_STATION"),
+        ["openedRoyalGardens"] = ("Queen's Gardens Stag Station", "ROYAL_GARDENS"),
+        ["openedRestingGrounds"] = ("Resting Grounds Stag Station", "RESTING_GROUNDS"),
+        ["openedDeepnest"] = ("Distant Village Stag Station", "DEEPNEST"),
+        ["openedHiddenStation"] = ("Hidden Station", "HIDDEN_STATION"),
+        ["openedStagNest"] = ("Stag Nest", "STAG_NEST")
+    };
+
+    /// <summary>
+    /// Whether the other players are told when the game of a player sets this: a Stag Station, the map of an area or an
+    /// upgrade of the nail. Freed grubs are told by the server, which counts them.
+    /// </summary>
+    public static bool IsAnnounced(string name) =>
+        StagStations.ContainsKey(name) || AreaMaps.ContainsKey(name) || name == NailUpgrades;
 
     /// <summary>
     /// Things that a player has or does not have. The fragments of charm 36 have their own names.
@@ -37,7 +132,7 @@ internal static class SharedItemTable {
         "hasDash", "hasWalljump", "hasSuperDash", "hasShadowDash", "hasAcidArmour", "hasDoubleJump",
         "hasDreamNail", "hasDreamGate", "dreamNailUpgraded", "hasCyclone", "hasDashSlash", "hasUpwardSlash",
         "hasLantern", "hasTramPass", "hasCityKey", "hasSlykey", "hasWhiteKey", "hasLoveKey",
-        "hasKingsBrand"
+        "hasKingsBrand", ..Maps, Journal
     ];
 
     /// <summary>
@@ -47,7 +142,8 @@ internal static class SharedItemTable {
         ["fireballLevel"] = 1,
         ["quakeLevel"] = 1,
         ["screamLevel"] = 1,
-        [RoyalCharmState] = 4
+        [RoyalCharmState] = 4,
+        [NailUpgrades] = 1
     };
 
     /// <summary>
@@ -115,7 +211,10 @@ internal static class SharedItemTable {
         ],
         [nameof(ServerSettings.ShareRelics)] = ["trinket1", "trinket2", "trinket3", "trinket4"],
         [nameof(ServerSettings.ShareOre)] = ["ore"],
-        [nameof(ServerSettings.ShareEggs)] = ["rancidEggs"]
+        [nameof(ServerSettings.ShareEggs)] = ["rancidEggs"],
+        [nameof(ServerSettings.ShareMaps)] = Maps,
+        [nameof(ServerSettings.ShareJournal)] = [Journal],
+        [nameof(ServerSettings.ShareNails)] = [NailUpgrades]
     };
 
     private static readonly Dictionary<string, string> KindByName = Kinds
