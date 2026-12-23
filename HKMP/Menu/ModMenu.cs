@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -443,6 +444,16 @@ internal class ModMenu {
                             Values = ["Off", "Above Heads", "List", "Both"],
                             Saver = index => _modSettings.HealthDisplay = (HealthDisplay) index,
                             Loader = () => (int) _modSettings.HealthDisplay
+                        },
+                        new IMenuMod.MenuEntry {
+                            Name = "Friends' Skins",
+                            Description = "Built-in hides pictures that players made themselves",
+                            Values = ["Off", "Built-in", "All"],
+                            Saver = index => {
+                                _modSettings.FriendSkins = (FriendSkins) index;
+                                _clientManager.UpdateShownSkins();
+                            },
+                            Loader = () => (int) _modSettings.FriendSkins
                         },
                         new IMenuMod.MenuEntry {
                             Name = "Friends' Emotes",

@@ -1,4 +1,5 @@
-﻿using Hkmp.Util;
+﻿// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using Hkmp.Util;
 using UnityEngine;
 
 namespace Hkmp.Animation.Effects;

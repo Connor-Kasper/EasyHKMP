@@ -2,39 +2,53 @@
   <img src="docs/images/banner.png" alt="Easy HKMP: Hollow Knight with friends" width="100%">
 </p>
 
-<h3 align="center">Play Hollow Knight together with your Steam friends.<br>No VPN. No port forwarding. No IP addresses.</h3>
+<h3 align="center">Hollow Knight co-op where you and your friends fight the same boss.<br>Free, through Steam, no VPN or port forwarding.</h3>
+
+<p align="center">
+  Built on <a href="https://github.com/Extremelyd1/HKMP">HKMP</a> by Extremelyd1 and contributors, whose public code the shared bosses started from.<br>
+  The Steam connection is based on work by sysHashira. This is not an official HKMP release.
+</p>
 
 <p align="center">
   <a href="https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip"><img src="docs/images/download.png" alt="Download EasyHKMP.zip" width="260"></a>
 </p>
 
 <p align="center">
-  Free &nbsp;·&nbsp; Windows, Steam version &nbsp;·&nbsp; Works with the newest Hollow Knight (1.5.12620) &nbsp;·&nbsp; You don't need Lumafly
+  Windows + Steam only (no phone, console, Steam Deck, Linux, Mac or GOG) &nbsp;·&nbsp; newest Hollow Knight, 1.5.12620 &nbsp;·&nbsp; you don't need Lumafly
 </p>
 
 <p align="center">
-  <img src="docs/images/boss.webp" alt="Four players fight Hornet together" width="100%">
+  <img src="docs/images/boss.webp" alt="Four knights fight Hornet" width="100%"><br>
+  <sub>Test footage: four copies of the game on one PC, played by a script.</sub>
 </p>
 
 ## Three steps to play
 
 | 1. Install | 2. Host | 3. Join |
 | --- | --- | --- |
-| [Download the zip](https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip), extract it and double-click **Install**. It backs up your saves and sets up everything. | **Start Multiplayer > Host a game > My Steam friends**, and pick a save. | Your friend presses **Start Multiplayer > Join a Steam friend**, or types your join code. |
+| [Download the zip](https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip), right-click it and choose **Extract All**, then double-click **Install**. Windows warns you because the installer isn't signed: click **More info**, then **Run anyway**. It copies your saves first. | **Start Multiplayer > Host a game > My Steam friends**, then pick a save. Starting fresh? Pick an empty slot. Both beaten the game already? Set **Saves** to **Own files** and you each keep your own. | Your friend presses **Start Multiplayer > Join a Steam friend**, or types your join code. |
 
-Everyone who plays needs Easy HKMP. [More about installing](#installing)
+Everyone who plays needs Easy HKMP. You can send your friend this:
+
+```
+wanna play Hollow Knight together? there's a mod where we fight the same bosses
+https://github.com/Connor-Kasper/EasyHKMP
+we both need it, windows + steam. install it, then Start Multiplayer > Join a Steam friend
+```
+
+[More about installing](#installing)
 
 <p align="center">
   <img src="docs/images/join.webp" alt="You press Host a game and My Steam friends. Your friend presses Join a Steam friend and picks you. That is it." width="100%">
 </p>
 
-Already playing? Open the pause menu and press **Invite Steam friends**, or send the join code shown there.
+Already playing? Open the pause menu and press **Invite Steam friends**, or press **Copy join code** and send it. Nothing opens? Then the Steam overlay is off, so use the code.
 
 **Updates come to you:** when a new version is out, the game tells you. Press **Update** under Start Multiplayer and start the game again. You never have to come back here.
 
 ## Fight bosses together, or each on your own
 
-Enemies and bosses are the same for everyone: same place, same attacks, same health. Four nails, one Hornet.
+Everyone fights the same enemies and bosses, and every hit counts for all of you.
 Pantheons work together too. If somebody is behind, the mod brings everyone to the same boss.
 
 Would you rather beat every boss yourself? Choose **Everyone has their own** enemies, and you still explore side by side.
@@ -85,8 +99,14 @@ In the pause menu, the host can invite, kick, or let friends change the rules.
 3. In the extracted folder, double-click **Install** and follow the window.
 
 If Windows shows a blue warning, click **More info**, then **Run anyway**. It appears because the installer is new and not
-signed. You can read what it does in [`install.ps1`](installer/install.ps1). It backs up your saves, and installs the
-[Modding API](https://github.com/hk-modding/api) and the mod.
+signed. You can read what it does in [`install.ps1`](installer/install.ps1). It copies your saves to Documents, installs the
+[Modding API](https://github.com/hk-modding/api) and the mod, and moves other copies of HKMP to `Mods\Disabled`. If you use Lumafly, it
+changes the entry of HKMP in its list.
+
+**It says "Steam is updating Hollow Knight" and nothing happens?** Open Steam > Downloads and start the update of Hollow Knight there.
+
+**Windows blocks it and there is no "Run anyway"?** That's probably Smart App Control, which some newer Windows 11 PCs
+have. It has no button to allow a single file.
 
 **Updates:** when there is a new version, an **Update** button appears under Start Multiplayer. Press it, then start the game again.
 
@@ -115,7 +135,33 @@ In the host's world, progress is saved when the host rests at a bench or quits t
 <details>
 <summary><b>How many can play?</b></summary>
 
-There is no fixed limit. Invite as many friends as you like.
+Two or three works best. More can join, but bosses don't get more health, so fights get short and messy. It's mostly tested with two.
+</details>
+
+<details>
+<summary><b>Do we need the same HKMP add-ons?</b></summary>
+
+No. An add-on that only one of you has is off while you play together.
+</details>
+
+<details>
+<summary><b>How do I get an old save back?</b></summary>
+
+The mod keeps up to 10 copies of each save slot from before you played it, and the installer makes one too. The README in the zip
+says how to put one back.
+</details>
+
+<details>
+<summary><b>Playing with someone you don't know?</b></summary>
+
+Use an empty slot or **Own files**, because what they do in your world is saved. If you kick somebody, they can't come back until you
+host again. Your PCs connect through Steam, so the other person might be able to see your IP address.
+</details>
+
+<details>
+<summary><b>I got thrown back to the menu</b></summary>
+
+That happens when the connection is gone for more than 12 seconds. Join again, your place and your things are still there.
 </details>
 
 <details>
@@ -133,15 +179,14 @@ Run the installer again.
 <details>
 <summary><b>Where do I change keys and what is shown?</b></summary>
 
-Options > Mods > HKMP > Your Settings. Names, health, emotes and skins can all be turned off.
+Options > Mods > HKMP > Your Settings. You can turn off friends' health, skins and emotes there, or only show the skins that come with
+the mod. Names are up to the host, under Game Rules.
 </details>
 
-## It's new, so tell us what breaks
+## Something broke?
 
-This is an early version, and it gets better fast.
-
-Something went wrong, or you have an idea? **[Open an issue](https://github.com/Connor-Kasper/EasyHKMP/issues)** and say which room
-or boss it was, and who hosted. If you like it, a star helps others find it.
+This is an early version, so things will. **[Open an issue](https://github.com/Connor-Kasper/EasyHKMP/issues)** and say which room
+or boss it was, and who hosted.
 
 ## Credits
 

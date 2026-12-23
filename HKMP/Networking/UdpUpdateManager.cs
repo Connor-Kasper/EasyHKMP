@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -39,7 +40,7 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     /// <summary>
     /// The time in milliseconds to disconnect after not receiving any updates.
     /// </summary>
-    private const int ConnectionTimeout = 5000;
+    private const int ConnectionTimeout = 12000;
 
     /// <summary>
     /// The number of sequence numbers to store in the received queue to construct ack fields with.
@@ -494,6 +495,11 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
     }
 
     /// <summary>
+    /// The IDs of the addons that the other side has too, or null if it has all of them. Data of others is not sent.
+    /// </summary>
+    public HashSet<byte> AddonIds { get; set; }
+
+    /// <summary>
     /// Either get or create an AddonPacketData instance for the given addon.
     /// </summary>
     /// <param name="addonId">The ID of the addon.</param>
@@ -528,6 +534,10 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
         IPacketData packetData
     ) {
         lock (Lock) {
+            if (AddonIds?.Contains(addonId) == false) {
+                return;
+            }
+
             var addonPacketData = GetOrCreateAddonPacketData(addonId, packetIdSize);
 
             addonPacketData.PacketData[packetId] = packetData;
@@ -550,6 +560,10 @@ internal abstract class UdpUpdateManager<TOutgoing, TPacketId> : UdpUpdateManage
         TPacketData packetData
     ) where TPacketData : IPacketData, new() {
         lock (Lock) {
+            if (AddonIds?.Contains(addonId) == false) {
+                return;
+            }
+
             // Obtain the AddonPacketData object from the packet
             var addonPacketData = GetOrCreateAddonPacketData(addonId, packetIdSize);
 

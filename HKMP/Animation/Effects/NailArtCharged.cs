@@ -1,4 +1,5 @@
-﻿using Hkmp.Game.Client.Skin;
+﻿// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using Hkmp.Game.Client.Skin;
 using Hkmp.Util;
 using UnityEngine;
 

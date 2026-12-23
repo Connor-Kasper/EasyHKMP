@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System.Diagnostics;
 using Hkmp.Api.Server;
 using Hkmp.Game.Server.Auth;

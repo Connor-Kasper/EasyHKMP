@@ -1,4 +1,5 @@
-﻿using System;
+﻿// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using System;
 using Hkmp.Ui.Resources;
 using UnityEngine;
 using UnityEngine.EventSystems;

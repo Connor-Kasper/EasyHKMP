@@ -1,5 +1,7 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Hkmp.Fsm;
 using Hkmp.Game.Client.Skin;
 using Hkmp.Game.Settings;
@@ -53,6 +55,11 @@ internal class PlayerManager {
     private readonly ServerSettings _serverSettings;
 
     /// <summary>
+    /// The settings of this player, which say whose skins to show.
+    /// </summary>
+    private readonly ModSettings _modSettings;
+
+    /// <summary>
     /// The skin manager instance.
     /// </summary>
     private readonly SkinManager _skinManager;
@@ -88,9 +95,11 @@ internal class PlayerManager {
 
     public PlayerManager(
         ServerSettings serverSettings,
+        ModSettings modSettings,
         Dictionary<ushort, ClientPlayerData> playerData
     ) {
         _serverSettings = serverSettings;
+        _modSettings = modSettings;
 
         _skinManager = new SkinManager();
 
@@ -445,7 +454,7 @@ internal class PlayerManager {
         AddNameToPlayer(playerContainer, name, team);
 
         // Let the SkinManager update the skin
-        _skinManager.UpdatePlayerSkin(playerObject, _serverSettings.AllowSkins ? skinHash : null);
+        _skinManager.UpdatePlayerSkin(playerObject, GetShownSkin(skinHash));
 
         // Store the player data
         playerData.PlayerContainer = playerContainer;
@@ -675,11 +684,37 @@ internal class PlayerManager {
 
         // If the player is not in the local scene, we don't have to apply the skin update to the player object
         if (!playerData.IsInLocalScene) {
-            _skinManager.Prepare(skinHash);
+            _skinManager.Prepare(GetShownSkin(skinHash));
             return;
         }
 
-        _skinManager.UpdatePlayerSkin(playerData.PlayerObject, skinHash);
+        _skinManager.UpdatePlayerSkin(playerData.PlayerObject, GetShownSkin(skinHash));
+    }
+
+    /// <summary>
+    /// Get the skin that another player has on this screen, which depends on the settings of the host and of this player.
+    /// </summary>
+    /// <param name="skinHash">The hash of the skin that they wear, or null.</param>
+    /// <returns>The hash of the skin to show, or null for the default skin.</returns>
+    private string GetShownSkin(string skinHash) {
+        if (skinHash == null || !_serverSettings.AllowSkins || _modSettings.FriendSkins == FriendSkins.Off) {
+            return null;
+        }
+
+        return _modSettings.FriendSkins == FriendSkins.All || BuiltInSkins.Skins.Any(skin => skin.Hash == skinHash)
+            ? skinHash
+            : null;
+    }
+
+    /// <summary>
+    /// Show the skins of the other players again after the player changed whose they want to see.
+    /// </summary>
+    public void UpdateShownSkins() {
+        foreach (var playerData in _playerData.Values) {
+            if (playerData.IsInLocalScene && playerData.PlayerObject != null) {
+                _skinManager.UpdatePlayerSkin(playerData.PlayerObject, GetShownSkin(playerData.SkinHash));
+            }
+        }
     }
 
     /// <summary>

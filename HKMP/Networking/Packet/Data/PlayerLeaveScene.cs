@@ -1,4 +1,5 @@
-﻿namespace Hkmp.Networking.Packet.Data; 
+﻿// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+namespace Hkmp.Networking.Packet.Data; 
 
 /// <summary>
 /// Packet data for the client-bound player leave scene data.

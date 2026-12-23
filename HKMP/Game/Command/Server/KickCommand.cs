@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System;
 using System.Linq;
 using Hkmp.Api.Command.Server;
@@ -84,6 +85,6 @@ internal class KickCommand : IServerCommand {
         }
 
         commandSender.SendMessage(message);
-        _serverManager.InternalDisconnectPlayer(player.Id, DisconnectReason.Kicked);
+        _serverManager.KickPlayer(player.Id);
     }
 }

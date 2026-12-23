@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System.Collections;
 using Hkmp.Game.Client.Skin;
 using Hkmp.Util;

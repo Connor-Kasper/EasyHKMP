@@ -1,4 +1,5 @@
-﻿using Hkmp.Game.Client;
+﻿// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using Hkmp.Game.Client;
 using Hkmp.Game.Server;
 using Hkmp.Game.Settings;
 using Hkmp.Networking.Client;

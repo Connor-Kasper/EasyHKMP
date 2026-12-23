@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System.Collections.Concurrent;
 using System.Linq;
 using Hkmp.Game.Server.Save;

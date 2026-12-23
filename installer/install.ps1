@@ -1,5 +1,6 @@
 # Installs Easy HKMP and the Hollow Knight Modding API (Windows, Steam).
-# It backs up your saves first, and changes only the game's Managed folder.
+# It copies your saves to Documents first. Then it changes the game's Managed folder, and if you use Lumafly, the entry of
+# HKMP in its list.
 param(
     # For testing: use this game folder, without looking at Steam
     [string] $GamePath,
@@ -175,7 +176,16 @@ function Install-Everything {
 
     if (-not (Test-SteamReady $manifest)) {
         Write-Step 'Steam is updating Hollow Knight. This window then continues by itself.'
-        while (-not (Test-SteamReady $manifest)) { Start-Sleep -Seconds 2 }
+        $waited = 0
+        while (-not (Test-SteamReady $manifest)) {
+            Start-Sleep -Seconds 2
+            $waited += 2
+
+            # Steam can plan an update for later, and then nothing happens until somebody starts it
+            if ($waited -eq 20) {
+                Write-Host 'Nothing happens? Open Steam > Downloads and start the update of Hollow Knight there.' -ForegroundColor Yellow
+            }
+        }
     }
 
     if (-not (Test-Path -LiteralPath $gameDll)) { throw "This does not look like the Hollow Knight folder: $GamePath" }

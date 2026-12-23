@@ -283,7 +283,7 @@ internal class NetServer : INetServer {
         netServerClient.ConnectionManager.ConnectionTimeoutEvent += () => HandleClientTimeout(netServerClient, "connection was not finished in time");
         netServerClient.ConnectionManager.StartAcceptingConnection();
 
-        netServerClient.UpdateManager.TimeoutEvent += () => HandleClientTimeout(netServerClient, "no packets received for 5 seconds");
+        netServerClient.UpdateManager.TimeoutEvent += () => HandleClientTimeout(netServerClient, "no packets received for too long");
         netServerClient.UpdateManager.StartUpdates();
 
         _clientsByPeer.TryAdd(dtlsServerClient.Peer, netServerClient);

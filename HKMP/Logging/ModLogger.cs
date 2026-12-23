@@ -1,4 +1,5 @@
-﻿using Modding;
+﻿// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using Modding;
 
 namespace Hkmp.Logging;
 

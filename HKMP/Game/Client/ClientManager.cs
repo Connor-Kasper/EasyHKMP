@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -293,7 +294,7 @@ internal class ClientManager : IClientManager {
 
         _playerData = new Dictionary<ushort, ClientPlayerData>();
 
-        _playerManager = new PlayerManager(serverSettings, _playerData);
+        _playerManager = new PlayerManager(serverSettings, modSettings, _playerData);
         _animationManager = new AnimationManager(netClient, _playerManager);
         _mapManager = new MapManager(netClient, serverSettings);
 
@@ -815,7 +816,13 @@ internal class ClientManager : IClientManager {
         RegisterPacketHandlers();
 
         // Relay the addon order from the server info to the addon manager
-        _addonManager.UpdateNetworkedAddonOrder(serverInfo.AddonOrder);
+        var missingAddons = _addonManager.UpdateNetworkedAddonOrder(serverInfo.AddonOrder);
+        if (missingAddons.Count > 0) {
+            Logger.Info($"The host does not have these addons: {string.Join(", ", missingAddons)}");
+            UiManager.InternalChatBox.AddMessage(
+                $"Off in this game, because the host doesn't have it in your version: {string.Join(", ", missingAddons)}"
+            );
+        }
 
         if (!_autoConnect) {
             if (_shareSaves) {
@@ -1406,8 +1413,14 @@ internal class ClientManager : IClientManager {
             SkinChangedEvent?.Invoke(0);
         } else if (allowSkinsChanged) {
             SkinClient.UseChosenSkin();
+            UpdateShownSkins();
         }
     }
+
+    /// <summary>
+    /// Show the skins of the other players again after the player changed whose they want to see.
+    /// </summary>
+    public void UpdateShownSkins() => _playerManager.UpdateShownSkins();
 
     /// <summary>
     /// Callback method for when the Unity scene changes.

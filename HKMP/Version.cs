@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 namespace Hkmp;
 
 /// <summary>
@@ -7,7 +8,7 @@ internal static class Version {
     /// <summary>
     /// The version as a string.
     /// </summary>
-    public const string String = "3.0.0-easy15";
+    public const string String = "3.0.0-easy16";
 
     /// <summary>
     /// The version of Hollow Knight that this build is for.

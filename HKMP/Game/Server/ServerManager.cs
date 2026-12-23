@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -477,6 +478,8 @@ internal abstract class ServerManager : IServerManager {
             _netServer.Stop();
         }
 
+        _kickedAddresses.Clear();
+
         FullSynchronisation = fullSynchronisation;
         lock (SaveDataLock) {
             _announced.Clear();
@@ -600,6 +603,11 @@ internal abstract class ServerManager : IServerManager {
     /// Whether the given key is the key of the player that hosts. A standalone server does not have a host.
     /// </summary>
     public bool IsHostKey(string authKey) => _hostKey != null && authKey == _hostKey;
+
+    /// <summary>
+    /// The Steam addresses of the players that were kicked since the server started, as the keys.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, bool> _kickedAddresses = new();
 
     /// <summary>
     /// Whether the given address is the one that the host itself connects from.
@@ -1392,6 +1400,20 @@ internal abstract class ServerManager : IServerManager {
     }
 
     /// <summary>
+    /// Remove a player because the host wants them gone. Over Steam, they can't join again until the host hosts again,
+    /// otherwise they could come back with the same join code right away.
+    /// </summary>
+    /// <param name="id">The ID of the player.</param>
+    public void KickPlayer(ushort id) {
+        if (_playerData.TryGetValue(id, out var playerData) &&
+            PeerId.TryParseSteamAddress(playerData.IpAddressString, out _)) {
+            _kickedAddresses[playerData.IpAddressString] = true;
+        }
+
+        InternalDisconnectPlayer(id, DisconnectReason.Kicked);
+    }
+
+    /// <summary>
     /// Handle a player leaving a scene by transition, disconnect or timeout.
     /// </summary>
     /// <param name="id">The ID of the player that left the scene.</param>
@@ -1698,16 +1720,6 @@ internal abstract class ServerManager : IServerManager {
     }
 
     /// <summary>
-    /// Handle a login request for a client that has invalid addons.
-    /// </summary>
-    /// <param name="serverInfo">The server info instance to send to the client containing the invalid addons
-    /// result.</param>
-    private void HandleInvalidLoginAddons(ServerInfo serverInfo) {
-        serverInfo.ConnectionResult = ServerConnectionResult.InvalidAddons;
-        serverInfo.AddonData = AddonManager.GetNetworkedAddonData();
-    }
-
-    /// <summary>
     /// Check whether the given peer may join the current session.
     /// </summary>
     /// <param name="peer">The peer that tries to join.</param>
@@ -1735,6 +1747,28 @@ internal abstract class ServerManager : IServerManager {
 
             serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
             serverInfo.ConnectionRejectedMessage = "Banned from the server";
+            return;
+        }
+
+        if (_kickedAddresses.ContainsKey(address)) {
+            Logger.Info("  Client was kicked from this session, rejected connection");
+
+            serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
+            serverInfo.ConnectionRejectedMessage = "The host removed you from this game.";
+            return;
+        }
+
+        // The key of a player is stored in the world of everyone they played with, so it does not prove who somebody is.
+        // The host itself never connects over Steam, and the same key can't be in the game twice
+        if (netServerClient.Peer.IsSteam && (isHost || _playerData.Values.Any(
+                player => player.AuthKey == clientInfo.AuthKey && player.IpAddressString != address
+            ))) {
+            Logger.Warn("  Client uses the key of another player, rejected connection");
+
+            serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
+            serverInfo.ConnectionRejectedMessage =
+                "You have the same HKMP key as somebody here, maybe from a copied save folder.\n" +
+                "Close the game, delete HkmpMod.GlobalSettings.json next to your saves and try again.";
             return;
         }
 
@@ -1830,7 +1864,8 @@ internal abstract class ServerManager : IServerManager {
                 Logger.Debug("  Client username is already in use, rejected connection");
                 
                 serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
-                serverInfo.ConnectionRejectedMessage = "Username already in use";
+                serverInfo.ConnectionRejectedMessage =
+                    "Somebody here already has this name. Was that you? Then try again in 15 seconds.";
                 return;
             }
         }
@@ -1841,41 +1876,25 @@ internal abstract class ServerManager : IServerManager {
         var addonStringList = string.Join(", ", addonData.Select(addon => $"{addon.Identifier} v{addon.Version}"));
         Logger.Info($"  Client tries to connect with following addons: {addonStringList}");
 
-        // If there is a mismatch between the number of networked addons of the client and the server,
-        // we can immediately invalidate the request
-        if (addonData.Count != AddonManager.GetNetworkedAddonData().Count) {
-            Logger.Debug("  Client addons are invalid, rejected connection");
-            
-            HandleInvalidLoginAddons(serverInfo);
-            return;
-        }
-
-        // Create a byte list denoting the order of the addons on the server
+        // The IDs of the addons on the server, in the order in which the client sent them. An addon that only one side has,
+        // or has in another version, is not used between them, so it does not keep anyone from playing
         var addonOrder = new List<byte>();
+        var sharedAddonIds = new HashSet<byte>();
 
         foreach (var addon in addonData) {
-            // Check and retrieve the server addon with the same name and version
-            if (!AddonManager.TryGetNetworkedAddon(
-                    addon.Identifier,
-                    addon.Version,
-                    out var correspondingServerAddon
-                )) {
-                Logger.Debug("  Client addons are invalid, rejected connection");
-                
-                // There was no corresponding server addon, so we send a login response with an invalid status
-                // and the addon data that is present on the server, so the client knows what is invalid
-                HandleInvalidLoginAddons(serverInfo);
-                return;
+            if (AddonManager.TryGetNetworkedAddon(addon.Identifier, addon.Version, out var serverAddon) &&
+                serverAddon.Id is { } addonId) {
+                addonOrder.Add(addonId);
+                sharedAddonIds.Add(addonId);
+            } else {
+                Logger.Info($"  This server does not have addon {addon.Identifier} v{addon.Version}");
+                addonOrder.Add(Api.Addon.Addon.NoId);
             }
-
-            if (!correspondingServerAddon.Id.HasValue) {
-                continue;
-            }
-
-            // If the addon is also present on the server, we append the addon order with the correct index
-            addonOrder.Add(correspondingServerAddon.Id.Value);
         }
-        
+
+        // The client could not read data of addons that it does not have
+        netServerClient.UpdateManager.AddonIds = sharedAddonIds;
+
         Logger.Debug("  Accepting client connection, preparing server info");
         
         // Finally after all the checks, the client is accepted, and we note that in the server info

@@ -1,9 +1,15 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 namespace Hkmp.Api.Addon;
 
 /// <summary>
 /// Abstract base class for addons.
 /// </summary>
 public abstract class Addon {
+    /// <summary>
+    /// The ID that a client gets for an addon that the server does not have. It is not used in that game then.
+    /// </summary>
+    internal const byte NoId = byte.MaxValue;
+
     /// <summary>
     /// The maximum length of the name string for an addon.
     /// </summary>

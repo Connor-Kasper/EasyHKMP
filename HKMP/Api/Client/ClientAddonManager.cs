@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System;
 using System.Collections.Generic;
 using Hkmp.Api.Client.Networking;
@@ -158,8 +159,10 @@ internal class ClientAddonManager {
     /// Updates the order of all networked addons according to the given order.
     /// </summary>
     /// <param name="addonOrder">A byte array containing the IDs the addons should have.</param>
-    public void UpdateNetworkedAddonOrder(byte[] addonOrder) {
+    /// <returns>The names of the addons that the server does not have. They stay without an ID.</returns>
+    public List<string> UpdateNetworkedAddonOrder(byte[] addonOrder) {
         var index = 0;
+        var missing = new List<string>();
 
         // The order of the addons in our local list should stay the same
         // between connection and obtaining the addon order from the server
@@ -171,6 +174,10 @@ internal class ClientAddonManager {
 
             // Retrieve the ID that this networked addon should have
             var id = addonOrder[index++];
+            if (id == Addon.Addon.NoId) {
+                missing.Add(addon.GetName());
+                continue;
+            }
 
             // Set the internal ID of the addon
             addon.Id = id;
@@ -184,6 +191,8 @@ internal class ClientAddonManager {
 
             Logger.Info($"Retrieved addon {addon.GetName()} v{addon.GetVersion()} ID: {id}");
         }
+
+        return missing;
     }
 
     /// <summary>

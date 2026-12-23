@@ -28,6 +28,14 @@ Emotes: hold G, point at one and let go. Controller: hold the left stick in and
 Skins:  choose one when you enter a world with friends. Friends see it too.
 Options > Mods > HKMP > Your Settings changes or turns off all of this.
 
+GET AN OLD SAVE BACK
+Close the game first. The mod keeps up to 10 copies of each save slot from before you played it, and the installer
+makes a copy too.
+1. Press Win+R, paste %USERPROFILE%\AppData\LocalLow\Team Cherry\Hollow Knight and press Enter.
+2. Open "EasyHKMP Backups", then your slot, then the date you want.
+3. Copy the files in there into the "Hollow Knight" folder from step 1 and replace the ones that are there.
+The copies of the installer are in Documents, in the folders called "Hollow Knight Backup".
+
 REMOVE
 Delete hollow_knight_Data\Managed\Mods\HKMP in the game folder.
 With Lumafly, click Update on HKMP there instead to go back to the regular HKMP.

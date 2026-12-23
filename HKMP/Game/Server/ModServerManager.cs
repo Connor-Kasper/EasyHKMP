@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System.Collections.Generic;
 using System.Linq;
 using Hkmp.Api.Server;
@@ -85,7 +86,7 @@ internal class ModServerManager : ServerManager {
         // Register handlers for UI events
         _uiManager.RequestServerStartHostEvent += (port, hostMode) =>
             OnRequestServerStartHost(port, hostMode, _modSettings.SaveMode);
-        _uiManager.RequestKickEvent += id => InternalDisconnectPlayer(id, DisconnectReason.Kicked);
+        _uiManager.RequestKickEvent += KickPlayer;
         _uiManager.RequestPermissionEvent += SetPermission;
         _uiManager.GetOtherPlayers = GetOtherPlayers;
         _uiManager.RequestServerStopHostEvent += Stop;

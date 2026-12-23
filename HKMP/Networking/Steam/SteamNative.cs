@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 // Part of the HKMP Steam P2P fork (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -167,8 +168,16 @@ internal sealed class SteamMessageReader {
         length = 0;
         senderSteamId = 0;
 
-        if (!SteamNetworking.IsP2PPacketAvailable(out var size, _channel) || size == 0) {
+        if (!SteamNetworking.IsP2PPacketAvailable(out var size, _channel)) {
             return false;
+        }
+
+        // Empty packets have to be taken out too, otherwise they stay in front of all others
+        while (size == 0) {
+            if (!SteamNetworking.ReadP2PPacket(_scratch, (uint) _scratch.Length, out _, out _, _channel) ||
+                !SteamNetworking.IsP2PPacketAvailable(out size, _channel)) {
+                return false;
+            }
         }
 
         _lastPacketTime = System.Environment.TickCount;

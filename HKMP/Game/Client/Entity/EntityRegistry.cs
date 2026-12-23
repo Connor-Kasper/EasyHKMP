@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System.Collections.Generic;
 using System.Linq;
 using Hkmp.Game.Client.Entity.Component;

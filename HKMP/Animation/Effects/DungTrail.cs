@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;

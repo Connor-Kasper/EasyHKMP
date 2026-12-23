@@ -147,7 +147,7 @@ There are a few ways you can contribute to this project, which are all outlined 
 Please also read and adhere to the [contributing guide](https://github.com/Extremelyd1/HKMP/blob/master/CONTRIBUTING.md).
 
 ### Github issues
-If you have any suggestions or bug reports, please leave them at the [issues page](https://github.com/Extremelyd1/HKMP/issues).
+If you have any suggestions or bug reports, please leave them at the [issues page of Easy HKMP](https://github.com/Connor-Kasper/EasyHKMP/issues), not with the HKMP team.
 Make sure to label the issues correctly and provide a proper explanation.
 Suggestions or feature requests can be labeled with "Enhancement", bug reports with "Bug", etc.
 

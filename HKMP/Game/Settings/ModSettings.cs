@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System.Collections.Generic;
 using Hkmp.Game.Client;
 using Hkmp.Menu;
@@ -50,6 +51,11 @@ internal class ModSettings {
     /// Whether to show the emotes of other players.
     /// </summary>
     public bool ShowEmotes { get; set; } = true;
+
+    /// <summary>
+    /// Which skins of other players to show.
+    /// </summary>
+    public FriendSkins FriendSkins { get; set; } = FriendSkins.All;
 
     /// <summary>
     /// Set of addon names for addons that are disabled by the user.

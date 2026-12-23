@@ -1,4 +1,5 @@
-﻿using Hkmp.Ui.Resources;
+﻿// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using Hkmp.Ui.Resources;
 using UnityEngine;
 using UnityEngine.UI;
 

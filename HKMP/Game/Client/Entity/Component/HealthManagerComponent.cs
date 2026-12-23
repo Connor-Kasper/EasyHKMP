@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using Hkmp.Game.Client.Save;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;

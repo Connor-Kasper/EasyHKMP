@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet;
@@ -22,11 +23,6 @@ internal class ClientAddonNetworkSender<TPacketId> :
     /// </summary>
     private const string InvalidPacketIdMsg =
         "Given packet ID was not part of enum when creating this network sender";
-
-    /// <summary>
-    /// Message for the exception when the client addon has no ID.
-    /// </summary>
-    private const string NoClientAddonId = "Cannot send data when client addon has no ID";
 
     /// <summary>
     /// The net client used to send data.
@@ -64,8 +60,9 @@ internal class ClientAddonNetworkSender<TPacketId> :
                 InvalidPacketIdMsg);
         }
 
+        // The host does not have this addon, so there is nobody to send it to
         if (!_clientAddon.Id.HasValue) {
-            throw new InvalidOperationException(NoClientAddonId);
+            return;
         }
 
         _netClient.UpdateManager.SetAddonData(
@@ -90,8 +87,9 @@ internal class ClientAddonNetworkSender<TPacketId> :
                 InvalidPacketIdMsg);
         }
 
+        // The host does not have this addon, so there is nobody to send it to
         if (!_clientAddon.Id.HasValue) {
-            throw new InvalidOperationException(NoClientAddonId);
+            return;
         }
 
         _netClient.UpdateManager.SetAddonDataAsCollection<TPacketData>(

@@ -31,6 +31,11 @@ internal class HostInterface {
     private const float RowHeight = 50f;
 
     private const string CopyText = "Copy join code";
+
+    /// <summary>
+    /// What stands in place of the join code until the button is pressed, so that streams and recordings do not show it.
+    /// </summary>
+    private const string HiddenCode = "Hidden until you copy it";
     private const string InviteText = "Invite Steam friends";
 
     private const int NameFontSize = 28;
@@ -126,6 +131,7 @@ internal class HostInterface {
         _copyButton.SetOnPress(() => {
             GUIUtility.systemCopyBuffer = _joinCode;
             _copyButton.SetText("Copied!");
+            _codeText.SetText(_joinCode ?? "");
         });
 
         var inviteButton = CreateButton(
@@ -163,7 +169,7 @@ internal class HostInterface {
     public void OnHostingStarted(string joinCode) {
         _hosting = true;
         _joinCode = joinCode;
-        _codeText.SetText(joinCode ?? "");
+        _codeText.SetText(HiddenCode);
         _steamGroup.SetActive(joinCode != null);
 
         UpdateActive();
@@ -186,6 +192,7 @@ internal class HostInterface {
         _paused = paused;
         _confirmKickId = null;
         _copyButton.SetText(CopyText);
+        _codeText.SetText(HiddenCode);
 
         UpdateActive();
     }
@@ -231,7 +238,9 @@ internal class HostInterface {
 
         _explanationText.SetText(players.Count == 0
             ? "You can let them change rules here later."
-            : "Allow lets a player change rules and use commands."
+            : _confirmKickId != null && _joinCode != null
+                ? "They can't come back until you host again."
+                : "Allow lets a player change rules and use commands."
         );
         _explanationText.SetPosition(new Vector2(CenterX, y - 68f));
         y -= 114f;

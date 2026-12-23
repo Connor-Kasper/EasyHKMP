@@ -71,7 +71,9 @@ internal class NetServerClient {
 
         Id = GetId();
         UpdateManager = new ServerUpdateManager {
-            DtlsTransport = dtlsTransport
+            DtlsTransport = dtlsTransport,
+            // Nothing of addons until it is known which ones the client has
+            AddonIds = []
         };
         ChunkSender = new ServerChunkSender(UpdateManager);
         ChunkReceiver = new ServerChunkReceiver(UpdateManager);

@@ -281,13 +281,6 @@ Changes made in December 2026:
   music started, but the warrior stayed off for everyone, because only the scene host's game turns it on. Dream-nailing
   the ghost of any of the seven warriors now starts the fight in the game of every player in the room, so the scene host
   turns the warrior on and the ghost goes away for everyone, whoever woke it.
-  the others. The mod now uses the key the game itself saves. Worlds that already shared the Rancid Egg of Ruins1_05c
-  or the Tram Pass of Deepnest_26b under the old key keep them. The gate in Ruins1_31 now also opens right away for
-  players in that room when someone pulls its lever in Ruins1_31b. A scan of all 501 rooms of the game also found 25
-  world objects the shared save did not know at all, now shared like the others: 20 masks that hide secret areas
-  (Remasker, Inverse Remasker, Secret Mask), two breakable walls (Crossroads_27, Fungus1_12), a vine platform
-  (Fungus1_21) and two of the grubs of the Collector (Ruins2_11). Each of the Collector's three bottles counts as one
-  grub (in 1.5.78, where the game saves the three as one bottle, that one still counts as three).
 - Fixed: the switch in the Forgotten Crossroads room Crossroads_03 that opens its two gates only opened them in the game of
   the player who hit it; the others saw them open only after leaving the room. Its FSM has a name of its own ("toll
   switch") that the mod did not know as a lever, so it only took over the saved state. It now opens the gates right away
@@ -300,8 +293,11 @@ Changes made in December 2026:
   His body, which the player takes in to start the ending, now works in every player's own game, so each player in the
   room takes in the body and sees the cinematic and the credits of their ending (with or without Void Heart). Before,
   the other players' copy of the body followed the scene host's and stopped halfway. When the scene host dream nails
-  the Hollow Knight held by Hornet, the other players in the room go into the dream with them, instead of staying
-  behind with a knight that waits for nobody.
+  the Hollow Knight held by Hornet, the other players in the room who have Void Heart go into the dream with them,
+  instead of staying behind with a knight that waits for nobody.
+  A player who comes into the room after his death still gets his body, a player who comes in while Hornet holds him
+  can still dream nail him or follow, and when the scene host leaves during the hold, Hornet keeps holding him for the
+  others (before, he fell out of the room).
 - Fixed: Shared Items did not cover maps or the Hunter's Journal, so a player whose friend bought a map still could not open
   the map at all. Worse, the journal is picked up from the floor in the Hunter's room, and that object counted as a shared
   item: once one player took it, it was gone for the others too, but they never got the journal. Shared Items has two new
@@ -330,31 +326,35 @@ Changes made in December 2026:
   it. When the player is being asked whether to buy that very item, or Cornifer asks whether to buy a map that just
   arrived, the answer is no for them, so nothing is paid.
 - New: what a player spends of a shared kind is now taken from everyone, not only what they pick up: relics sold to Lemm
-  (with Shared Geo the Geo is still paid once), Pale Ore given to the Nailsmith, Rancid Eggs given to Jiji and Simple
-  Keys used on a door. Everyone loses as many as that player spent, but never goes below zero, and players who come back
-  later lose them too. While a player has a shop open or talks to the Nailsmith, this waits until they are done, so what
-  the shop shows stays true. The others get a popup ("TrueEnder sold it - yours is gone too"). Picking things up still
-  adds up as before. Masks, Vessel Fragments and notches are never taken away, like in the game.
-- Fixed: after the arena in the Ancient Basin room Abyss_17 was won, its gate was closed again for anyone who came back
-  into the room, the winner too, with no fight left to open it. When the room loads after the win, the game turns off
-  all parts of that fight at once, its gate included, in a way the mod did not watch: it turned the gate on again once
-  it knew who simulates the room. The mod now keeps such parts off, like those the game turns off one by one.
   (with Shared Geo the Geo is still paid once), Pale Ore given to the Nailsmith (only while nail upgrades are shared
   too, otherwise everyone keeps their own for their own nail), Rancid Eggs given to Jiji or Jinn, and Simple Keys used on
   a door or the Godseeker's coffin. Everyone loses as many as that player spent, but never goes below zero, and players
   who come back later lose them too. While a player has a shop open, talks to the Nailsmith, or is being asked for a key
   or an egg, this waits until they are done. If another player just used the last one, or opened that same door, the
   answer to that question is no for them. Doors that another player opened with a key now open right away for everyone
-  in the room. The others get a popup ("Bob sold it - yours is gone too"). Picking things up still adds up as before. Masks, Vessel Fragments and notches are never taken away, like in the game.
-  the Hollow Knight held by Hornet, the other players in the room who have Void Heart go into the dream with them,
-  instead of staying behind with a knight that waits for nobody.
-  A player who comes into the room after his death still gets his body, a player who comes in while Hornet holds him
-  can still dream nail him or follow, and when the scene host leaves during the hold, Hornet keeps holding him for the
-  others (before, he fell out of the room).
+  in the room. The others get a popup ("Bob sold it - yours is gone too").
+  Picking things up still adds up as before. Masks, Vessel Fragments and notches are never taken away, like in the game.
+- Fixed: after the arena in the Ancient Basin room Abyss_17 was won, its gate was closed again for anyone who came back
+  into the room, the winner too, with no fight left to open it. When the room loads after the win, the game turns off
+  all parts of that fight at once, its gate included, in a way the mod did not watch: it turned the gate on again once
+  it knew who simulates the room. The mod now keeps such parts off, like those the game turns off one by one.
 - Fixed: in Soul Master's room in the City of Tears (Ruins1_24), when a player who does not simulate the room took
   Desolate Dive after the fight, the gates of the room stayed closed for everyone, that player too, until the player who
   simulates the room took it as well. The game opens them at the end of the cutscene after taking the spell, but only in
   the game of the player who took it, and the gates are those of the player who simulates the room. Now the gates open
   for everyone when any player takes it.
+- Changed: players no longer need the same HKMP add-ons. Before, one add-on that only one of them had, like HkmpPouch, kept
+  the others from joining. Now an add-on works between the players who have it in the same version and is off for the
+  rest. A player whose add-on is off because the host does not have it sees that in the chat.
+- Fixed: a kicked player could join again right away with the same join code or from the Steam friends list. Now they can't
+  come back until the host hosts again.
+- Fixed: the key that players are recognized by is stored in the world of everyone they played with, so somebody could
+  copy the key of a host from there and join that host's game as if they were the host. Such a connection is refused now.
+- New: "Friends' Skins" in Your Settings: all, only the ones that come with the mod, or none.
+- New: the join code in the pause menu is hidden until "Copy join code" is pressed, so it is not in streams and recordings.
+- New: before a save slot is played, the mod keeps a copy of it, up to 10 for each slot, in the folder EasyHKMP Backups next to
+  the saves. The installer's README says how to put one back.
+- Changed: when nothing arrives from the other side, the game now waits 12 seconds instead of 5 before it leaves the session.
+- Fixed: an empty Steam packet stayed at the front of the queue and blocked everything behind it.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.
