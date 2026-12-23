@@ -17,6 +17,14 @@
   Windows + Steam only (no phone, console, Steam Deck, Linux, Mac or GOG) &nbsp;·&nbsp; newest Hollow Knight, 1.5.12620 &nbsp;·&nbsp; you don't need Lumafly
 </p>
 
+**On your phone?** This is a PC mod, so send yourself this page and open it on your PC later. Or send it to the friend you want to play with, you both need it anyway:
+
+```
+wanna play Hollow Knight together? there's a mod where we fight the same bosses
+https://github.com/Connor-Kasper/EasyHKMP
+we both need it, windows + steam. install it, then Start Multiplayer > Join a Steam friend
+```
+
 <p align="center">
   <img src="docs/images/boss.webp" alt="Four knights fight Hornet" width="100%"><br>
   <sub>Test footage: four copies of the game on one PC, played by a script.</sub>
@@ -28,13 +36,7 @@
 | --- | --- | --- |
 | [Download the zip](https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip), right-click it and choose **Extract All**, then double-click **Install**. Windows warns you because the installer isn't signed: click **More info**, then **Run anyway**. It copies your saves first. | **Start Multiplayer > Host a game > My Steam friends**, then pick a save. Starting fresh? Pick an empty slot. Both beaten the game already? Set **Saves** to **Own files** and you each keep your own. | Your friend presses **Start Multiplayer > Join a Steam friend**, or types your join code. |
 
-Everyone who plays needs Easy HKMP. You can send your friend this:
-
-```
-wanna play Hollow Knight together? there's a mod where we fight the same bosses
-https://github.com/Connor-Kasper/EasyHKMP
-we both need it, windows + steam. install it, then Start Multiplayer > Join a Steam friend
-```
+Everyone who plays needs Easy HKMP. There's a message for your friend at the top of this page.
 
 [More about installing](#installing)
 
