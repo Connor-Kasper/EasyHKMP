@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#061a1d">
+<meta name="apple-mobile-web-app-title" content="HKMP players">
+<link rel="apple-touch-icon" href="players-icon.png">
+<link rel="icon" href="players-icon.png">
+<title>Easy HKMP players</title>
+<style>
+:root{color-scheme:dark;--bg:#061a1d;--mid:#0a2c2c;--line:#2a5552;--ink:#eef6f1;--soft:#b9d3ca;--gold:#ffc37a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0 auto;max-width:640px;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,"Segoe UI",Roboto,sans-serif;padding:max(20px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(28px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+h1{font-size:23px;line-height:1.2;margin:0}h2{font-size:18px;margin:28px 0 8px}
+button{min-height:44px;padding:8px 18px;border:2px solid var(--gold);border-radius:8px;background:none;color:var(--gold);font-family:inherit;font-size:16px;font-weight:600;cursor:pointer;touch-action:manipulation}
+button:disabled{opacity:.5}button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tiles div{background:var(--mid);border-radius:10px;padding:14px 16px}
+.tiles b{display:block;font-size:38px;line-height:1.1}
+.tiles span,small,#s{color:var(--soft);font-size:15px}
+#s{margin:12px 0 0}#s.bad{color:#ffab99}
+table{border-collapse:collapse;width:100%}td{padding:7px 12px 7px 0;white-space:nowrap}
+td:nth-child(2){text-align:right;font-variant-numeric:tabular-nums}td:last-child{width:100%;padding-right:0}
+i{display:block;height:12px;background:var(--gold);border-radius:0 4px 4px 0;min-width:2px}
+small{display:block;margin-top:28px;border-top:1px solid var(--line);padding-top:14px}
+</style>
+</head>
+<body>
+<header><h1>Easy HKMP players</h1><button id="r">Refresh</button></header>
+<div class="tiles">
+  <div><b id="p">-</b><span>people so far</span></div>
+  <div><b id="t">-</b><span>played today</span></div>
+  <div><b id="w">-</b><span>best in 14 days</span></div>
+  <div><b id="n">-</b><span>downloads</span></div>
+</div>
+<p id="s" role="status">Loading...</p>
+<h2>People who played, by day</h2><table id="d"></table>
+<h2>Downloads by version</h2><table id="v"></table>
+<small>"People" counts everyone who started easy18 or newer, once each, unless they turned Count Me off. "Played" counts who hosted or joined a game that day. "Downloads" leaves out our own test downloads, but someone who updates counts again. The numbers can be about 10 minutes behind.</small>
+<script>
+// One person was counted before the first version with the counter, and these many downloads were our own tests
+const EARLY = 1, OWN = 22;
+const REPO = 'Connor-Kasper/EasyHKMP', FIRST = '2026-12-24', KEEP = 'players';
+const $ = i => document.getElementById(i);
+const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const days = () => [...Array(14)].map((_, i) => { const d = new Date(); d.setHours(12); d.setDate(d.getDate() - i); return iso(d); }).filter(x => x >= FIRST);
+const get = async u => { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) throw Error(r.status); return r.json(); };
+
+async function fromGitHub() {
+  const all = await get(`https://api.github.com/repos/${REPO}/releases?per_page=100`), files = {};
+  const count = all.find(r => r.tag_name === 'player-count');
+  if (!count) throw Error('no counter');
+  count.assets.forEach(a => files[a.name] = a.download_count);
+  return {
+    person: files['person.txt'], days: days().map(x => [x, files[`day-${x}.txt`] || 0]),
+    versions: all.filter(r => r !== count).map(r => [r.tag_name.replace(/^v[\d.]+-/, ''), (r.assets.find(a => a.name === 'EasyHKMP.zip') || {}).download_count || 0])
+  };
+}
+
+// GitHub allows 60 looks an hour for one internet address, and phones often share theirs with others
+async function fromBadges(old) {
+  const one = async f => { const m = /^([\d.]+)(k?)/.exec((await get(`https://img.shields.io/github/downloads/${REPO}/player-count/${f}.json`)).message); if (!m) throw Error('no number'); return Math.round(m[1] * (m[2] ? 1000 : 1)); };
+  const [person, ...played] = await Promise.all([one('person.txt'), ...days().map(x => one(`day-${x}.txt`))]);
+  return { person, days: days().map((x, i) => [x, played[i]]), versions: old ? old.versions : null };
+}
+
+function table(t, rows) {
+  const max = Math.max(1, ...rows.map(x => x[1]));
+  t.replaceChildren();
+  rows.forEach(([a, n]) => { const r = t.insertRow(); r.insertCell().textContent = a; r.insertCell().textContent = n; const b = document.createElement('i'); b.style.width = n / max * 100 + '%'; if (!n) b.style.visibility = 'hidden'; r.insertCell().append(b); });
+}
+function show(x) {
+  $('p').textContent = Math.max(0, x.person - EARLY);
+  $('t').textContent = (x.days.find(d => d[0] === iso(new Date())) || [0, 0])[1];
+  $('w').textContent = Math.max(0, ...x.days.map(d => d[1]));
+  table($('d'), x.days.map(([d, n]) => [new Date(d + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }), n]));
+  if (x.versions) { $('n').textContent = Math.max(0, x.versions.reduce((s, v) => s + v[1], 0) - OWN); table($('v'), x.versions.slice(0, 8)); }
+}
+const clock = t => new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+let old = null, last = 0, busy = false;
+try { old = JSON.parse(localStorage.getItem(KEEP)); if (old) show(old); } catch { old = null; }
+async function load() {
+  if (busy) return;
+  busy = $('r').disabled = true; $('s').className = ''; $('s').textContent = 'Loading...';
+  try {
+    let x, slow = false;
+    try { x = await fromGitHub(); } catch { x = await fromBadges(old); slow = true; }
+    x.at = last = Date.now(); show(x); old = x;
+    try { localStorage.setItem(KEEP, JSON.stringify(x)); } catch { }
+    $('s').textContent = 'Updated ' + clock(x.at) + (slow ? '. GitHub is busy, so these can be 30 minutes old' + (x.versions ? ' and the downloads older.' : ' and the downloads are missing.') : '');
+  } catch {
+    $('s').className = 'bad';
+    $('s').textContent = "Couldn't get new numbers. Check your internet and press Refresh." + (old ? ' These are from ' + clock(old.at) + '.' : '');
+  }
+  busy = $('r').disabled = false;
+}
+$('r').onclick = load;
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - last > 120000) load(); });
+load();
+</script>
+</body>
+</html>
