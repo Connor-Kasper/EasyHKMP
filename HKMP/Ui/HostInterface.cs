@@ -130,7 +130,8 @@ internal class HostInterface {
         _copyButton = CreateButton(_steamGroup, new Vector2(Left + buttonWidth / 2f, buttonY), buttonWidth, CopyText);
         _copyButton.SetOnPress(() => {
             GUIUtility.systemCopyBuffer = _joinCode;
-            _copyButton.SetText("Copied!");
+            // Some systems do not let the game do this, but the code is shown too
+            _copyButton.SetText(GUIUtility.systemCopyBuffer == _joinCode ? "Copied!" : "Could not copy");
             _codeText.SetText(_joinCode ?? "");
         });
 
@@ -138,7 +139,8 @@ internal class HostInterface {
             _steamGroup, new Vector2(Right - buttonWidth / 2f, buttonY), buttonWidth, InviteText
         );
         inviteButton.SetOnPress(() => inviteButton.SetText(
-            SteamLobby.OpenInviteDialog() ? InviteText : "Not ready, try again"
+            !SteamLobby.OpenInviteDialog() ? "Not ready, try again" :
+            SteamP2P.IsOverlayEnabled() ? InviteText : "Turn on Steam overlay"
         ));
 
         _playersLine = PanelStyle.CreateLine(_group, new Vector2(CenterX, 0f), InnerWidth);
@@ -158,6 +160,8 @@ internal class HostInterface {
 
         _moreText = CreateText(_group, new Vector2(CenterX, 0f), InnerWidth, "", 22);
         _moreText.SetColor(PanelStyle.ExplanationColor);
+
+        _ = new PanelFocus(_group, false, () => UIManager.instance.pauseMenuScreen.defaultHighlight);
 
         MonoBehaviourUtil.Instance.StartCoroutine(RefreshRoutine());
     }
@@ -291,9 +295,9 @@ internal class HostInterface {
         }
 
         // The area behind it ends below the last row
-        var height = TopY - y - (players.Count == 0 ? 20f : 12f);
-        _background.SetSize(new Vector2(Width, height));
-        _background.SetPosition(new Vector2(CenterX, TopY - height / 2f));
+        PanelStyle.SetBackground(
+            _background, new Vector2(CenterX, TopY), Width, TopY - y - (players.Count == 0 ? 20f : 12f)
+        );
         return;
 
         static void SetY(IComponent component, float y) =>

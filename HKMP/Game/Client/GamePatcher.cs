@@ -1,5 +1,6 @@
 // Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System;
+using System.Linq;
 using System.Reflection;
 using GlobalEnums;
 using Hkmp.Game.Client.Save;
@@ -22,6 +23,12 @@ internal class GamePatcher {
     /// The binding flags for obtaining certain types for hooking.
     /// </summary>
     private const BindingFlags BindingFlags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+
+    /// <summary>
+    /// The type of the coroutine that opens a bridge. The number at the end of its name can differ between versions of the game.
+    /// </summary>
+    private static Type OpenBridgeType => typeof(BridgeLever).GetNestedTypes(BindingFlags)
+        .Single(type => type.Name.StartsWith("<OpenBridge>d__"));
 
     /// <summary>
     /// The NetClient instance to check if we are connected to a server.
@@ -50,8 +57,7 @@ internal class GamePatcher {
 
         On.BridgeLever.OnTriggerEnter2D += BridgeLeverOnTriggerEnter2D;
 
-        var type = typeof(BridgeLever).GetNestedType("<OpenBridge>d__13", BindingFlags);
-        _bridgeLeverIlHook = new ILHook(type.GetMethod("MoveNext", BindingFlags), BridgeLeverOnOpenBridge);
+        _bridgeLeverIlHook = new ILHook(OpenBridgeType.GetMethod("MoveNext", BindingFlags), BridgeLeverOnOpenBridge);
         
         On.HutongGames.PlayMaker.Actions.CallMethodProper.DoMethodCall += CallMethodProperOnDoMethodCall;
 
@@ -386,7 +392,7 @@ internal class GamePatcher {
             // Create a cursor for this context
             var c = new ILCursor(il);
 
-            var leverField = typeof(BridgeLever).GetNestedType("<OpenBridge>d__13", BindingFlags).GetField("<>4__this");
+            var leverField = OpenBridgeType.GetField("<>4__this");
 
             // Goto before the FreezeMoment call and skip that and the camera shake
             c.GotoNext(

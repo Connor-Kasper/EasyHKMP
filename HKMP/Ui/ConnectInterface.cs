@@ -141,6 +141,16 @@ internal class ConnectInterface {
     private Coroutine _feedbackHideCoroutine;
 
     /// <summary>
+    /// What to choose first on each page when the player uses a controller or the keyboard.
+    /// </summary>
+    private readonly Dictionary<ComponentGroup, IFocusable> _firstItems = new();
+
+    /// <summary>
+    /// The buttons on the first page that open the others.
+    /// </summary>
+    private readonly Dictionary<ComponentGroup, IFocusable> _pageButtons = new();
+
+    /// <summary>
     /// Whether we are trying to connect, or just failed to, in which case joining and hosting is not possible.
     /// </summary>
     private bool _busy;
@@ -159,6 +169,11 @@ internal class ConnectInterface {
     /// Event that is executed when the player hosts a game, with the username, port and host mode.
     /// </summary>
     public event Action<string, int, HostMode> StartHostButtonPressed;
+
+    /// <summary>
+    /// Event that is executed when a page opens, with the component to choose first.
+    /// </summary>
+    public event Action<IFocusable> PageOpened;
 
     public ConnectInterface(ModSettings modSettings, ComponentGroup connectGroup) {
         _modSettings = modSettings;
@@ -285,6 +300,8 @@ internal class ConnectInterface {
     }
 
     private void ShowPage(ComponentGroup page) {
+        var previousPage = _currentPage;
+
         foreach (var otherPage in new[] { _homePage, _hostPage, _friendsPage, _codePage, _directPage }) {
             if (otherPage != page) {
                 otherPage.SetActive(false);
@@ -303,6 +320,13 @@ internal class ConnectInterface {
         }
 
         UpdateLayout();
+
+        // Back on the first page, the button of the page that was open
+        if (page != _homePage || previousPage == null || !_pageButtons.TryGetValue(previousPage, out var item)) {
+            item = _firstItems[page];
+        }
+
+        PageOpened?.Invoke(item);
     }
 
     /// <summary>
@@ -319,9 +343,7 @@ internal class ConnectInterface {
             y -= _feedbackText.GetPreferredHeight();
         }
 
-        var height = TopY - y + PanelStyle.Padding;
-        _background.SetSize(new Vector2(Width, height));
-        _background.SetPosition(new Vector2(CenterX, TopY - height / 2f));
+        PanelStyle.SetBackground(_background, new Vector2(CenterX, TopY), Width, TopY - y + PanelStyle.Padding);
     }
 
     private void CreateHomePage() {
@@ -339,10 +361,11 @@ internal class ConnectInterface {
         );
         y = CreateLine(_homePage, y - InputComponent.DefaultHeight);
 
-        y = CreateButton(_homePage, y, "Host a game", () => OpenPage(_hostPage));
-        y = CreateButton(_homePage, y, "Join a Steam friend", () => OpenPage(_friendsPage));
-        y = CreateButton(_homePage, y, "Join with a code", () => OpenPage(_codePage));
-        y = CreateButton(_homePage, y, "Use an IP address (advanced)", () => OpenPage(_directPage));
+        y = CreatePageButton(y, "Host a game", _hostPage);
+        y = CreatePageButton(y, "Join a Steam friend", _friendsPage);
+        y = CreatePageButton(y, "Join with a code", _codePage);
+        y = CreatePageButton(y, "Use an IP address (advanced)", _directPage);
+        _firstItems[_homePage] = _pageButtons[_hostPage];
         y += Spacing;
 
         _pageBottoms[_homePage] = y;
@@ -409,8 +432,9 @@ internal class ConnectInterface {
         CreateText(_hostPage, y, "Who can join your game?");
         y -= TextHeight + Spacing;
 
-        y = CreateStartButton(_hostPage, y, "My Steam friends", () => HostOverSteam(HostMode.SteamFriends));
-        y = CreateStartButton(_hostPage, y, "Only people I invite", () => HostOverSteam(HostMode.CodeOnly));
+        y = CreateStartButton(_hostPage, y, "My Steam friends", () => HostOverSteam(HostMode.SteamFriends), out var button);
+        y = CreateStartButton(_hostPage, y, "Only people I invite", () => HostOverSteam(HostMode.CodeOnly), out _);
+        _firstItems[_hostPage] = button;
 
         EndPage(_hostPage, y);
     }
@@ -459,6 +483,8 @@ internal class ConnectInterface {
             y -= ButtonComponent.DefaultHeight + Spacing;
         }
 
+        _firstItems[_friendsPage] = _friendButtons[0];
+
         EndPage(_friendsPage, y);
     }
 
@@ -468,13 +494,15 @@ internal class ConnectInterface {
         CreateText(_codePage, y, "Enter the code from the host").SetColor(PanelStyle.ExplanationColor);
         y -= TextHeight + Spacing;
 
-        _codeInput = CreateInput(
+        var codeInput = CreateInput(
             _codePage, new Vector2(CenterX, y - InputComponent.DefaultHeight / 2f), InnerWidth, "", "XXXX-XXXX-XXXX", 20,
             addedChar => char.IsLetterOrDigit(addedChar) || addedChar == '-' ? char.ToUpperInvariant(addedChar) : '\0'
         );
+        _codeInput = codeInput;
+        _firstItems[_codePage] = codeInput;
         y -= InputComponent.DefaultHeight + Spacing * 2f;
 
-        y = CreateStartButton(_codePage, y, "Join", OnJoinCodePressed);
+        y = CreateStartButton(_codePage, y, "Join", OnJoinCodePressed, out _);
         EndPage(_codePage, y);
     }
 
@@ -487,7 +515,7 @@ internal class ConnectInterface {
         y -= TextHeight + Spacing;
 
         var inputY = y - InputComponent.DefaultHeight / 2f;
-        _addressInput = new IpInputComponent(
+        var addressInput = new IpInputComponent(
             _directPage,
             new Vector2(Left + FieldWidth / 2f, inputY),
             _modSettings.ConnectAddress ?? "",
@@ -505,8 +533,11 @@ internal class ConnectInterface {
         );
         y -= InputComponent.DefaultHeight + Spacing * 2f;
 
-        y = CreateStartButton(_directPage, y, "Join this address", OnJoinAddressPressed);
-        y = CreateStartButton(_directPage, y, "Host on this port", OnHostPortPressed);
+        _addressInput = addressInput;
+        _firstItems[_directPage] = addressInput;
+
+        y = CreateStartButton(_directPage, y, "Join this address", OnJoinAddressPressed, out _);
+        y = CreateStartButton(_directPage, y, "Host on this port", OnHostPortPressed, out _);
         EndPage(_directPage, y);
     }
 
@@ -595,8 +626,11 @@ internal class ConnectInterface {
         return button;
     }
 
-    private static float CreateButton(ComponentGroup group, float y, string text, Action onPress) {
-        CreateButtonComponent(group, y, InnerWidth, text, onPress);
+    /// <summary>
+    /// Create a button on the first page that opens another one.
+    /// </summary>
+    private float CreatePageButton(float y, string text, ComponentGroup page) {
+        _pageButtons[page] = CreateButtonComponent(_homePage, y, InnerWidth, text, () => OpenPage(page));
 
         return y - ButtonComponent.DefaultHeight - Spacing;
     }
@@ -604,12 +638,18 @@ internal class ConnectInterface {
     /// <summary>
     /// Create a button that starts or joins a game, which stands out from the other buttons.
     /// </summary>
-    private static float CreateStartButton(ComponentGroup group, float y, string text, Action onPress) {
+    private static float CreateStartButton(
+        ComponentGroup group,
+        float y,
+        string text,
+        Action onPress,
+        out ButtonComponent button
+    ) {
         var position = new Vector2(CenterX, y - StartButtonHeight / 2f);
 
         new ImageComponent(group, position, new Vector2(InnerWidth, StartButtonHeight), StartFrameColor);
 
-        var button = new ButtonComponent(
+        button = new ButtonComponent(
             group,
             position,
             new Vector2(InnerWidth - 4f, StartButtonHeight - 4f),

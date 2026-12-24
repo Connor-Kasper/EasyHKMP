@@ -170,6 +170,16 @@ internal class UiManager : IUiManager {
     /// The menu screen for the connection UI.
     /// </summary>
     private MenuScreen _connectMenu;
+
+    /// <summary>
+    /// The button for going back in that menu, which also goes back in the panel above it.
+    /// </summary>
+    private MenuButton _connectBackButton;
+
+    /// <summary>
+    /// Makes the panel above that menu usable with a controller.
+    /// </summary>
+    private PanelFocus _connectFocus;
     
     /// <summary>
     /// The ping interface.
@@ -186,6 +196,11 @@ internal class UiManager : IUiManager {
     /// stored when they are override to get back to our connection menu.
     /// </summary>
     private List<EventTrigger.Entry> _originalBackTriggers;
+
+    /// <summary>
+    /// The event trigger of that button while a save slot is selected for hosting, or null.
+    /// </summary>
+    private EventTrigger _saveBackTrigger;
 
     /// <summary>
     /// Callback action to execute when save slot selection is finished. The boolean parameter indicates whether a
@@ -247,6 +262,9 @@ internal class UiManager : IUiManager {
             _connectGroup
         );
 
+        _connectFocus = new PanelFocus(_connectGroup, true, () => _connectBackButton, GoBackInMultiplayerMenu);
+        _connectInterface.PageOpened += item => _connectFocus.FocusNext(item);
+
         _hostInterface = new HostInterface();
         _hostInterface.KickEvent += id => RequestKickEvent?.Invoke(id);
         _hostInterface.PermissionEvent += (id, isAllowed) => RequestPermissionEvent?.Invoke(id, isAllowed);
@@ -305,6 +323,10 @@ internal class UiManager : IUiManager {
         };
         
         On.UIManager.UIGoToMainMenu += (orig, self) => {
+            // The button for going back leads here from the save slots. Without this, the next game without multiplayer
+            // would be hosted
+            EndSaveSlotSelection(false);
+
             orig(self);
 
             TryAddMultiplayerScreen();
@@ -436,20 +458,39 @@ internal class UiManager : IUiManager {
     /// indicates whether a save slot is selected (true) or the back button was pressed (false). Can be null, in which
     /// case no callback is executed.</param>
     public void OpenSaveSlotSelection(Action<bool> callback = null) {
-        _saveSlotSelectedAction = SaveSlotSelectedCallback;
+        EndSaveSlotSelection(false);
+
+        _saveSlotSelectedAction = callback ?? (_ => { });
 
         On.GameManager.StartNewGame += OnStartNewGame;
         On.GameManager.ContinueGame += OnContinueGame;
 
         UM.StartCoroutine(GoToSaveMenu());
-        return;
+    }
 
-        void SaveSlotSelectedCallback(bool saveSelected) {
-            callback?.Invoke(saveSelected);
-
-            On.GameManager.StartNewGame -= OnStartNewGame;
-            On.GameManager.ContinueGame -= OnContinueGame;
+    /// <summary>
+    /// Finish the selection of a save slot, if there is one. The save slots are the same ones as in the game without
+    /// multiplayer, so everything that was changed for the selection goes back to normal.
+    /// </summary>
+    /// <param name="saveSelected">Whether a save slot was selected.</param>
+    private void EndSaveSlotSelection(bool saveSelected) {
+        if (_saveSlotSelectedAction == null) {
+            return;
         }
+
+        var action = _saveSlotSelectedAction;
+        _saveSlotSelectedAction = null;
+
+        On.GameManager.StartNewGame -= OnStartNewGame;
+        On.GameManager.ContinueGame -= OnContinueGame;
+
+        if (_saveBackTrigger) {
+            _saveBackTrigger.triggers = _originalBackTriggers;
+        }
+
+        _saveBackTrigger = null;
+
+        action.Invoke(saveSelected);
     }
     
     /// <summary>
@@ -458,7 +499,7 @@ internal class UiManager : IUiManager {
     /// </summary>
     private void OnStartNewGame(On.GameManager.orig_StartNewGame orig, GameManager self, bool permaDeathMode, bool bossRushMode) {
         orig(self, permaDeathMode, bossRushMode);
-        _saveSlotSelectedAction.Invoke(true);
+        EndSaveSlotSelection(true);
     }
 
     /// <summary>
@@ -467,7 +508,7 @@ internal class UiManager : IUiManager {
     /// </summary>
     private void OnContinueGame(On.GameManager.orig_ContinueGame orig, GameManager self) {
         orig(self);
-        _saveSlotSelectedAction.Invoke(true);
+        EndSaveSlotSelection(true);
     }
 
     /// <summary>
@@ -528,25 +569,30 @@ internal class UiManager : IUiManager {
                 )
             ),
             c => {
-                Action<MenuSelectable> returnAction = _ => {
-                    // This is the only back button, also for the other pages of the panel
-                    if (_connectInterface.GoBack()) {
-                        return;
-                    }
-
-                    UM.StartCoroutine(UM.HideCurrentMenu());
-                    UM.UIGoToMainMenu();
-                    
-                    _connectGroup.SetActive(false);
-                };
+                Action<MenuSelectable> returnAction = _ => GoBackInMultiplayerMenu();
                 c.AddMenuButton("BackButton", new MenuButtonConfig {
                     Label = GameLanguage.Get("NAV_BACK", "MainMenu"),
                     CancelAction = returnAction,
                     SubmitAction = returnAction,
                     Proceed = true
-                }, out _);
+                }, out _connectBackButton);
             }
         ).Build();
+    }
+
+    /// <summary>
+    /// Go back to the first page of the multiplayer menu, or to the main menu if that is open already.
+    /// </summary>
+    private void GoBackInMultiplayerMenu() {
+        // There is only one back button, also for the other pages of the panel
+        if (_connectInterface.GoBack()) {
+            return;
+        }
+
+        UM.StartCoroutine(UM.HideCurrentMenu());
+        UM.UIGoToMainMenu();
+
+        _connectGroup.SetActive(false);
     }
     
     /// <summary>
@@ -628,6 +674,9 @@ internal class UiManager : IUiManager {
         return;
 
         IEnumerator JoinRoutine() {
+            // The player may have been choosing a save slot for hosting
+            EndSaveSlotSelection(false);
+
             if (UM.menuState != MainMenuState.DYNAMIC_MENU || UM.currentDynamicMenu != _connectMenu) {
                 yield return GoToMultiplayerMenu();
             }
@@ -648,26 +697,26 @@ internal class UiManager : IUiManager {
         // Choosing an empty slot in that time showed the modes of a new game on top of the save slots
         UM.menuState = MainMenuState.SAVE_PROFILES;
         yield return UM.GoToProfileMenu();
-        
+
+        if (_saveSlotSelectedAction == null) {
+            // The player went back already
+            yield break;
+        }
+
         var saveProfilesBackBtn = UM.saveProfileControls.gameObject.FindGameObjectInChildren("BackButton");
         if (!saveProfilesBackBtn) {
             Logger.Info("saveProfilesBackBtn is null");
             yield break;
         }
 
-        var eventTrigger = saveProfilesBackBtn.GetComponent<EventTrigger>();
-        _originalBackTriggers = eventTrigger.triggers;
+        _saveBackTrigger = saveProfilesBackBtn.GetComponent<EventTrigger>();
+        _originalBackTriggers = _saveBackTrigger.triggers;
 
-        eventTrigger.triggers = [];
-        ChangeBtnTriggers(eventTrigger, () => {
-            On.GameManager.StartNewGame -= OnStartNewGame;
-            On.GameManager.ContinueGame -= OnContinueGame;
+        _saveBackTrigger.triggers = [];
+        ChangeBtnTriggers(_saveBackTrigger, () => {
+            EndSaveSlotSelection(false);
 
-            _saveSlotSelectedAction.Invoke(false);
-            
             UM.StartCoroutine(GoToMultiplayerMenu());
-            
-            eventTrigger.triggers = _originalBackTriggers;
         });
     }
 

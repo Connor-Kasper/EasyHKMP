@@ -5,6 +5,7 @@ python installer/package.py REFERENCES_1.5.78 REFERENCES_1.5.12620, each a folde
 import pathlib
 import subprocess
 import sys
+import time
 import zipfile
 
 root = pathlib.Path(__file__).resolve().parent.parent
@@ -17,7 +18,15 @@ files = {
     "Install.bat": root / "installer" / "Install.bat",
     "README.txt": root / "installer" / "README.txt",
     "files/install.ps1": root / "installer" / "install.ps1",
+    "install-linux.sh": root / "installer" / "install-linux.sh",
+    "EasyHKMP-Linux.desktop": root / "installer" / "EasyHKMP-Linux.desktop",
 }
+# Those two are also uploaded next to the zip. Linux needs its own line ends, and the permission to run them
+linux = {name: path for name, path in files.items() if path.suffix in (".sh", ".desktop")}
+for path in linux.values():
+    if b"\r" in path.read_bytes():
+        sys.exit(f"Not packaged: {path} has the line ends of Windows. Check it out again with Git (see .gitattributes).")
+
 for folder, (version, references) in builds.items():
     references = pathlib.Path(references).resolve()
     if (references / "TeamCherry.TK2D.dll").exists() != (version == "1.5.12620"):
@@ -46,4 +55,12 @@ for path in files.values():
         sys.exit(f"Not packaged: {path} is missing.")
 with zipfile.ZipFile(root / "installer" / "EasyHKMP.zip", "w", zipfile.ZIP_DEFLATED) as package:
     for name, path in files.items():
-        package.write(path, name)
+        if name not in linux:
+            package.write(path, name)
+            continue
+
+        script = zipfile.ZipInfo(name, date_time=time.localtime(path.stat().st_mtime)[:6])
+        script.create_system = 3
+        script.external_attr = 0o100755 << 16
+        script.compress_type = zipfile.ZIP_DEFLATED
+        package.writestr(script, path.read_bytes())

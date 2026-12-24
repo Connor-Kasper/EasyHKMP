@@ -9,7 +9,7 @@ using Object = UnityEngine.Object;
 namespace Hkmp.Ui.Component;
 
 /// <inheritdoc cref="IButtonComponent" />
-internal class ButtonComponent : Component, IButtonComponent {
+internal class ButtonComponent : Component, IButtonComponent, IFocusable {
     /// <summary>
     /// The default width of a button.
     /// </summary>
@@ -54,6 +54,29 @@ internal class ButtonComponent : Component, IButtonComponent {
     /// Whether the user has their mouse down on the button.
     /// </summary>
     private bool _isMouseDown;
+
+    /// <summary>
+    /// Whether the button is chosen with a controller or the keyboard.
+    /// </summary>
+    private bool _isFocused;
+
+    /// <inheritdoc />
+    public GameObject FocusObject => GameObject;
+
+    /// <inheritdoc />
+    public bool CanFocus => _interactable && GameObject != null && GameObject.activeInHierarchy;
+
+    /// <inheritdoc />
+    public bool IsHovered => _isHover;
+
+    /// <inheritdoc />
+    public bool IsTyping => false;
+
+    /// <summary>
+    /// The background while the mouse button is not held.
+    /// </summary>
+    private Sprite IdleSprite => !_interactable ? _bgSprite.Disabled :
+        _isHover || _isFocused ? _bgSprite.Hover : _bgSprite.Neutral;
 
     public ButtonComponent(
         ComponentGroup componentGroup,
@@ -127,19 +150,18 @@ internal class ButtonComponent : Component, IButtonComponent {
 
         AddEventTrigger(eventTrigger, EventTriggerType.PointerEnter, data => {
             _isHover = true;
-
-            if (_interactable) {
-                _image.sprite = bgSprite.Hover;
-            }
+            _image.sprite = IdleSprite;
         });
         AddEventTrigger(eventTrigger, EventTriggerType.PointerExit, data => {
             _isHover = false;
-            if (_interactable && !_isMouseDown) {
-                _image.sprite = bgSprite.Neutral;
+            if (!_isMouseDown) {
+                _image.sprite = IdleSprite;
             }
         });
         AddEventTrigger(eventTrigger, EventTriggerType.PointerDown, data => {
             _isMouseDown = true;
+            // A tap on a touchscreen can come before the pointer gets here
+            _isHover = true;
 
             if (_interactable) {
                 _image.sprite = bgSprite.Active;
@@ -148,13 +170,10 @@ internal class ButtonComponent : Component, IButtonComponent {
         AddEventTrigger(eventTrigger, EventTriggerType.PointerUp, data => {
             _isMouseDown = false;
 
-            if (_interactable) {
-                if (_isHover) {
-                    _image.sprite = bgSprite.Hover;
-                    _onPress?.Invoke();
-                } else {
-                    _image.sprite = bgSprite.Neutral;
-                }
+            _image.sprite = IdleSprite;
+
+            if (_interactable && _isHover) {
+                _onPress?.Invoke();
             }
         });
     }
@@ -178,19 +197,28 @@ internal class ButtonComponent : Component, IButtonComponent {
     }
 
     /// <inheritdoc />
+    public void SetFocused(bool focused) {
+        _isFocused = focused;
+
+        if (_image != null && !_isMouseDown) {
+            _image.sprite = IdleSprite;
+        }
+    }
+
+    /// <inheritdoc />
+    public void Submit() {
+        if (_interactable) {
+            _onPress?.Invoke();
+        }
+    }
+
+    /// <inheritdoc />
     public void SetInteractable(bool interactable) {
         _interactable = interactable;
+        _image.sprite = IdleSprite;
 
         var color = _text.color;
-
-        if (interactable) {
-            _image.sprite = _bgSprite.Neutral;
-            color.a = 1f;
-        } else {
-            _image.sprite = _bgSprite.Disabled;
-            color.a = NotInteractableOpacity;
-        }
-
+        color.a = interactable ? 1f : NotInteractableOpacity;
         _text.color = color;
     }
 
@@ -203,10 +231,9 @@ internal class ButtonComponent : Component, IButtonComponent {
         }
 
         if (!GameObject.activeSelf) {
-            _image.sprite = _interactable ? _bgSprite.Neutral : _bgSprite.Disabled;
-
             _isHover = false;
             _isMouseDown = false;
+            _image.sprite = IdleSprite;
         }
     }
 

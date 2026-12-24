@@ -130,6 +130,10 @@ internal class HelperHits {
         var enemy = IsFromHelper(self.Fsm.GameObject) ? self.Fsm.GetOwnerDefaultTarget(self.target) : null;
         var healthManager = enemy ? enemy.GetComponent<HealthManager>() : null;
         var damage = healthManager ? healthManager.hp - self.hp.Value : 0;
+        if (damage > 0) {
+            // The FSM uses the same variable afterwards to check whether the enemy is dead
+            self.hp.Value = healthManager.hp - BossHealth.GetLoss(healthManager, damage);
+        }
 
         orig(self);
 

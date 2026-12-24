@@ -52,7 +52,7 @@ internal class ChatInputComponent : InputComponent {
         };
 
         MonoBehaviourUtil.Instance.OnUpdateEvent += () => {
-            if (Input.GetKeyDown(KeyCode.Return)) {
+            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) {
                 OnSubmit?.Invoke(InputField.text);
 
                 InputField.text = "";
@@ -63,7 +63,12 @@ internal class ChatInputComponent : InputComponent {
     /// <summary>
     /// Focus the input field.
     /// </summary>
-    public void Focus() {
+    /// <param name="showKeyboard">Whether the player may need the on-screen keyboard of Steam.</param>
+    public void Focus(bool showKeyboard) {
         InputField.ActivateInputField();
+
+        if (showKeyboard) {
+            ShowSteamKeyboard();
+        }
     }
 }

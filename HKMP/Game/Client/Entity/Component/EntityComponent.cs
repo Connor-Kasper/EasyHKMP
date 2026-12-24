@@ -67,6 +67,14 @@ internal abstract class EntityComponent {
     /// <param name="data">The data to update with.</param>
     /// <param name="alreadyInSceneUpdate">Whether this data is from an already in scene packet.</param>
     public abstract void Update(EntityNetworkData data, bool alreadyInSceneUpdate);
+
+    /// <summary>
+    /// Restores what the entity looked like for the player who simulated it until now. Called when the local player
+    /// takes the entity over and the start of its FSMs was run again, which sets everything back to before the fight.
+    /// </summary>
+    public virtual void RestoreAfterTakeOver() {
+    }
+
     /// <summary>
     /// Destroy the entity component.
     /// </summary>

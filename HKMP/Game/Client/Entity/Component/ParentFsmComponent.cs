@@ -1,8 +1,11 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
 using System.Collections.Generic;
+using System.Linq;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Util;
+using HutongGames.PlayMaker;
+using HutongGames.PlayMaker.Actions;
 using UnityEngine;
 
 namespace Hkmp.Game.Client.Entity.Component;
@@ -13,7 +16,8 @@ namespace Hkmp.Game.Client.Entity.Component;
 /// room. An example is the entrance of the God Tamer, which carries the Tamer and the Beast into the room, roars and
 /// lets them go: for a player who entered later, all of it happened later, after the Tamer had already jumped off.
 /// The player who simulates the entity sends the state of these FSMs and how often each state was entered. The others
-/// go to that state if their FSM did not get there by itself yet, so the actions of each state are done once.
+/// go to that state if their FSM did not get there by itself yet, so the actions of each state are done once. What the
+/// states in between would have left behind is done too.
 internal class ParentFsmComponent : EntityComponent {
     /// <summary>
     /// The FSMs that a component follows, so that entities in the same object don't follow them twice.
@@ -137,7 +141,133 @@ internal class ParentFsmComponent : EntityComponent {
         _counts[i][stateIndex] = _hostCounts[i];
         _lastStates[i] = stateName;
         if (fsm.ActiveStateName != stateName) {
+            ApplySkippedStates(GetSkippedStates(fsm, stateName));
             fsm.SetState(stateName);
+        }
+    }
+
+    /// <summary>
+    /// Get the states between the active state of the FSM and the given one, if there is only one way to get there.
+    /// Otherwise it is unknown which states the player who simulates the entity went through.
+    /// </summary>
+    private static List<FsmState> GetSkippedStates(PlayMakerFSM fsm, string stateName) {
+        var skipped = new List<FsmState>();
+        var state = fsm.Fsm.ActiveState;
+        while (state != null && skipped.Count < fsm.FsmStates.Length) {
+            var next = GetNextStates(state).Where(name => CanReach(fsm, name, stateName)).ToList();
+            if (next.Count != 1) {
+                break;
+            }
+
+            if (next[0] == stateName) {
+                return skipped;
+            }
+
+            state = fsm.Fsm.GetState(next[0]);
+            skipped.Add(state);
+        }
+
+        return [];
+    }
+
+    /// <summary>
+    /// Get the names of the states that the given state can go to.
+    /// </summary>
+    private static IEnumerable<string> GetNextStates(FsmState state) => state.Transitions
+        .Select(transition => transition.ToState).Where(name => !string.IsNullOrEmpty(name)).Distinct();
+
+    /// <summary>
+    /// Whether the FSM can get from one state to the other.
+    /// </summary>
+    private static bool CanReach(PlayMakerFSM fsm, string from, string to) {
+        var seen = new HashSet<string> { from };
+        var open = new Queue<string>(seen);
+        while (open.Count > 0) {
+            var name = open.Dequeue();
+            if (name == to) {
+                return true;
+            }
+
+            var state = fsm.Fsm.GetState(name);
+            if (state == null) {
+                continue;
+            }
+
+            foreach (var next in GetNextStates(state).Where(seen.Add)) {
+                open.Enqueue(next);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Do what is left of the states that were skipped. An example is the start of the fight with the Radiance: the game
+    /// hides the HUD, holds the player while she roars, and undoes both in a state that lasts less than a frame. A
+    /// player who skips that state, because they entered later or have a slower connection, would have no HUD for the
+    /// whole fight. Sounds, flashes and other things that only last for a moment are left out, and so is what turns an
+    /// object on, because a later state can end that in another way.
+    /// </summary>
+    private static void ApplySkippedStates(List<FsmState> states) {
+        string hudEvent = null;
+        var isReleased = false;
+        var turnedOff = new HashSet<GameObject>();
+        foreach (var action in states.SelectMany(state => state.Actions).Where(action => action.Enabled)) {
+            switch (action) {
+                case SendEventByName { delay: var delay, sendEvent: { } sendEvent } send when delay.Value <= 0f:
+                    if (sendEvent.Value is "IN" or "OUT" && IsSentTo(send, GetHud())) {
+                        hudEvent = sendEvent.Value;
+                    } else if (sendEvent.Value is "ROAR ENTER" or "ROAR EXIT" && IsSentTo(send, GetHero())) {
+                        isReleased = sendEvent.Value == "ROAR EXIT";
+                    }
+
+                    break;
+                case ActivateGameObject { everyFrame: false } activate: {
+                    var gameObject = activate.Fsm.GetOwnerDefaultTarget(activate.gameObject);
+                    if (gameObject && activate.activate.Value) {
+                        turnedOff.Remove(gameObject);
+                    } else if (gameObject) {
+                        turnedOff.Add(gameObject);
+                    }
+
+                    break;
+                }
+                case SetFsmBool { everyFrame: false } or ActivateAllChildren:
+                    action.OnEnter();
+                    break;
+            }
+        }
+
+        foreach (var gameObject in turnedOff) {
+            gameObject.SetActive(false);
+        }
+
+        if (hudEvent != null) {
+            SendTo(GetHud(), hudEvent);
+        }
+
+        if (isReleased) {
+            SendTo(GetHero(), "ROAR EXIT");
+        }
+
+        return;
+
+        static GameObject GetHud() => GameCameras.instance ? GameCameras.instance.hudCanvas : null;
+
+        static GameObject GetHero() => HeroController.instance ? HeroController.instance.gameObject : null;
+
+        static bool IsSentTo(SendEventByName send, GameObject gameObject) =>
+            gameObject && send.eventTarget?.gameObject != null &&
+            send.Fsm.GetOwnerDefaultTarget(send.eventTarget.gameObject) == gameObject;
+
+        static void SendTo(GameObject gameObject, string eventName) {
+            if (!gameObject) {
+                return;
+            }
+
+            foreach (var fsm in gameObject.GetComponents<PlayMakerFSM>()) {
+                fsm.SendEvent(eventName);
+            }
         }
     }
 

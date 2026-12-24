@@ -73,6 +73,7 @@ internal class ModMenu {
     /// The order of the rules in the menu. Other rules come after these.
     /// </summary>
     private static readonly string[] RuleOrder = [
+        nameof(ServerSettings.HasBossHealth),
         nameof(ServerSettings.StartNextToHost),
         nameof(ServerSettings.IsGeoShared),
         nameof(ServerSettings.KeepGeoOnDeath),
@@ -399,7 +400,7 @@ internal class ModMenu {
         var builder = MenuUtils.CreateMenuBuilderWithBackButton("Your Settings", _hkmpMenu, out var backButton);
 
         AddScrollingContent(
-            builder, backButton, _hkmpMenu, 8, 112f, c => {
+            builder, backButton, _hkmpMenu, 10, 112f, c => {
                 c.AddHorizontalOption(
                     "TeamOption",
                     new HorizontalOptionConfig {
@@ -476,6 +477,16 @@ internal class ModMenu {
                     }
                 );
 
+                c.AddButtonBind(
+                    "OpenChatButton",
+                    _modSettings.Keybinds.OpenChatController,
+                    new ButtonBindConfig {
+                        Label = "Chat on a controller",
+                        CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu)
+                    },
+                    out _
+                );
+
                 c.AddKeybind(
                     "OpenEmotesKeybind",
                     _modSettings.Keybinds.OpenEmotes,
@@ -489,7 +500,7 @@ internal class ModMenu {
                     "OpenEmotesButton",
                     _modSettings.Keybinds.OpenEmotesController,
                     new ButtonBindConfig {
-                        Label = "Controller button",
+                        Label = "Emotes on a controller",
                         CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu)
                     },
                     out _
@@ -762,6 +773,14 @@ internal class ModMenu {
                 : _localServerSettings.StartNextToHost
                     ? "Players who join for the first time start where the host is"
                     : "Players who join for the first time start a new game at King's Pass"
+            );
+        }
+
+        if (_ruleOptions.TryGetValue(nameof(ServerSettings.HasBossHealth), out var bossOption) && bossOption) {
+            var enemyMode = _netClient.IsConnected ? _serverEnemyMode : _modSettings.SaveMode.GetEnemyMode();
+            SetDescription(bossOption, enemyMode == EnemyMode.Shared
+                ? "Bosses get 50% more health for each extra player in the room"
+                : "Only works with Enemies: Shared"
             );
         }
 

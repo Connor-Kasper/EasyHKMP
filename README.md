@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  Windows + Steam only (no phone, console, Steam Deck, Linux, Mac or GOG) &nbsp;·&nbsp; newest Hollow Knight, 1.5.12620 &nbsp;·&nbsp; you don't need Lumafly
+  Hollow Knight on Steam, on Windows, <a href="#steam-deck-and-linux">Steam Deck and Linux</a> (no phone, console, Mac or GOG) &nbsp;·&nbsp; newest Hollow Knight, 1.5.12620 &nbsp;·&nbsp; you don't need Lumafly
 </p>
 
 **On your phone?** This is a PC mod, so send yourself this page and open it on your PC later. Or send it to the friend you want to play with, you both need it anyway:
@@ -22,7 +22,7 @@
 ```
 wanna play Hollow Knight together? there's a mod where we fight the same bosses
 https://github.com/Connor-Kasper/EasyHKMP
-we both need it, windows + steam. install it, then Start Multiplayer > Join a Steam friend
+we both need it, on pc or steam deck (steam version). install it, then Start Multiplayer > Join a Steam friend
 ```
 
 <p align="center">
@@ -34,7 +34,7 @@ we both need it, windows + steam. install it, then Start Multiplayer > Join a St
 
 | 1. Install | 2. Host | 3. Join |
 | --- | --- | --- |
-| [Download the zip](https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip), right-click it and choose **Extract All**, then double-click **Install**. Windows warns you because the installer isn't signed: click **More info**, then **Run anyway**. It copies your saves first. | **Start Multiplayer > Host a game > My Steam friends**, then pick a save. Starting fresh? Pick an empty slot. Both beaten the game already? Set **Saves** to **Own files** and you each keep your own. | Your friend presses **Start Multiplayer > Join a Steam friend**, or types your join code. |
+| [Download the zip](https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip), right-click it and choose **Extract All**, then double-click **Install**. Windows warns you because the installer isn't signed: click **More info**, then **Run anyway**. It copies your saves first.<br>**Steam Deck or Linux?** [Do this instead](#steam-deck-and-linux). | **Start Multiplayer > Host a game > My Steam friends**, then pick a save. Starting fresh? Pick an empty slot. Both beaten the game already? Set **Saves** to **Own files** and you each keep your own. | Your friend presses **Start Multiplayer > Join a Steam friend**, or types your join code. |
 
 Everyone who plays needs Easy HKMP. There's a message for your friend at the top of this page.
 
@@ -83,6 +83,7 @@ Hold **G**, point at an emote and let go. Your knight acts it out.
 | **One world for everyone** | Everyone plays in the host's save. It remembers each friend's charms, items and place for next time. Friends' own saves are not changed. |
 | **Everyone's own save** | Everyone keeps their own progress, in the same Hallownest. |
 | **Shared or own enemies** | Beat bosses as a team, or let everyone do it themselves. |
+| **More boss health** | Every extra friend in the room gives bosses 50% more health. Off unless the host turns it on. |
 | **Shared items, Geo and Essence** | What one finds, everyone has. Or not. |
 | **Co-op or PvP** | Turn on damage between players, with teams. |
 
@@ -112,6 +113,28 @@ have. It has no button to allow a single file.
 
 **Updates:** when there is a new version, an **Update** button appears under Start Multiplayer. Press it, then start the game again.
 
+### Steam Deck and Linux
+
+1. On a Steam Deck, hold the power button and choose **Switch to Desktop**.
+2. Open the terminal (on a Steam Deck it's called **Konsole**), paste this line and press Enter:
+
+   ```
+   curl -fsSL https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/install-linux.sh | bash
+   ```
+3. When it says it's done, go back to Gaming Mode and start the game.
+
+You don't need a password or launch options. It finds the game by itself, also on an SD card, and it copies your saves to
+Documents first. You can read what it does in [`install-linux.sh`](installer/install-linux.sh).
+
+No terminal? Download **[EasyHKMP-Linux.desktop](https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP-Linux.desktop)**
+and double-click it. If Firefox saved it with `.download` at the end of its name, rename it and remove that part first.
+
+Run it again if you change the **Compatibility** setting of the game in Steam, because the Windows and the Linux version of
+the game need different files. People on Windows, Linux and Steam Deck can all play together.
+
+**This part is new.** I tested the installer on Linux, but nobody has tried it on a real Steam Deck yet. If it doesn't work for you,
+[tell me](https://github.com/Connor-Kasper/EasyHKMP/issues) what it said.
+
 ## Questions
 
 <details>
@@ -137,7 +160,9 @@ In the host's world, progress is saved when the host rests at a bench or quits t
 <details>
 <summary><b>How many can play?</b></summary>
 
-Two or three works best. More can join, but bosses don't get more health, so fights get short and messy. It's mostly tested with two.
+Two or three works best, but more can join. If bosses die too fast, the host can turn on **More Boss Health** under
+Options > Mods > HKMP Options > Game Rules. Bosses then have 1.5x health with two players, 2x with three, 2.5x with four and
+so on. It's mostly tested with two.
 </details>
 
 <details>
@@ -169,7 +194,11 @@ That happens when the connection is gone for more than 12 seconds. Join again, y
 <details>
 <summary><b>Does it work with a controller?</b></summary>
 
-Yes. For emotes, hold the left stick in and point with the right stick.
+Yes, for everything: the menus, joining, skins and emotes. For emotes, hold the left stick in and point with the right stick.
+In the pause menu, press right to get to the list of players. The chat has no button at first, you can choose one under
+Options > Mods > HKMP > Your Settings.
+
+On a Steam Deck, a keyboard opens when you have to type something. If it doesn't, press the Steam button and X.
 </details>
 
 <details>

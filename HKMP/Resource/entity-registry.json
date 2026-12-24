@@ -19,6 +19,11 @@
         "scene_name": "GG_"
     },
     {
+        "base_object_name": "CamLock",
+        "type": "CameraLockArea",
+        "scene_name": "Dream_Final_Boss"
+    },
+    {
         "base_object_name": "CameraLock ",
         "type": "CameraLockArea",
         "scene_name": "GG_"
@@ -1598,12 +1603,19 @@
     {
         "base_object_name": "Absolute Radiance",
         "type": "AbsoluteRadiance",
-        "fsm_name": "Control"
+        "fsm_name": "Control",
+        "components": [
+            "Music",
+            "HazardRespawn"
+        ]
     },
     {
         "base_object_name": "Radiant Plat",
         "type": "RadiancePlatform",
-        "fsm_name": "radiant_plat"
+        "fsm_name": "radiant_plat",
+        "components": [
+            "ChildrenActivation"
+        ]
     },
     {
         "base_object_name": "Abyss Pit",

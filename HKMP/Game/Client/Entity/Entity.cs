@@ -144,11 +144,27 @@ internal class Entity {
     private bool _lastAnimationFrozen;
 
     /// <summary>
-    /// The state that MakeHost enters again and all of its actions. For that moment the state holds only its continuous
+    /// The state that ContinueAsHost enters again and all of its actions. For that moment the state holds only its continuous
     /// actions, so the position of an action in it is not the one that the others use.
     /// </summary>
     private FsmState _restoringState;
     private FsmStateAction[] _restoringActions;
+
+    /// <summary>
+    /// Whether MakeHost got the host object ready to simulate, so its FSMs can be restored.
+    /// </summary>
+    private bool _isReadyToRestore;
+
+    /// <summary>
+    /// The FSMs that RestoreFsms put into the state where the previous player left them, for ContinueAsHost. With each, that
+    /// state and whether the FSM was active at that moment.
+    /// </summary>
+    private readonly List<(PlayMakerFSM Fsm, FsmState State, bool IsActive)> _fsmsToContinue = [];
+
+    /// <summary>
+    /// Whether the Hollow Knight was taking a player into the dream when we took over.
+    /// </summary>
+    private bool _isEnteringDream;
 
     /// <summary>
     /// List of snapshots for each FSM of a host entity that contain latest values for state and FSM variables.
@@ -1531,10 +1547,14 @@ internal class Entity {
     }
 
     /// <summary>
-    /// Makes the entity a host entity if the client user became the scene host.
+    /// Makes the entity a host entity if the client user became the scene host. This doesn't restore its FSMs yet, see
+    /// <see cref="RestoreFsms"/> and <see cref="ContinueAsHost"/>.
     /// </summary>
     public void MakeHost() {
         Logger.Info($"Making entity ({Id}, {Type}) a host entity");
+
+        _isReadyToRestore = false;
+        _isEnteringDream = false;
 
         // From now on the FSMs of the host object do this
         StopActionsInState();
@@ -1614,9 +1634,14 @@ internal class Entity {
         var parent = Object.Host.transform.parent;
         if (Type == EntityType.CameraLockArea && !clientActive && parent && !parent.gameObject.activeInHierarchy) {
             clientActive = _originalIsActive;
+        } else if (Type == EntityType.CameraLockArea && clientActive && parent && !parent.gameObject.activeSelf &&
+                   parent.Cast<Transform>().All(child => child.GetComponent<CameraLockArea>())) {
+            // The player who simulated the room until now got that far, but the group of these areas is only activated by
+            // the boss
+            parent.gameObject.SetActive(true);
         }
 
-        var enteringDream = KeepPartsTakingPlayerAway();
+        _isEnteringDream = KeepPartsTakingPlayerAway();
         Object.Client.SetActive(false);
         Object.Host.SetActive(clientActive);
 
@@ -1628,8 +1653,10 @@ internal class Entity {
         // For the Mantis Lord and City Elevator entity, this should never be disabled, since they are always kinematic.
         var rigidBody = Object.Host.GetComponent<Rigidbody2D>();
         if (rigidBody != null && Type != EntityType.MantisLord && Type != EntityType.CityElevator) {
-            Logger.Debug("  Resetting isKinematic of Rigidbody to ensure physics work for host object");
-            rigidBody.isKinematic = false;
+            if (!IsMatoWaiting()) {
+                Logger.Debug("  Resetting isKinematic of Rigidbody to ensure physics work for host object");
+                rigidBody.isKinematic = false;
+            }
 
             // Let it keep moving, because some states only set the velocity when they start
             rigidBody.velocity = velocity;
@@ -1669,16 +1696,37 @@ internal class Entity {
 
         RestartWalking();
 
-        Logger.Debug("  Restoring FSMs from snapshots");
+        // Force initialize the host FSMs, since they might have been disabled before initializing
+        foreach (var fsm in _fsms.Host) {
+            EntityInitializer.InitializeFsm(fsm, true);
+        }
+
+        foreach (var component in _components.Values) {
+            component.RestoreAfterTakeOver();
+        }
+
+        _isReadyToRestore = true;
+    }
+
+    /// <summary>
+    /// Puts the FSMs of an entity that we took over where the previous player left them, but doesn't let them go on yet. This
+    /// comes after MakeHost was called for all entities, because an FSM starts over when its object is turned on, and that
+    /// object can be part of the object of another entity. For example, Oro and Mato are part of a group.
+    /// </summary>
+    public void RestoreFsms() {
+        _fsmsToContinue.Clear();
+
+        if (!_isReadyToRestore) {
+            return;
+        }
+
+        Logger.Debug($"Restoring FSMs of entity ({Id}, {Type}) from snapshots");
 
         for (var fsmIndex = 0; fsmIndex < _fsms.Host.Count; fsmIndex++) {
             var fsm = _fsms.Host[fsmIndex];
 
             Logger.Debug($"    Restoring FSM: {fsm.Fsm.Name}");
 
-            // Force initialize the host FSM, since it might have been disabled before initializing
-            EntityInitializer.InitializeFsm(fsm);
-            
             var snapshot = _fsmSnapshots[fsmIndex];
 
             for (var i = 0; i < snapshot.Floats.Length; i++) {
@@ -1700,17 +1748,68 @@ internal class Entity {
                 fsm.FsmVariables.Vector3Variables[i].Value = snapshot.Vector3s[i];
             }
 
-            // Before setting the state, we replace the actions of the to-be state to only include the ones that
-            // should be executed again (including actions with "everyFrame" on true or that continuously check
-            // collisions for example).
             var state = fsm.GetState(snapshot.CurrentState);
             if (state == null) {
                 Logger.Debug("  Not setting FSM state, because current state is empty");
                 continue;
             }
-            
-            Logger.Debug($"  Setting FSM state: {snapshot.CurrentState}");
-            
+
+            PutInState(fsm, state);
+            _fsmsToContinue.Add((fsm, state, fsm.isActiveAndEnabled));
+        }
+    }
+
+    /// <summary>
+    /// Put an FSM into a state without doing anything of that state yet.
+    /// </summary>
+    private static void PutInState(PlayMakerFSM fsm, FsmState state) {
+        var isEntered = ReflectionHelper.GetField<HutongGames.PlayMaker.Fsm, bool>(fsm.Fsm, "activeStateEntered");
+        if (isEntered && fsm.Fsm.ActiveState is { } oldState) {
+            ReflectionHelper.CallMethod(fsm.Fsm, "ExitState", oldState);
+        }
+
+        ReflectionHelper.SetField(fsm.Fsm, "activeState", state);
+        ReflectionHelper.SetField(fsm.Fsm, "activeStateName", state.Name);
+        ReflectionHelper.SetField(fsm.Fsm, "activeStateEntered", false);
+    }
+
+    /// <summary>
+    /// Lets the FSMs of an entity that we took over go on. This comes after RestoreFsms was called for all entities. An FSM can
+    /// leave its state right away, for example that of the Radiance, who waits for a player to reach the top of the climb
+    /// where we already are. It tells other FSMs about it, and those have to be in the state where they wait for that.
+    /// </summary>
+    public void ContinueAsHost() {
+        if (!_isReadyToRestore) {
+            return;
+        }
+
+        _isReadyToRestore = false;
+
+        var fsms = _fsmsToContinue.ToList();
+        _fsmsToContinue.Clear();
+
+        foreach (var (fsm, state, wasActive) in fsms) {
+            if (!fsm) {
+                continue;
+            }
+
+            // Another FSM turned its object on or off, so the game starts it itself, now or when the object is on again
+            if (fsm.Fsm.ActiveState != state || !wasActive && fsm.isActiveAndEnabled) {
+                Logger.Debug($"  FSM of entity ({Id}, {Type}) was turned on or off: {fsm.Fsm.Name}, {fsm.ActiveStateName}");
+                continue;
+            }
+
+            // Another FSM already made it go on
+            if (ReflectionHelper.GetField<HutongGames.PlayMaker.Fsm, bool>(fsm.Fsm, "activeStateEntered")) {
+                Logger.Debug($"  FSM of entity ({Id}, {Type}) went on by itself: {fsm.Fsm.Name}, {fsm.ActiveStateName}");
+                continue;
+            }
+
+            // Before setting the state, we replace the actions of the to-be state to only include the ones that
+            // should be executed again (including actions with "everyFrame" on true or that continuously check
+            // collisions for example).
+            Logger.Debug($"  Setting FSM state of entity ({Id}, {Type}): {fsm.Fsm.Name}, {state.Name}");
+
             var oldActions = state.Actions;
             var newActions = oldActions.Where(ActionRegistry.IsActionContinuous).ToArray();
 
@@ -1720,18 +1819,39 @@ internal class Entity {
             state.Actions = newActions;
             _restoringState = state;
             _restoringActions = oldActions;
-            fsm.SetState(snapshot.CurrentState);
-            _restoringState = null;
-            state.Actions = oldActions;
+            try {
+                fsm.SetState(state.Name);
+            } finally {
+                _restoringState = null;
+                state.Actions = oldActions;
+            }
         }
 
         if (Type == EntityType.HollowKnight) {
             RestoreHornetHold();
         }
 
-        if (Type == EntityType.HollowKnight && !enteringDream) {
+        if (Type == EntityType.HollowKnight && !_isEnteringDream) {
             MonoBehaviourUtil.Instance.StartCoroutine(ContinueAfterDreamEntry());
         }
+    }
+
+    /// <summary>
+    /// Whether this is Mato before he landed in the fight against him and Oro. Until then he has to stay kinematic: he only
+    /// fights when he fell a bit into the floor, and otherwise he would stop on top of it.
+    /// </summary>
+    private bool IsMatoWaiting() {
+        if (Type != EntityType.Mato) {
+            return false;
+        }
+
+        var index = _fsms.Host.FindIndex(fsm => fsm.Fsm.Name == "nailmaster");
+        if (index == -1) {
+            return false;
+        }
+
+        return _fsmSnapshots[index].CurrentState is null or "" or "Init" or "Entry Wait" or "Entry Dir" or "Pos L" or "Pos R"
+            or "Entry Fall";
     }
 
     /// <summary>

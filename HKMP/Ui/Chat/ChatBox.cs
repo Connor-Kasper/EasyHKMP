@@ -4,6 +4,7 @@ using GlobalEnums;
 using Hkmp.Api.Client;
 using Hkmp.Game.Settings;
 using Hkmp.Imports;
+using Hkmp.Networking.Steam;
 using Hkmp.Ui.Component;
 using Hkmp.Ui.Resources;
 using Hkmp.Util;
@@ -133,6 +134,10 @@ internal class ChatBox : IChatBox {
         );
         _chatInput.SetActive(false);
         _chatInput.OnSubmit += chatInput => {
+            if (!_isOpen) {
+                return;
+            }
+
             if (chatInput.Length > 0) {
                 ChatInputEvent?.Invoke(chatInput);
             }
@@ -179,10 +184,12 @@ internal class ChatBox : IChatBox {
         }
 
         if (_isOpen) {
-            if (InputHandler.Instance.inputActions.pause.WasPressed) {
+            if (InputHandler.Instance.inputActions.pause.WasPressed ||
+                modSettings.Keybinds.OpenChatController.WasPressed) {
                 HideChatInput();
             }
-        } else if (modSettings.Keybinds.OpenChat.IsPressed && !IsBlocked) {
+        } else if (!IsBlocked && (
+                       modSettings.Keybinds.OpenChat.IsPressed || modSettings.Keybinds.OpenChatController.WasPressed)) {
             var gameManager = GameManager.instance;
             if (gameManager == null) {
                 Logger.Debug("Could not open chat, GM is null");
@@ -238,7 +245,8 @@ internal class ChatBox : IChatBox {
             }
 
             _chatInput.SetActive(true);
-            _chatInput.Focus();
+            // Somebody who pressed a key has a keyboard, except on a Steam Deck, where a button can be set to a key
+            _chatInput.Focus(modSettings.Keybinds.OpenChatController.WasPressed || SteamP2P.IsSteamDeck());
 
             InputHandler.Instance.StopMouseInput();
             InputHandler.Instance.PreventPause();
@@ -266,6 +274,8 @@ internal class ChatBox : IChatBox {
         }
 
         _chatInput.SetActive(false);
+        // So that it is not sent later if the player closed the chat without sending it
+        _chatInput.SetInput("");
 
         InputHandler.Instance.EnableMouseInput();
         // In case we were using keys in chat that also correspond to input actions

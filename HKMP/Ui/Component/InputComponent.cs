@@ -1,5 +1,6 @@
 ﻿// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System;
+using Hkmp.Networking.Steam;
 using Hkmp.Ui.Resources;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -9,7 +10,7 @@ using Object = UnityEngine.Object;
 namespace Hkmp.Ui.Component;
 
 /// <inheritdoc cref="IInputComponent" />
-internal class InputComponent : Component, IInputComponent {
+internal class InputComponent : Component, IInputComponent, IFocusable {
     /// <summary>
     /// The default width of the component.
     /// </summary>
@@ -54,6 +55,35 @@ internal class InputComponent : Component, IInputComponent {
     /// The action to execute when the input changes.
     /// </summary>
     private Action<string> _onChange;
+
+    /// <summary>
+    /// Whether the mouse is on the field.
+    /// </summary>
+    private bool _isHover;
+
+    /// <summary>
+    /// Whether the field is chosen with a controller or the keyboard.
+    /// </summary>
+    private bool _isFocused;
+
+    /// <inheritdoc />
+    public GameObject FocusObject => GameObject;
+
+    /// <inheritdoc />
+    public bool CanFocus => Interactable && GameObject != null && GameObject.activeInHierarchy;
+
+    /// <inheritdoc />
+    public bool IsHovered => _isHover && CanFocus;
+
+    /// <inheritdoc />
+    public bool IsTyping => InputField.isFocused;
+
+    /// <summary>
+    /// The background while the mouse button is not held.
+    /// </summary>
+    private Sprite IdleSprite => !Interactable ? _bgSprite.Disabled :
+        _isHover && !IsTyping ? _bgSprite.Hover :
+        _isFocused ? _bgSprite.Active : _bgSprite.Neutral;
 
     public InputComponent(
         ComponentGroup componentGroup,
@@ -129,7 +159,7 @@ internal class InputComponent : Component, IInputComponent {
         Object.DontDestroyOnLoad(textObject);
 
         // Create the actual inputField component
-        InputField = GameObject.AddComponent<InputField>();
+        InputField = GameObject.AddComponent<TextField>();
         InputField.targetGraphic = Image;
         InputField.placeholder = placeholderTextComponent;
         InputField.textComponent = Text;
@@ -142,25 +172,66 @@ internal class InputComponent : Component, IInputComponent {
         }
 
         InputField.shouldActivateOnSelect = false;
+        // PanelFocus does this, together with the buttons
+        InputField.navigation = new Navigation { mode = Navigation.Mode.None };
         InputField.onValueChanged.AddListener(value => { _onChange?.Invoke(value); });
 
         var eventTrigger = GameObject.AddComponent<EventTrigger>();
 
         AddEventTrigger(eventTrigger, EventTriggerType.PointerEnter, data => {
-            if (Interactable) {
-                Image.sprite = bgSprite.Hover;
-            }
+            _isHover = true;
+            Image.sprite = IdleSprite;
         });
         AddEventTrigger(eventTrigger, EventTriggerType.PointerExit, data => {
-            if (Interactable) {
-                Image.sprite = bgSprite.Neutral;
-            }
+            _isHover = false;
+            Image.sprite = IdleSprite;
         });
         AddEventTrigger(eventTrigger, EventTriggerType.PointerDown, data => {
             if (Interactable) {
                 Image.sprite = bgSprite.Active;
+                ShowSteamKeyboard();
             }
         });
+    }
+
+    /// <summary>
+    /// A text field that doesn't start to be typed in because of the Enter key. <see cref="Submit"/> does that, and the
+    /// press that ends the typing would start it again.
+    /// </summary>
+    private class TextField : InputField {
+        public override void OnSubmit(BaseEventData eventData) {
+        }
+    }
+
+    /// <summary>
+    /// Show the on-screen keyboard of Steam, which only happens on a Steam Deck and in Steam's Big Picture mode.
+    /// </summary>
+    protected void ShowSteamKeyboard() {
+        var corners = new Vector3[4];
+        ((RectTransform) GameObject.transform).GetWorldCorners(corners);
+
+        // Steam moves the keyboard away from the field, and counts from the top of the screen
+        SteamP2P.ShowKeyboard(
+            (int) corners[0].x,
+            (int) (Screen.height - corners[1].y),
+            (int) (corners[2].x - corners[0].x),
+            (int) (corners[1].y - corners[0].y)
+        );
+    }
+
+    /// <inheritdoc />
+    public virtual void SetFocused(bool focused) {
+        _isFocused = focused;
+
+        if (Image != null) {
+            Image.sprite = IdleSprite;
+        }
+    }
+
+    /// <inheritdoc />
+    public virtual void Submit() {
+        InputField.ActivateInputField();
+        ShowSteamKeyboard();
     }
 
     /// <summary>
@@ -179,13 +250,8 @@ internal class InputComponent : Component, IInputComponent {
 
         InputField.interactable = interactable;
 
-        if (interactable) {
-            Image.sprite = _bgSprite.Neutral;
-            SetTextAlpha(1f);
-        } else {
-            Image.sprite = _bgSprite.Disabled;
-            SetTextAlpha(NotInteractableOpacity);
-        }
+        Image.sprite = IdleSprite;
+        SetTextAlpha(interactable ? 1f : NotInteractableOpacity);
     }
 
     /// <inheritdoc />
@@ -201,5 +267,34 @@ internal class InputComponent : Component, IInputComponent {
     /// <inheritdoc />
     public void SetOnChange(Action<string> onChange) {
         _onChange = onChange;
+    }
+
+    /// <summary>
+    /// Forget the mouse when the field is hidden, because Unity doesn't tell a hidden object that the mouse left it.
+    /// </summary>
+    private void EvaluateState() {
+        // The base class already calls this while the field is made
+        if (GameObject == null || Image == null) {
+            return;
+        }
+
+        if (!GameObject.activeSelf) {
+            _isHover = false;
+            Image.sprite = IdleSprite;
+        }
+    }
+
+    /// <inheritdoc />
+    public override void SetGroupActive(bool groupActive) {
+        base.SetGroupActive(groupActive);
+
+        EvaluateState();
+    }
+
+    /// <inheritdoc />
+    public override void SetActive(bool active) {
+        base.SetActive(active);
+
+        EvaluateState();
     }
 }

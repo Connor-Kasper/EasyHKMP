@@ -302,6 +302,7 @@ internal class ClientManager : IClientManager {
             .Where(player => player.IsInLocalScene)
             .Select(player => player.PlayerObject)
         );
+        _entityManager.BossHealth.IsOn = () => _serverSettings.HasBossHealth;
         
         _saveManager = new SaveManager(netClient, _entityManager);
 

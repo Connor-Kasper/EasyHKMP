@@ -1,7 +1,10 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using System.Collections;
 using System.Collections.Generic;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Util;
+using GlobalEnums;
 using Modding;
 using UnityEngine;
 using Logger = Hkmp.Logging.Logger;
@@ -16,7 +19,22 @@ internal class HazardRespawnComponent : EntityComponent {
     /// The offset of the climb hazard respawn indices.
     /// </summary>
     private const int ClimbRespawnOffset = 1;
-    
+
+    /// <summary>
+    /// The number that is sent as long as no respawn has been reached.
+    /// </summary>
+    private const byte NoRespawn = byte.MaxValue;
+
+    /// <summary>
+    /// How far from the respawn a player who entered during the fight can be without being brought there.
+    /// </summary>
+    private const float MaxEntryDistance = 3f;
+
+    /// <summary>
+    /// How long in seconds a player who entered during the fight can take until they can move.
+    /// </summary>
+    private const float MaxEntryTime = 15f;
+
     /// <summary>
     /// The Control FSM of the host entity.
     /// </summary>
@@ -34,11 +52,22 @@ internal class HazardRespawnComponent : EntityComponent {
     /// The last state of 'active' of the Ascend Respawn object.
     /// </summary>
     private bool _lastActiveAscendsRespawns;
+
     /// <summary>
     /// The index of the highest respawn that has been triggered locally or received from the server.
     /// </summary>
     private int _highestRespawn = -1;
-    
+
+    /// <summary>
+    /// The position to bring the local player to, because the fight moved on from where they entered, or null.
+    /// </summary>
+    private Vector3? _entryRespawn;
+
+    /// <summary>
+    /// The time after which the local player is not brought to the respawn anymore.
+    /// </summary>
+    private float _entryRespawnEnd;
+
     public HazardRespawnComponent(
         NetClient netClient,
         ushort entityId,
@@ -85,8 +114,22 @@ internal class HazardRespawnComponent : EntityComponent {
             }
         }
         
+        // The number of a trigger is in its name, which is not always the order of the objects
+        _hazardRespawnTriggers.Sort((a, b) => GetRespawnNumber(a).CompareTo(GetRespawnNumber(b)));
+        
         MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
         On.HazardRespawnTrigger.OnTriggerEnter2D += HazardRespawnTriggerOnTriggerEnter2D;
+        On.HeroController.FinishedEnteringScene += HeroControllerOnFinishedEnteringScene;
+    }
+
+    /// <summary>
+    /// Get the respawn number of a hazard respawn trigger, which comes from the number in the name of its object.
+    /// </summary>
+    private static int GetRespawnNumber(HazardRespawnTrigger trigger) {
+        var name = trigger.gameObject.name;
+        return name.Contains("(") && name.Contains(")") && int.TryParse(name.Split('(')[1].Split(')')[0], out var result)
+            ? ClimbRespawnOffset + result
+            : ClimbRespawnOffset;
     }
 
     /// <summary>
@@ -106,16 +149,9 @@ internal class HazardRespawnComponent : EntityComponent {
         
         orig(self, otherCollider);
         
-        var name = self.gameObject.name;
-        
-        Logger.Debug($"Player triggered hazard respawn: {name}");
+        Logger.Debug($"Player triggered hazard respawn: {self.gameObject.name}");
 
-        var numRespawn = ClimbRespawnOffset;
-        if (name.Contains("(") && name.Contains(")")) {
-            if (int.TryParse(name.Split('(')[1].Split(')')[0], out var result)) {
-                numRespawn += result;
-            }
-        }
+        var numRespawn = GetRespawnNumber(self);
         
         Logger.Debug($"Num respawn: {numRespawn}");
 
@@ -141,6 +177,8 @@ internal class HazardRespawnComponent : EntityComponent {
     /// Update hook to check for changes in the active state of the Ascend Respawns object and network them.
     /// </summary>
     private void OnUpdate() {
+        UpdateEntryRespawn();
+        
         if (IsControlled || !_ascendRespawnsObject) {
             return;
         }
@@ -171,8 +209,13 @@ internal class HazardRespawnComponent : EntityComponent {
         var numRespawn = data.Packet.ReadByte();
         var ascendsRespawnsActive = data.Packet.ReadBool();
 
-        if (IsControlled) {
+        if (IsControlled && _ascendRespawnsObject) {
+            _lastActiveAscendsRespawns = ascendsRespawnsActive;
             _ascendRespawnsObject.SetActive(ascendsRespawnsActive);
+        }
+
+        if (numRespawn == NoRespawn) {
+            return;
         }
 
         if (numRespawn <= _highestRespawn) {
@@ -181,20 +224,14 @@ internal class HazardRespawnComponent : EntityComponent {
         }
 
         if (numRespawn == 0) {
-            var p2AHazardVar = _hostControlFsm.FsmVariables.GetFsmGameObject("P2A Hazard");
-            if (p2AHazardVar == null) {
-                Logger.Error("Could not find P2A Hazard variable in host FSM");
-                return;
-            }
-
-            var p2AHazard = p2AHazardVar.Value;
+            var p2AHazard = GetPlatsRespawn();
             if (!p2AHazard) {
-                Logger.Error("P2A Hazard variable value is null in host FSM");
+                Logger.Error("Could not find the plats hazard respawn");
                 return;
             }
             
             Logger.Debug("Setting hazard respawn to plats hazard respawn");
-            HeroController.instance.SetHazardRespawn(p2AHazard.transform.position, true);
+            HeroController.instance.SetHazardRespawn(p2AHazard.position, true);
         } else {
             if (numRespawn > _hazardRespawnTriggers.Count) {
                 Logger.Error($"Received numRespawn = {numRespawn}, but there is no matching hazard respawn trigger");
@@ -215,11 +252,97 @@ internal class HazardRespawnComponent : EntityComponent {
         }
         
         _highestRespawn = numRespawn;
+
+        // Entering the scene makes the entrance the respawn, also if this arrives while that is still going on
+        var hero = HeroController.instance;
+        if (alreadyInSceneUpdate || hero.cState.transitioning || !hero.isHeroInPosition) {
+            _entryRespawn = PlayerData.instance.hazardRespawnLocation;
+            _entryRespawnEnd = Time.time + MaxEntryTime;
+        }
+    }
+
+    /// <summary>
+    /// Get the respawn of the phase with the platforms. The FSM only knows it if it ran on this side.
+    /// </summary>
+    private Transform GetPlatsRespawn() {
+        var marker = _hostControlFsm.FsmVariables.GetFsmGameObject("P2A Hazard")?.Value;
+        if (marker) {
+            return marker.transform;
+        }
+
+        var parent = _hostControlFsm.transform.parent;
+        return parent ? parent.Find("Plat Sets/Hazard Plat/Hazard Respawn Marker") : null;
+    }
+
+    /// <summary>
+    /// Hook for when the local player has entered the scene. The game makes the entrance the respawn at that moment, and
+    /// the pit can already be there, so this can't wait for the next update.
+    /// </summary>
+    private void HeroControllerOnFinishedEnteringScene(
+        On.HeroController.orig_FinishedEnteringScene orig,
+        HeroController self,
+        bool setHazardMarker,
+        bool preventRunBob
+    ) {
+        orig(self, setHazardMarker, preventRunBob);
+
+        UpdateEntryRespawn();
+    }
+
+    /// <summary>
+    /// Bring the local player to the respawn of the current phase if they entered during the fight. The entrance is on
+    /// the floor of the first phase, and there is no way from there to the platforms where the others are.
+    /// </summary>
+    private void UpdateEntryRespawn() {
+        if (_entryRespawn is not { } position) {
+            return;
+        }
+
+        var hero = HeroController.instance;
+        if (Time.time > _entryRespawnEnd || !hero) {
+            _entryRespawn = null;
+            return;
+        }
+
+        // If somebody got higher in the meantime, that counts
+        if (_highestRespawn > 0) {
+            PlayerData.instance.SetHazardRespawn(_hazardRespawnTriggers[_highestRespawn - 1].respawnMarker);
+            position = PlayerData.instance.hazardRespawnLocation;
+        } else {
+            hero.SetHazardRespawn(position, true);
+        }
+
+        var gameManager = global::GameManager.instance;
+        if (!gameManager || gameManager.gameState != GameState.PLAYING || !hero.isHeroInPosition ||
+            !hero.acceptingInput || hero.cState.transitioning || hero.cState.dead || hero.cState.hazardDeath ||
+            hero.cState.hazardRespawning) {
+            return;
+        }
+
+        _entryRespawn = null;
+        if (Vector2.Distance(hero.transform.position, position) <= MaxEntryDistance) {
+            return;
+        }
+
+        Logger.Debug($"Bringing local player from the entrance to the respawn of the current phase: {position}");
+        
+        // The game's own way back from a pit, without damage
+        hero.StartCoroutine(ReflectionHelper.CallMethod<HeroController, IEnumerator>(
+            hero, "DieFromHazard", HazardType.PIT, 0f
+        ));
+    }
+
+    /// <inheritdoc />
+    public override void RestoreAfterTakeOver() {
+        if (_ascendRespawnsObject) {
+            _ascendRespawnsObject.SetActive(_lastActiveAscendsRespawns);
+        }
     }
 
     /// <inheritdoc />
     public override void Destroy() {
         MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdate;
         On.HazardRespawnTrigger.OnTriggerEnter2D -= HazardRespawnTriggerOnTriggerEnter2D;
+        On.HeroController.FinishedEnteringScene -= HeroControllerOnFinishedEnteringScene;
     }
 }

@@ -68,6 +68,13 @@ public class ServerSettings : IServerSettings, IEquatable<ServerSettings> {
     public bool AllowParries { get; set; } = true;
 
     /// <summary>
+    /// Whether bosses have 50% more health for every player in the room after the first. Only for bosses that are shared.
+    /// </summary>
+    [SettingAlias("bosshealth")]
+    [ModMenuSetting("More Boss Health", "Bosses get 50% more health for each extra player in the room. Needs Enemies: Shared")]
+    public bool HasBossHealth { get; set; }
+
+    /// <summary>
     /// Whether all players use the same Geo. Only possible in the world of the host.
     /// </summary>
     [SettingAlias("sharedgeo")]

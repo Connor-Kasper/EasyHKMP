@@ -356,5 +356,34 @@ Changes made in December 2026:
   the saves. The installer's README says how to put one back.
 - Changed: when nothing arrives from the other side, the game now waits 12 seconds instead of 5 before it leaves the session.
 - Fixed: an empty Steam packet stayed at the front of the queue and blocked everything behind it.
+- Fixed: in the fights with the Radiance and Absolute Radiance, a player who was a moment behind or joined later had no
+  HUD for the whole fight. The game hides it for the intro and shows it again in a step that lasts less than a frame, and
+  their game skipped that step.
+- Fixed: joining these fights in a later phase. The player landed on the floor of the first phase, fell into the pit again
+  and again and fell through the platforms. Now they are brought to the platforms or as far up the climb as the others
+  got, without damage, the platforms carry them, and the camera follows them in both rooms.
+- Fixed: when the player who simulates the Radiance leaves during a later phase, the next one keeps the platforms, the
+  respawn points and the camera areas instead of falling out of the room.
+- Fixed: the Radiance stood still forever when the player who simulates her died or left while a friend was already at the
+  top of the climb. When a player takes over a room, all parts of every boss and enemy are now put into their current state
+  before the first of them goes on, so none of them misses what another one tells it.
+- Fixed: Oro and Mato start their fight over, and Mato never lands, when the player who simulates them dies or leaves.
+- Fixed: Grimm had his full health again when the player who simulated him died or left. The start of a boss is no longer
+  announced again on such a change, and its health stays what it was.
+- Fixed: Dung Defender can be thrown out of the ground with a Desolate Dive or Descending Dark by every player, not only
+  by the one who simulates the room.
+- New: Linux and Steam Deck, with the Linux version of the game and with the Windows version through Proton. The installer
+  install-linux.sh finds the game in all Steam libraries, copies the saves, installs the right files of the Modding API for that
+  version and the mod, moves other copies of HKMP to Mods/Disabled and changes the entry of HKMP in Lumafly's list.
+- Changed: on Linux, the system reports packets that nobody received. This is no longer treated as an error of the connection.
+- New: the multiplayer menu, the list of players in the pause menu and all text fields work with a controller and with the
+  keys of the game. On a Steam Deck and with a controller, Steam's keyboard opens for text fields.
+- New: "Chat on a controller" in Your Settings, a button to open the chat. It has none at first.
+- Fixed: text that was typed in the chat but not sent was sent the next time the chat was opened.
+- Fixed: a text field stopped typing when the mouse left it.
+- Fixed: after accepting an invite while choosing a save to host with, the game was still set to host.
+- New: the rule "More Boss Health", off by default. A boss gets 50% more health for every player in its room after the first. Its
+  health stays the same and the damage it takes is divided instead, so phases still start at the right moment and it follows
+  the number of players during the fight. Only for shared bosses.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.

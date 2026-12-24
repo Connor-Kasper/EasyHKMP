@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System.Collections.Generic;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;
@@ -67,12 +68,20 @@ internal class ChildrenActivationComponent : EntityComponent {
         }
 
         var newActive = data.Packet.ReadBool();
+        _lastActive = newActive;
 
         foreach (var child in _hostChildren) {
             child.SetActive(newActive);
         }
         foreach (var child in _clientChildren) {
             child.SetActive(newActive);
+        }
+    }
+
+    /// <inheritdoc />
+    public override void RestoreAfterTakeOver() {
+        for (var i = 0; i < _hostChildren.Count && i < _clientChildren.Count; i++) {
+            _hostChildren[i].SetActive(_clientChildren[i].activeSelf);
         }
     }
 

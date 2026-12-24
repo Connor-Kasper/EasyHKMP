@@ -22,6 +22,11 @@ internal class MenuInput {
     private readonly Dictionary<PlayerAction, float> _pressedActions = new();
 
     /// <summary>
+    /// Whether a text field is chosen. Letters then don't submit or cancel, because the player may try to write.
+    /// </summary>
+    public bool IsTextChosen { get; set; }
+
+    /// <summary>
     /// Whether the player last used a controller.
     /// </summary>
     public bool IsController { get; private set; }
@@ -50,7 +55,7 @@ internal class MenuInput {
                      actions.left, actions.right, actions.up, actions.down, actions.menuSubmit, actions.menuCancel,
                      actions.pause, actions.jump, actions.attack, actions.cast, actions.dreamNail
                  }) {
-            if (IsPressed(action)) {
+            if (GetPressed(action) != null) {
                 _pressedActions[action] = float.PositiveInfinity;
             }
         }
@@ -62,22 +67,22 @@ internal class MenuInput {
     public void Update() {
         var actions = InputHandler.Instance.inputActions;
 
-        Left = WasPressed(actions.left, true);
-        Right = WasPressed(actions.right, true);
+        Left = WasPressed(actions.left, canRepeat: true);
+        Right = WasPressed(actions.right, canRepeat: true);
         Up = WasPressed(actions.up);
         Down = WasPressed(actions.down);
         Save = WasPressed(actions.dreamNail);
 
         // The game decides which of these is which, because that differs between controllers
         var menuAction = Platform.Current.GetMenuAction(
-            WasPressed(actions.menuSubmit),
-            WasPressed(actions.menuCancel),
-            WasPressed(actions.jump),
-            WasPressed(actions.attack),
-            WasPressed(actions.cast)
+            WasPressed(actions.menuSubmit, !IsTextChosen),
+            WasPressed(actions.menuCancel, !IsTextChosen),
+            WasPressed(actions.jump, !IsTextChosen),
+            WasPressed(actions.attack, !IsTextChosen),
+            WasPressed(actions.cast, !IsTextChosen)
         );
         Submit = menuAction == Platform.MenuActions.Submit;
-        Cancel = WasPressed(actions.pause) || menuAction == Platform.MenuActions.Cancel;
+        Cancel = WasPressed(actions.pause, !IsTextChosen) || menuAction == Platform.MenuActions.Cancel;
     }
 
     /// <summary>
@@ -85,25 +90,32 @@ internal class MenuInput {
     /// </summary>
     public bool IsButtonHeld() {
         var actions = InputHandler.Instance.inputActions;
-        return IsPressed(actions.jump) || IsPressed(actions.attack) || IsPressed(actions.cast) ||
-               IsPressed(actions.dreamNail) || IsPressed(actions.menuSubmit) || IsPressed(actions.menuCancel);
+        return GetPressed(actions.jump) != null || GetPressed(actions.attack) != null ||
+               GetPressed(actions.cast) != null || GetPressed(actions.dreamNail) != null ||
+               GetPressed(actions.menuSubmit) != null || GetPressed(actions.menuCancel) != null;
     }
 
     /// <summary>
     /// Whether an action was pressed in this frame.
     /// </summary>
     /// <param name="action">The action.</param>
+    /// <param name="allowLetters">Whether keys that write something count.</param>
     /// <param name="canRepeat">Whether it counts again while it is held.</param>
-    private bool WasPressed(PlayerAction action, bool canRepeat = false) {
-        if (!IsPressed(action)) {
+    private bool WasPressed(PlayerAction action, bool allowLetters = true, bool canRepeat = false) {
+        var binding = GetPressed(action);
+        if (binding == null) {
             _pressedActions.Remove(action);
             return false;
         }
 
+        // Mouse buttons are for clicking here, also if the player attacks with one of them
+        var counts = binding.BindingSourceType != BindingSourceType.MouseBindingSource &&
+                     (allowLetters || !IsLetter(binding));
+
         var time = Time.unscaledTime;
         if (!_pressedActions.TryGetValue(action, out var repeatTime)) {
             _pressedActions[action] = time + FirstRepeatTime;
-            return true;
+            return counts;
         }
 
         if (!canRepeat || time < repeatTime) {
@@ -111,20 +123,32 @@ internal class MenuInput {
         }
 
         _pressedActions[action] = time + RepeatTime;
-        return true;
+        return counts;
     }
 
     /// <summary>
-    /// Whether one of the keys or buttons of an action is pressed.
+    /// Get the key or button of an action that is pressed, or null.
     /// </summary>
-    private bool IsPressed(PlayerAction action) {
+    private BindingSource GetPressed(PlayerAction action) {
         foreach (var binding in action.UnfilteredBindings) {
             if (binding.GetState(InputManager.ActiveDevice)) {
                 IsController = binding.BindingSourceType == BindingSourceType.DeviceBindingSource;
-                return true;
+                return binding;
             }
         }
 
-        return false;
+        return null;
+    }
+
+    /// <summary>
+    /// Whether a key writes a letter, a number or a space.
+    /// </summary>
+    private static bool IsLetter(BindingSource binding) {
+        if (binding is not KeyBindingSource keyBinding || keyBinding.Control.IncludeCount == 0) {
+            return false;
+        }
+
+        var key = keyBinding.Control.GetInclude(0);
+        return key is >= Key.Key0 and <= Key.Key9 or >= Key.A and <= Key.Z or Key.Space;
     }
 }

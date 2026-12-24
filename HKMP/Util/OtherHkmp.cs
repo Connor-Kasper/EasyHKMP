@@ -135,8 +135,12 @@ internal static class OtherHkmp {
     }
 
     private static bool SamePath(string path, string otherPath) {
-        string Normal(string p) => Path.GetFullPath(p.Replace('/', '\\')).TrimEnd('\\');
-        return string.Equals(Normal(path), Normal(otherPath), StringComparison.OrdinalIgnoreCase);
+        // On Linux, a backslash can be part of a name, and names that only differ in upper and lower case are not the same
+        var isWindows = Path.DirectorySeparatorChar == '\\';
+        string Normal(string p) => Path.GetFullPath(isWindows ? p.Replace('/', '\\') : p).TrimEnd('\\', '/');
+        return string.Equals(
+            Normal(path), Normal(otherPath), isWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal
+        );
     }
 
     /// <summary>
@@ -181,14 +185,14 @@ internal static class OtherHkmp {
             return null;
         }
 
-        var names = string.Join(", ", others.Select(dir => "Mods\\" + Path.GetFileName(dir)).ToArray());
+        var names = string.Join(", ", others.Select(dir => "Mods/" + Path.GetFileName(dir)).ToArray());
         log($"Another copy of HKMP is in {names}. With two, the Modding API starts neither of them");
 
         var gameObject = new GameObject("Easy HKMP message");
         UnityEngine.Object.DontDestroyOnLoad(gameObject);
         gameObject.AddComponent<Message>().Text =
             $"Easy HKMP can't start, because another copy of HKMP is in {names}.\n" +
-            "Close the game and run Install of Easy HKMP again. It moves the other copy to Mods\\Disabled.";
+            "Close the game and run the installer of Easy HKMP again. It moves the other copy to Mods/Disabled.";
         return gameObject;
     }
 }

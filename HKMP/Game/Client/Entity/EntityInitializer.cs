@@ -60,10 +60,22 @@ internal static class EntityInitializer {
     };
 
     /// <summary>
+    /// Array of types of actions that are also skipped if we take the entity over from another player. The FSMs that these
+    /// events are for already got them when the fight started. Grimm, for example, starts his whole fight over with his, and
+    /// has his full health again.
+    /// </summary>
+    private static readonly Type[] ToSkipTypesTakeOver = {
+        typeof(SendEventByName),
+        typeof(SendEventByNameV2),
+        typeof(SendHealthManagerDeathEvent)
+    };
+
+    /// <summary>
     /// Initialize the FSM of a client entity by finding initialize states and executing the actions in those states.
     /// </summary>
     /// <param name="fsm">The FSM to initialize.</param>
-    public static void InitializeFsm(PlayMakerFSM fsm) {
+    /// <param name="isTakingOver">Whether we take the entity over from the player who simulated it until now.</param>
+    public static void InitializeFsm(PlayMakerFSM fsm, bool isTakingOver = false) {
         // Create a list of states to initialize later
         var statesToInit = new List<FsmState>();
         // Keep track of the indices where the individual initialization states begin in our final list
@@ -99,6 +111,10 @@ internal static class EntityInitializer {
                 }
 
                 if (ToSkipTypes.Contains(action.GetType())) {
+                    continue;
+                }
+
+                if (isTakingOver && ToSkipTypesTakeOver.Contains(action.GetType())) {
                     continue;
                 }
 

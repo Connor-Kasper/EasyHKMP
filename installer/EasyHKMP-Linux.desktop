@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install Easy HKMP
+Comment=Installs or updates the multiplayer mod for Hollow Knight
+Icon=applications-games
+Terminal=true
+StartupNotify=false
+Exec=bash -c 'mkdir -p ~/.cache; rm -f ~/.cache/easyhkmp-install.sh; if curl -fsSL --connect-timeout 30 -o ~/.cache/easyhkmp-install.sh https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/install-linux.sh; then bash ~/.cache/easyhkmp-install.sh; else echo "Could not download the installer. Check your internet connection and try again."; fi; read -rp "Press Enter to close this window."'

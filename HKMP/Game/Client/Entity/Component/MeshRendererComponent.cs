@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Util;
@@ -65,6 +66,7 @@ internal class MeshRendererComponent : EntityComponent {
     /// <inheritdoc />
     public override void Update(EntityNetworkData data, bool alreadyInSceneUpdate) {
         var enabled = data.Packet.ReadBool();
+        _lastEnabled = enabled;
 
         if (_meshRenderer.Host != null) {
             _meshRenderer.Host.enabled = enabled;
@@ -72,6 +74,13 @@ internal class MeshRendererComponent : EntityComponent {
 
         if (_meshRenderer.Client != null) {
             _meshRenderer.Client.enabled = enabled;
+        }
+    }
+
+    /// <inheritdoc />
+    public override void RestoreAfterTakeOver() {
+        if (_meshRenderer.Host != null && _meshRenderer.Client != null) {
+            _meshRenderer.Host.enabled = _meshRenderer.Client.enabled;
         }
     }
 

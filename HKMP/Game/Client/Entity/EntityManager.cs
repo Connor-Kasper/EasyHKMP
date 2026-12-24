@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Hkmp.Animation.Effects;
 using Hkmp.Game.Client.Entity.Action;
 using Hkmp.Game.Client.Entity.Component;
 using Hkmp.Networking.Client;
@@ -79,6 +80,11 @@ internal class EntityManager {
     private readonly BattleTriggers _battleTriggers = new();
 
     /// <summary>
+    /// Makes bosses last longer for more players.
+    /// </summary>
+    public BossHealth BossHealth { get; }
+
+    /// <summary>
     /// Function to get the objects of the other players in the room.
     /// </summary>
     private readonly Func<IEnumerable<GameObject>> _getOtherPlayers;
@@ -87,6 +93,7 @@ internal class EntityManager {
         _netClient = netClient;
         _getOtherPlayers = getOtherPlayers;
         _enemyTargeting = new EnemyTargeting(getOtherPlayers);
+        BossHealth = new BossHealth(GetSimulatedType, () => 1 + getOtherPlayers.Invoke().Count());
         DreamPlatformComponent.GetOtherPlayers = getOtherPlayers;
         _entities = new Dictionary<ushort, Entity>();
         _receivedUpdates = new Queue<BaseEntityUpdate>();
@@ -176,6 +183,26 @@ internal class EntityManager {
         IsSceneHost && IsSceneHostDetermined && _entities.TryGetValue(id, out var entity) ? entity.Object.Host : null;
 
     /// <summary>
+    /// Get the type of the enemy that has the given object, or null if we do not simulate it.
+    /// </summary>
+    private EntityType? GetSimulatedType(GameObject gameObject) {
+        if (!IsSceneHost || !IsSceneHostDetermined) {
+            return null;
+        }
+
+        foreach (var entity in _entities.Values) {
+            if (entity.Object.Host == gameObject) {
+                return entity.Type;
+            }
+        }
+
+        // Grimm takes the damage of the bat among his bats when he comes back, and the bat has no entity of its own
+        return gameObject.name == "Real Bat"
+            ? (Find(EntityType.Grimm) ?? Find(EntityType.NightmareKingGrimm))?.Type
+            : null;
+    }
+
+    /// <summary>
     /// Register the hooks for entity-related operations.
     /// </summary>
     public void RegisterHooks() {
@@ -193,6 +220,8 @@ internal class EntityManager {
         FindGameObject.Find += OnFindGameObject;
 
         _enemyTargeting.RegisterHooks();
+        BossHealth.RegisterHooks();
+        DiveLanding.Landed += OnDiveLanded;
         MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
     }
 
@@ -211,11 +240,36 @@ internal class EntityManager {
         FindGameObject.Find -= OnFindGameObject;
 
         _enemyTargeting.DeregisterHooks();
+        BossHealth.DeregisterHooks();
+        DiveLanding.Landed -= OnDiveLanded;
         MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdate;
 
         ClearEntities();
         Entity.DeregisterHooks();
         MissedEvents.Clear();
+    }
+
+    /// <summary>
+    /// Callback method for when another player in the room lands after a dive. The game tells every enemy when the local
+    /// player does, which throws a Dung Defender that digs under the ground out of it. The enemies that we simulate have
+    /// to hear about the dives of the others too.
+    /// </summary>
+    private void OnDiveLanded() {
+        if (!IsSceneHost || !IsSceneHostDetermined || OwnBosses.IsInRoom) {
+            return;
+        }
+
+        // An enemy can spawn others when it hears about it
+        foreach (var entity in _entities.Values.ToList()) {
+            var host = entity.Object.Host;
+            if (!host || !host.activeInHierarchy) {
+                continue;
+            }
+
+            foreach (var fsm in host.GetComponents<PlayMakerFSM>()) {
+                fsm.SendEvent(DiveLanding.EventName);
+            }
+        }
     }
 
     /// <summary>
@@ -287,6 +341,8 @@ internal class EntityManager {
         IsSceneHost = true;
 
         ForEachEntity(entity => entity.MakeHost());
+        ForEachEntity(entity => entity.RestoreFsms());
+        ForEachEntity(entity => entity.ContinueAsHost());
     }
 
     /// <summary>
@@ -626,6 +682,7 @@ internal class EntityManager {
         _receivedUpdates.Clear();
         _enemyTargeting.Clear();
         _battleTriggers.Clear();
+        BossHealth.Clear();
         OwnBosses.IsInRoom = false;
         OwnBosses.ClearAreas();
         

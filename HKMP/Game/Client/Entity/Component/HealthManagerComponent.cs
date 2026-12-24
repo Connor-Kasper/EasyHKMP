@@ -59,6 +59,11 @@ internal class HealthManagerComponent : EntityComponent {
     private bool _hostWasDead;
 
     /// <summary>
+    /// The frame in which we took the enemy over from the player who simulated it until then.
+    /// </summary>
+    private int _takeOverFrame = -10;
+
+    /// <summary>
     /// Event for when we hear that the enemy died: while entering the room after it died there, or for a boss with its own
     /// death, which the game only reports through its FSM.
     /// </summary>
@@ -77,6 +82,7 @@ internal class HealthManagerComponent : EntityComponent {
 
         On.HealthManager.Die += HealthManagerOnDie;
         On.HealthManager.SendDeathEvent += HealthManagerOnSendDeathEvent;
+        On.SetHP.OnEnter += OnSetHealth;
         MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
     }
 
@@ -177,6 +183,30 @@ internal class HealthManagerComponent : EntityComponent {
         healthData.Packet.Write(_life);
 
         SendData(healthData);
+    }
+
+    /// <inheritdoc />
+    public override void RestoreAfterTakeOver() {
+        _takeOverFrame = Time.frameCount;
+
+        if (_healthManager.Host != null && _lastHealth is { } health && health != DeadHealth) {
+            _healthManager.Host.hp = health;
+        }
+    }
+
+    /// <summary>
+    /// Callback method for when an FSM sets the health of an enemy. The FSMs of the host object start when we take the enemy
+    /// over. The state that they are in can be one that gave the enemy its full health at the start of the fight.
+    /// </summary>
+    private void OnSetHealth(On.SetHP.orig_OnEnter orig, SetHP self) {
+        if (_lastHealth.HasValue && Time.frameCount <= _takeOverFrame + 1 && _healthManager.Host != null &&
+            self.Fsm.GetOwnerDefaultTarget(self.target) == _healthManager.Host.gameObject) {
+            Logger.Info("FSM sets the health of an enemy that we just took over, keeping the health it had");
+            self.Finish();
+            return;
+        }
+
+        orig(self);
     }
 
     /// <summary>
@@ -365,6 +395,7 @@ internal class HealthManagerComponent : EntityComponent {
     public override void Destroy() {
         On.HealthManager.Die -= HealthManagerOnDie;
         On.HealthManager.SendDeathEvent -= HealthManagerOnSendDeathEvent;
+        On.SetHP.OnEnter -= OnSetHealth;
         MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdate;
     }
 }

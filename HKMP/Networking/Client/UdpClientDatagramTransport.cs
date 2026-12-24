@@ -74,7 +74,12 @@ internal class UdpClientDatagramTransport : ClientDatagramTransport {
     /// <inheritdoc />
     /// The implementation simply sends the data in the buffer over the network using the socket.
     public override void Send(byte[] buf, int off, int len) {
-        _socket?.Send(buf, off, len, SocketFlags.None);
+        try {
+            _socket?.Send(buf, off, len, SocketFlags.None);
+        } catch (SocketException e) when (e.SocketErrorCode is SocketError.ConnectionRefused or SocketError.ConnectionReset) {
+            // On Linux this is the answer to an earlier packet that nobody received. The timeouts decide what to do then
+            Logger.Debug($"The other side does not listen: {e.SocketErrorCode}");
+        }
     }
 
     /// <inheritdoc />

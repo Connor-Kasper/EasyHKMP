@@ -15,6 +15,7 @@ internal class DescendingDarkLand : DamageAnimationEffect {
     /// <inheritdoc/>
     public override void Play(GameObject playerObject, bool[] effectInfo) {
         RemoteNail.TakeSpellInfo(playerObject, effectInfo);
+        DiveLanding.Invoke();
         MonoBehaviourUtil.Instance.StartCoroutine(PlayEffectInCoroutine(playerObject));
     }
 

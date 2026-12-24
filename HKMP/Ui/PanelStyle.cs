@@ -46,6 +46,22 @@ internal static class PanelStyle {
     }
 
     /// <summary>
+    /// Put the dark area behind a panel.
+    /// </summary>
+    /// <param name="background">The dark area.</param>
+    /// <param name="topCenter">The position of the middle of the top of the panel.</param>
+    /// <param name="width">The width of the panel.</param>
+    /// <param name="height">The height of the panel.</param>
+    public static void SetBackground(ImageComponent background, Vector2 topCenter, float width, float height) {
+        // Positions are a part of the screen, but sizes are not. On a screen that is higher than 16:9, like that of the Steam
+        // Deck, everything is further apart
+        var screenHeight = ((RectTransform) UiManager.UiGameObject.transform).rect.height;
+
+        background.SetSize(new Vector2(width, height * Mathf.Max(1f, screenHeight / 1080f)));
+        background.SetPosition(new Vector2(topCenter.x, topCenter.y - height / 2f));
+    }
+
+    /// <summary>
     /// Create a thin horizontal line.
     /// </summary>
     public static ImageComponent CreateLine(ComponentGroup group, Vector2 position, float width) => new(

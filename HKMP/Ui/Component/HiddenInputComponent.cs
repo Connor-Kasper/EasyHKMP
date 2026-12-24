@@ -76,35 +76,58 @@ internal class HiddenInputComponent : InputComponent {
         SetTextAlpha(NotInteractableOpacity);
 
         var eventTrigger = GameObject.GetComponent<EventTrigger>();
-        eventTrigger.triggers.Clear();
 
-        AddEventTrigger(eventTrigger, EventTriggerType.PointerEnter, data => {
-            if (Interactable) {
-                Image.sprite = bgSprite.Hover;
+        AddEventTrigger(eventTrigger, EventTriggerType.PointerDown, _ => Reveal());
+        // The mouse can leave and come back between these two
+        AddEventTrigger(eventTrigger, EventTriggerType.PointerClick, _ => Reveal());
+        AddEventTrigger(eventTrigger, EventTriggerType.PointerExit, _ => {
+            if (!IsTyping) {
+                Hide();
             }
         });
-        AddEventTrigger(eventTrigger, EventTriggerType.PointerExit, data => {
-            if (Interactable) {
-                Image.sprite = bgSprite.Neutral;
+        InputField.onEndEdit.AddListener(_ => Hide());
+    }
 
-                if (!_isHidden) {
-                    _currentInput = InputField.text;
-                    InputField.text = HiddenText;
-                    SetTextAlpha(NotInteractableOpacity);
-                }
+    /// <summary>
+    /// Show the input, so the player can change it.
+    /// </summary>
+    private void Reveal() {
+        if (!_isHidden || !Interactable) {
+            return;
+        }
 
-                _isHidden = true;
-            }
-        });
-        AddEventTrigger(eventTrigger, EventTriggerType.PointerDown, data => {
-            if (Interactable) {
-                Image.sprite = bgSprite.Active;
-                InputField.text = _currentInput;
-                SetTextAlpha(1f);
+        _isHidden = false;
+        InputField.text = _currentInput;
+        SetTextAlpha(1f);
+    }
 
-                _isHidden = false;
-            }
-        });
+    /// <summary>
+    /// Store the input and hide it.
+    /// </summary>
+    private void Hide() {
+        if (_isHidden) {
+            return;
+        }
+
+        _isHidden = true;
+        _currentInput = InputField.text;
+        InputField.text = HiddenText;
+        SetTextAlpha(NotInteractableOpacity);
+    }
+
+    /// <inheritdoc />
+    public override void Submit() {
+        Reveal();
+        base.Submit();
+    }
+
+    /// <inheritdoc />
+    public override void SetFocused(bool focused) {
+        base.SetFocused(focused);
+
+        if (!focused) {
+            Hide();
+        }
     }
 
     /// <inheritdoc />

@@ -132,6 +132,47 @@ internal static class SteamP2P {
     }
 
     /// <summary>
+    /// Whether the Steam overlay is on. Also true if that is not known.
+    /// </summary>
+    public static bool IsOverlayEnabled() {
+        try {
+            return !TryInitialize(out _) || SteamSocial.IsOverlayEnabled();
+        } catch (Exception e) {
+            Logger.Warn($"Could not check the Steam overlay: {e.Message}");
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Whether the game runs on a Steam Deck.
+    /// </summary>
+    public static bool IsSteamDeck() {
+        try {
+            return TryInitialize(out _) && SteamSocial.IsSteamDeck();
+        } catch (Exception e) {
+            Logger.Warn($"Could not check for a Steam Deck: {e.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Show the on-screen keyboard of Steam for a text field, if Steam has one on this device.
+    /// </summary>
+    /// <param name="x">The distance of the text field from the left of the screen, in pixels.</param>
+    /// <param name="y">The distance of the text field from the top of the screen, in pixels.</param>
+    /// <param name="width">The width of the text field in pixels.</param>
+    /// <param name="height">The height of the text field in pixels.</param>
+    public static void ShowKeyboard(int x, int y, int width, int height) {
+        try {
+            if (TryInitialize(out _)) {
+                SteamSocial.ShowKeyboard(x, y, width, height);
+            }
+        } catch (Exception e) {
+            Logger.Warn($"Could not show the Steam keyboard: {e.Message}");
+        }
+    }
+
+    /// <summary>
     /// Get the friends that host a game that we can join, with the ID of their lobby.
     /// </summary>
     public static List<(ulong LobbyId, string Name)> GetJoinableFriends() {

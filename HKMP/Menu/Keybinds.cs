@@ -13,6 +13,11 @@ internal class Keybinds : PlayerActionSet {
     public PlayerAction OpenChat { get; }
 
     /// <summary>
+    /// Button of a controller to open the chat. The game uses nearly all of them, so players choose it themselves.
+    /// </summary>
+    public PlayerAction OpenChatController { get; }
+
+    /// <summary>
     /// Key to hold for the emotes.
     /// </summary>
     public PlayerAction OpenEmotes { get; }
@@ -25,6 +30,8 @@ internal class Keybinds : PlayerActionSet {
     public Keybinds() {
         OpenChat = CreatePlayerAction("OpenChat");
         OpenChat.AddDefaultBinding(Key.T);
+
+        OpenChatController = CreatePlayerAction("OpenChatController");
 
         OpenEmotes = CreatePlayerAction("OpenEmotes");
         OpenEmotes.AddDefaultBinding(Key.G);

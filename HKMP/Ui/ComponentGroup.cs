@@ -95,6 +95,22 @@ internal class ComponentGroup {
     }
 
     /// <summary>
+    /// Get the components in this group and its children that can be chosen with a controller right now.
+    /// </summary>
+    /// <param name="items">The list to add them to.</param>
+    public void GetFocusable(List<IFocusable> items) {
+        foreach (var component in _components) {
+            if (component is IFocusable { CanFocus: true } item) {
+                items.Add(item);
+            }
+        }
+
+        foreach (var child in _children) {
+            child.GetFocusable(items);
+        }
+    }
+
+    /// <summary>
     /// Set whether this component group is active.
     /// </summary>
     /// <param name="active">Whether the group is active.</param>

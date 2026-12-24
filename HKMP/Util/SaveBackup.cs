@@ -60,7 +60,9 @@ internal static class SaveBackup {
             .OrderBy(copy => copy.Name, StringComparer.Ordinal)
             .ToList();
         var newest = copies.Count == 0 ? null : new FileInfo(Path.Combine(copies.Last().FullName, main.Name));
-        if (newest is { Exists: true } && newest.Length == main.Length && newest.LastWriteTimeUtc == main.LastWriteTimeUtc) {
+        // Copying does not keep the exact time on every system
+        if (newest is { Exists: true } && newest.Length == main.Length &&
+            (newest.LastWriteTimeUtc - main.LastWriteTimeUtc).Duration() < TimeSpan.FromSeconds(1)) {
             return;
         }
 
