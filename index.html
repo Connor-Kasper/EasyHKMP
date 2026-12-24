@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Easy HKMP - Hollow Knight co-op mod to play with Steam friends</title>
+<meta name="description" content="Easy HKMP is a free Hollow Knight multiplayer mod for Windows and Steam. You and your friends fight the same bosses. Join through Steam, no VPN and no port forwarding.">
+<link rel="canonical" href="https://connor-kasper.github.io/EasyHKMP/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Easy HKMP - Hollow Knight co-op with your Steam friends">
+<meta property="og:description" content="Free mod for Windows + Steam. You and your friends fight the same bosses. No VPN, no port forwarding.">
+<meta property="og:url" content="https://connor-kasper.github.io/EasyHKMP/">
+<meta property="og:image" content="https://connor-kasper.github.io/EasyHKMP/card.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#061a1d">
+<style>
+:root{color-scheme:dark;--bg:#061a1d;--mid:#0a2c2c;--ink:#eef6f1;--soft:#b9d3ca;--gold:#ffc37a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 system-ui,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Constantia,"Palatino Linotype",Palatino,Georgia,serif;line-height:1.1;text-wrap:balance;margin:0}
+h1{font-size:clamp(36px,5.2vw,58px)}h2{font-size:clamp(28px,3.4vw,38px);margin-bottom:18px}h3{font-size:22px;margin-bottom:6px}
+p{margin:0 0 14px;max-width:66ch}a{color:var(--gold)}img,video{display:block;width:100%;height:auto}
+.hero{display:grid;grid-template-columns:1.1fr 1fr;align-items:center;gap:clamp(16px,3vw,48px)}
+.hero img{height:min(78vh,600px);object-fit:cover;-webkit-mask:linear-gradient(90deg,#000 94%,transparent);mask:linear-gradient(90deg,#000 94%,transparent)}
+.hero div{padding:32px max(5vw,20px) 32px 0}.hero p{font-size:19px;color:var(--soft);margin:16px 0 22px}
+.band{padding:clamp(36px,5vw,72px) max(5vw,20px)}.band>*{max-width:1120px;margin-inline:auto}.mid{background:var(--mid)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:12px 26px;border:2px solid var(--gold);border-radius:8px;background:var(--gold);color:#1c1204;font-weight:600;font-size:18px;line-height:1.2;font-family:inherit;text-decoration:none;cursor:pointer;margin:0 10px 12px 0}
+.btn.alt{background:none;color:var(--gold)}.btn:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #fff;outline-offset:3px}
+small{color:var(--soft);font-size:15px;display:block}
+ol{list-style:none;padding:0;margin:0 auto 30px;display:grid;grid-template-columns:repeat(3,1fr);gap:28px}li p{margin:0;color:var(--soft)}li b{color:var(--ink)}
+.has{display:grid;grid-template-columns:repeat(3,1fr);gap:26px 32px;margin-top:32px}.has p{margin:0;color:var(--soft)}
+details{border-top:1px solid #2a5552;padding:4px 0}summary{cursor:pointer;padding:12px 0;font-weight:600;font-size:18px}details p{color:var(--soft)}
+footer{font-size:15px;color:var(--soft)}
+@media(max-width:760px){.hero{grid-template-columns:1fr;gap:0}.hero img{height:min(42vh,340px);object-position:40% 60%;-webkit-mask:linear-gradient(#000 76%,transparent);mask:linear-gradient(#000 76%,transparent)}.hero div{padding:4px 20px 32px}ol,.has{grid-template-columns:1fr;gap:22px}.btn{width:100%;margin-right:0}}
+.phone{display:none}@media(hover:none) and (pointer:coarse){.phone{display:block}.pc{display:none}}
+</style>
+</head>
+<body>
+<header class="hero">
+  <img src="knights.jpg" width="730" height="600" alt="Four Hollow Knight players with different characters, showing emotes">
+  <div>
+    <h1>Play Hollow Knight with your friends</h1>
+    <p>Easy HKMP is a free co-op mod. You fight the same bosses, and your friends join through Steam.</p>
+    <div class="phone" style="padding:0">
+      <button class="btn" id="send" type="button">Send this to my PC or a friend</button>
+      <small>It's a PC mod, so it doesn't run on phones. You both need it anyway.</small>
+    </div>
+    <div class="pc" style="padding:0">
+      <a class="btn" href="https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip">Download for Windows</a>
+      <button class="btn alt" id="copy" type="button">Copy the link for a friend</button>
+    </div>
+    <small style="margin-top:10px">Windows + Steam only. Works with the newest Hollow Knight (1.5.12620).</small>
+  </div>
+</header>
+
+<main>
+<section class="band mid">
+  <h2>One Hornet, and every hit counts for all of you</h2>
+  <video src="boss.mp4" poster="boss.jpg" width="960" height="540" autoplay muted loop playsinline></video>
+  <small style="margin-top:10px">Test footage: four copies of the game on one PC, played by a script.</small>
+</section>
+
+<section class="band">
+  <h2>How to play Hollow Knight multiplayer</h2>
+  <ol>
+    <li><h3>1. You both install it</h3><p>Extract the zip and double-click <b>Install</b>. Windows warns you because the installer isn't signed: <b>More info</b>, then <b>Run anyway</b>. It copies your saves first.</p></li>
+    <li><h3>2. You host</h3><p><b>Start Multiplayer</b>, <b>Host a game</b>, <b>My Steam friends</b>. Then pick a save.</p></li>
+    <li><h3>3. Your friend joins</h3><p><b>Start Multiplayer</b>, <b>Join a Steam friend</b>, and they click your name. A join code works too.</p></li>
+  </ol>
+  <img src="join.webp" width="800" height="450" loading="lazy" alt="You press Host a game and My Steam friends. Your friend presses Join a Steam friend and picks you.">
+</section>
+
+<section class="band mid">
+  <h2>What's in it</h2>
+  <img src="characters.jpg" loading="lazy" alt="The twelve characters: Ember, Frostbite, Sporeling, Mossling, Foxfire, Shadeborn, Gilded, Stargazer, Honeyguard, Waxwick, Needle and Thornrose">
+  <div class="has">
+    <div><h3>12 characters</h3><p>Pick one when you join. Your friends see it without installing anything. Your own skins work too.</p></div>
+    <div><h3>Bosses and pantheons</h3><p>Fight them together, or let everyone beat their own.</p></div>
+    <div><h3>One world or your own save</h3><p>Play in the host's world, or everyone keeps their own progress.</p></div>
+    <div><h3>9 emotes</h3><p>Hold G, point at one and let go.</p></div>
+    <div><h3>Co-op or PvP</h3><p>Turn on damage between players, with teams if you want.</p></div>
+    <div><h3>Updates in the game</h3><p>When there's a new version, press Update in the menu.</p></div>
+  </div>
+</section>
+
+<section class="band">
+  <h2>Questions</h2>
+  <div>
+  <details open><summary>Does Hollow Knight have multiplayer?</summary><p>Not by itself. You need a mod like this one, and everyone who plays needs the same version of it.</p></details>
+  <details><summary>Does it work on console, phone, Mac, Linux or Steam Deck?</summary><p>No. Only on Windows, with the Steam version of the game.</p></details>
+  <details><summary>What happens to my save?</summary><p>The installer copies your saves first. If you join a friend's world, your own save files aren't written to.</p></details>
+  <details><summary>How many people can play?</summary><p>There's no fixed limit.</p></details>
+  <details><summary>Can I play with someone who has the regular HKMP?</summary><p>No, everyone needs Easy HKMP.</p></details>
+  </div>
+  <p style="margin-top:26px"><a href="https://github.com/Connor-Kasper/EasyHKMP">More details, the code and bug reports on GitHub</a></p>
+</section>
+</main>
+
+<footer class="band mid">
+  <p>Easy HKMP is a modified version of <a href="https://github.com/Extremelyd1/HKMP">HKMP</a> by Extremelyd1 and contributors, who made multiplayer in Hollow Knight possible. The Steam connection builds on work by sysHashira. It is not an official HKMP release.</p>
+  <p>Hollow Knight is made by Team Cherry, who have nothing to do with this mod.</p>
+</footer>
+<script>
+{
+  const url = 'https://connor-kasper.github.io/EasyHKMP/';
+  const copy = async b => { const t = b.textContent; try { await navigator.clipboard.writeText(url); b.textContent = 'Link copied'; } catch { prompt('Copy this link:', url); } setTimeout(() => b.textContent = t, 2500); };
+  const send = document.getElementById('send'), cp = document.getElementById('copy');
+  cp.onclick = () => copy(cp);
+  send.onclick = async () => { if (!navigator.share) return copy(send); try { await navigator.share({ title: 'Easy HKMP', text: 'free Hollow Knight co-op mod for PC, we both need it', url }); } catch {} };
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { const v = document.querySelector('video'); v.controls = true; v.pause(); }
+}
+</script>
+</body>
+</html>
