@@ -6,6 +6,7 @@ using GlobalEnums;
 using Hkmp.Api.Client;
 using Hkmp.Game.Server;
 using Hkmp.Game.Settings;
+using Hkmp.Networking;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Steam;
 using Hkmp.Ui.Chat;
@@ -106,7 +107,7 @@ internal class UiManager : IUiManager {
     /// <summary>
     /// Event that is fired when a server is requested to be hosted from the UI.
     /// </summary>
-    public event Action<int, HostMode> RequestServerStartHostEvent;
+    public event Action<int, HostMode, RouterPort> RequestServerStartHostEvent;
 
     /// <summary>
     /// Event that is fired when the host wants to remove the player with the given ID.
@@ -342,13 +343,14 @@ internal class UiManager : IUiManager {
         
         TryAddMultiplayerScreen();
 
-        _connectInterface.StartHostButtonPressed += (username, port, hostMode) => {
+        _connectInterface.StartHostButtonPressed += (username, port, hostMode, routerPort) => {
             OpenSaveSlotSelection(saveSelected => {
                 if (!saveSelected) {
+                    routerPort?.Close();
                     return;
                 }
 
-                RequestServerStartHostEvent?.Invoke(port, hostMode);
+                RequestServerStartHostEvent?.Invoke(port, hostMode, routerPort);
                 RequestClientConnectEvent?.Invoke(LocalhostAddress, port, username, true);
             });
         };
@@ -744,11 +746,16 @@ internal class UiManager : IUiManager {
     /// <summary>
     /// Callback method for when we start hosting.
     /// </summary>
-    /// <param name="joinCode">The code for joining, or null if the game is not hosted over Steam.</param>
-    public void OnHostingStarted(string joinCode) {
-        _hostInterface.OnHostingStarted(joinCode);
+    /// <param name="joinCode">The code for joining, or null if players connect with the IP address and port.</param>
+    /// <param name="hasSteam">Whether friends can be invited through Steam.</param>
+    /// <param name="isInternet">Whether the code has the IP address of the host in it.</param>
+    public void OnHostingStarted(string joinCode, bool hasSteam, bool isInternet) {
+        _hostInterface.OnHostingStarted(joinCode, hasSteam);
 
-        if (joinCode != null) {
+        if (isInternet) {
+            InternalChatBox.AddMessage("You are hosting! Pause the game to copy your join code. Your IP address is in it,");
+            InternalChatBox.AddMessage("so only give it to friends. If Windows asks about the firewall, press Allow.");
+        } else if (joinCode != null) {
             InternalChatBox.AddMessage("You are hosting! Pause the game to invite friends or copy your join code.");
         }
     }

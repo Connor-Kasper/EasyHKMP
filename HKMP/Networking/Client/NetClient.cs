@@ -134,6 +134,7 @@ internal class NetClient : INetClient {
                 return;
             }
         } else {
+            (address, joinPin) = PeerId.SplitDirectAddress(address);
             transport = new UdpClientDatagramTransport(address, port);
         }
 

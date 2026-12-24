@@ -90,6 +90,21 @@ internal class ModSettings {
     public bool CheckForUpdates { get; set; } = true;
 
     /// <summary>
+    /// Whether the player may be counted, see <see cref="Hkmp.Util.UserCount"/>.
+    /// </summary>
+    public bool CountMe { get; set; } = true;
+
+    /// <summary>
+    /// Whether the player was counted.
+    /// </summary>
+    public bool Counted { get; set; }
+
+    /// <summary>
+    /// The last day on which it was counted that the player played, or null if there is none.
+    /// </summary>
+    public string LastCountedDay { get; set; }
+
+    /// <summary>
     /// The port for hosting a game with direct connections.
     /// </summary>
     public int HostPort { get; set; } = 26950;

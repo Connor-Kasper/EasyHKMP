@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  Hollow Knight on Steam, on Windows, <a href="#steam-deck-and-linux">Steam Deck and Linux</a> (no phone, console, Mac or GOG) &nbsp;·&nbsp; newest Hollow Knight, 1.5.12620 &nbsp;·&nbsp; you don't need Lumafly
+  Hollow Knight on Steam, on Windows, <a href="#steam-deck-and-linux">Steam Deck and Linux</a>, or from the <a href="#microsoft-store-and-xbox-app">Microsoft Store</a> on PC (no phone, console, Mac or GOG) &nbsp;·&nbsp; newest Hollow Knight, 1.5.12620 &nbsp;·&nbsp; you don't need Lumafly
 </p>
 
 **On your phone?** This is a PC mod, so send yourself this page and open it on your PC later. Or send it to the friend you want to play with, you both need it anyway:
@@ -135,6 +135,22 @@ the game need different files. People on Windows, Linux and Steam Deck can all p
 **This part is new.** I tested the installer on Linux, but nobody has tried it on a real Steam Deck yet. If it doesn't work for you,
 [tell me](https://github.com/Connor-Kasper/EasyHKMP/issues) what it said.
 
+### Microsoft Store and Xbox app
+
+This is for the PC version, not for an Xbox console. Install it like on Steam, the installer finds the game by itself. There is no Steam
+in this version, so you play together with a code instead:
+
+- **To host:** Start Multiplayer > Host a game > **Anyone with my code** (with the Steam version it's **People without Steam too**).
+  Pause, press **Copy join code** and send it to your friends.
+- **To join:** Start Multiplayer > **Join with a code**.
+
+People with the Steam version and people with the Microsoft Store version can play together. While you host, the mod asks your router to
+let your friends in, and it closes that again when you stop. If your router doesn't do that, let a friend host. If Windows asks about the
+firewall, press Allow. Your IP address is in the code, so only give it to friends.
+
+**This part is new**, and nobody has tried it on the real Microsoft Store version yet. If it doesn't work for you,
+[tell me](https://github.com/Connor-Kasper/EasyHKMP/issues) what it said.
+
 ## Questions
 
 <details>
@@ -175,7 +191,8 @@ No. An add-on that only one of you has is off while you play together.
 <summary><b>How do I get an old save back?</b></summary>
 
 The mod keeps up to 10 copies of each save slot from before you played it, and the installer makes one too. The README in the zip
-says how to put one back.
+says how to put one back. Those steps are for the Steam version. With the Microsoft Store version, keep the copies and
+[ask me](https://github.com/Connor-Kasper/EasyHKMP/issues).
 </details>
 
 <details>
@@ -205,6 +222,15 @@ On a Steam Deck, a keyboard opens when you have to type something. If it doesn't
 <summary><b>The mod is gone after Steam updated the game</b></summary>
 
 Run the installer again.
+</details>
+
+<details>
+<summary><b>Does the mod send anything about me?</b></summary>
+
+No. It asks GitHub for the newest version when the game starts, and it counts how many people play: it downloads a
+[tiny text file](https://github.com/Connor-Kasper/EasyHKMP/releases/tag/player-count) from GitHub once per player, and one more on
+each day you host or join a game. I only see how often the files were downloaded, not your name, your Steam account or anything else about
+you. To turn the counting off, set **Count Me** to Off under Options > Mods > HKMP Options > Your Settings.
 </details>
 
 <details>

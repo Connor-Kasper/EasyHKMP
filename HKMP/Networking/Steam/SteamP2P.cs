@@ -1,6 +1,7 @@
 // Part of the HKMP Steam P2P fork (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.CompilerServices;
 using Hkmp.Logging;
 using Hkmp.Networking.Client;
@@ -32,6 +33,12 @@ internal static class SteamP2P {
     public static ulong LocalSteamId { get; private set; }
 
     /// <summary>
+    /// Whether this copy of the game comes without Steam, like the one from the Microsoft Store. Known after the first call
+    /// of <see cref="TryInitialize"/>.
+    /// </summary>
+    public static bool IsMissing { get; private set; }
+
+    /// <summary>
     /// The address other players can use to connect to this user ("steam:&lt;SteamID64&gt;"), or null.
     /// </summary>
     public static string LocalSteamAddress => LocalSteamId == 0 ? null : PeerId.SteamPrefix + LocalSteamId;
@@ -50,6 +57,8 @@ internal static class SteamP2P {
             LocalSteamId = steamId;
             return true;
         } catch (Exception e) {
+            // These mean that the files of Steam are not there. Others can have reasons that go away, like Steam not running
+            IsMissing |= e is DllNotFoundException or FileNotFoundException or TypeLoadException;
             error = $"Steamworks unavailable ({e.GetType().Name}: {e.Message})";
             return false;
         }

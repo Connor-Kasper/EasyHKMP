@@ -18,5 +18,11 @@ internal enum HostMode {
     /// <summary>
     /// Players connect using the IP address and port of the host, without Steam.
     /// </summary>
-    Direct
+    Direct,
+
+    /// <summary>
+    /// Anyone with the join code can join, with or without Steam, because the router of the host passes on a port. Steam
+    /// friends of the host can join as well, if the host has Steam.
+    /// </summary>
+    Internet
 }

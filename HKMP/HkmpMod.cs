@@ -112,6 +112,8 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
         _modMenu.Initialize();
 
         ModHooks.SavegameLoadHook += SaveBackup.Make;
+
+        UserCount.CountPerson(_modSettings, SaveGlobalSettings);
     }
 
     /// <inheritdoc />

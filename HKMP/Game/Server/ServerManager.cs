@@ -478,7 +478,8 @@ internal abstract class ServerManager : IServerManager {
             _netServer.Stop();
         }
 
-        _kickedAddresses.Clear();
+        _kickedPlayers.Clear();
+        _sessionKeys.Clear();
 
         FullSynchronisation = fullSynchronisation;
         lock (SaveDataLock) {
@@ -605,9 +606,14 @@ internal abstract class ServerManager : IServerManager {
     public bool IsHostKey(string authKey) => _hostKey != null && authKey == _hostKey;
 
     /// <summary>
-    /// The Steam addresses of the players that were kicked since the server started, as the keys.
+    /// The addresses and keys of the players that were kicked since the server started.
     /// </summary>
-    private readonly ConcurrentDictionary<string, bool> _kickedAddresses = new();
+    private readonly ConcurrentDictionary<string, bool> _kickedPlayers = new();
+
+    /// <summary>
+    /// The keys of all players that joined since the server started.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, bool> _sessionKeys = new();
 
     /// <summary>
     /// Whether the given address is the one that the host itself connects from.
@@ -1400,14 +1406,15 @@ internal abstract class ServerManager : IServerManager {
     }
 
     /// <summary>
-    /// Remove a player because the host wants them gone. Over Steam, they can't join again until the host hosts again,
-    /// otherwise they could come back with the same join code right away.
+    /// Remove a player because the host wants them gone. If there is a join code, they can't join again until the host
+    /// hosts again, otherwise they could come back with the same code right away.
     /// </summary>
     /// <param name="id">The ID of the player.</param>
     public void KickPlayer(ushort id) {
-        if (_playerData.TryGetValue(id, out var playerData) &&
-            PeerId.TryParseSteamAddress(playerData.IpAddressString, out _)) {
-            _kickedAddresses[playerData.IpAddressString] = true;
+        if (_playerData.TryGetValue(id, out var playerData) && IsRemoteAddress(playerData.IpAddressString)) {
+            _kickedPlayers[playerData.IpAddressString] = true;
+            // The same player can have another address, for example with Steam and without it
+            _kickedPlayers[playerData.AuthKey] = true;
         }
 
         InternalDisconnectPlayer(id, DisconnectReason.Kicked);
@@ -1728,6 +1735,12 @@ internal abstract class ServerManager : IServerManager {
     protected virtual string CheckAccess(PeerId peer, uint joinPin) => null;
 
     /// <summary>
+    /// Whether an address is certainly not the one of the host, because the host does not connect to itself that way.
+    /// </summary>
+    /// <param name="address">The address of a player, see <see cref="PeerId.Address"/>.</param>
+    protected virtual bool IsRemoteAddress(string address) => PeerId.TryParseSteamAddress(address, out _);
+
+    /// <summary>
     /// Method for handling a login request for a new client.
     /// </summary>
     /// <param name="netServerClient">The net server client that tries to connect.</param>
@@ -1750,7 +1763,10 @@ internal abstract class ServerManager : IServerManager {
             return;
         }
 
-        if (_kickedAddresses.ContainsKey(address)) {
+        // Another player can have the same address, because everyone in one house shares it. Somebody new from there is
+        // probably the kicked player with a new key
+        if (_kickedPlayers.ContainsKey(clientInfo.AuthKey) ||
+            _kickedPlayers.ContainsKey(address) && !_sessionKeys.ContainsKey(clientInfo.AuthKey)) {
             Logger.Info("  Client was kicked from this session, rejected connection");
 
             serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
@@ -1759,16 +1775,23 @@ internal abstract class ServerManager : IServerManager {
         }
 
         // The key of a player is stored in the world of everyone they played with, so it does not prove who somebody is.
-        // The host itself never connects over Steam, and the same key can't be in the game twice
-        if (netServerClient.Peer.IsSteam && (isHost || _playerData.Values.Any(
-                player => player.AuthKey == clientInfo.AuthKey && player.IpAddressString != address
-            ))) {
+        // The host itself never connects from somewhere else, and the same key can't be in the game twice
+        var isSameKey = isHost || _playerData.Values.Any(player =>
+            player.AuthKey == clientInfo.AuthKey &&
+            (player.IpAddressString != address || !netServerClient.Peer.IsSteam)
+        );
+        if (isSameKey && IsRemoteAddress(address)) {
             Logger.Warn("  Client uses the key of another player, rejected connection");
 
             serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
-            serverInfo.ConnectionRejectedMessage =
-                "You have the same HKMP key as somebody here, maybe from a copied save folder.\n" +
-                "Close the game, delete HkmpMod.GlobalSettings.json next to your saves and try again.";
+            // Without the file, they are a new player in every world, so only for those who really have a copied one
+            serverInfo.ConnectionRejectedMessage = isHost
+                ? "You have the same HKMP key as the host, maybe from a copied save folder.\n" +
+                  "Close the game, delete HkmpMod.GlobalSettings.json next to your saves and try again."
+                : "Somebody here has the same HKMP key.\nWas that you? Then try again in 15 seconds.\n" +
+                  "If not, one of you has the other's save folder. Then close the game,\n" +
+                  "delete HkmpMod.GlobalSettings.json next to your saves and try again.\n" +
+                  "You will be a new player then.";
             return;
         }
 
@@ -1800,7 +1823,8 @@ internal abstract class ServerManager : IServerManager {
             serverInfo.ConnectionRejectedMessage =
                 $"They play Hollow Knight {gameVersion}, you have {clientInfo.GameVersion}.\n" +
                 "In Steam: Hollow Knight > Properties > Game Versions & Betas,\n" +
-                $"pick \"{(gameVersion == "1.5.78" ? "1.5.78.11833" : "Default Public Version")}\". Then install EasyHKMP again.";
+                $"pick \"{(gameVersion == "1.5.78" ? "1.5.78.11833" : "Default Public Version")}\". Then install EasyHKMP again." +
+                (netServerClient.Peer.IsSteam ? "" : "\nNo Steam? Then the host has to change to your version.");
             return;
         }
 
@@ -1981,6 +2005,7 @@ internal abstract class ServerManager : IServerManager {
             GameVersion = clientInfo.GameVersion
         };
         _playerData[netServerClient.Id] = playerData;
+        _sessionKeys[playerData.AuthKey] = true;
         
         try {
             PlayerConnectEvent?.Invoke(playerData);

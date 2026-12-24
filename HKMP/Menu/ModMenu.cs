@@ -400,7 +400,7 @@ internal class ModMenu {
         var builder = MenuUtils.CreateMenuBuilderWithBackButton("Your Settings", _hkmpMenu, out var backButton);
 
         AddScrollingContent(
-            builder, backButton, _hkmpMenu, 10, 112f, c => {
+            builder, backButton, _hkmpMenu, 11, 112f, c => {
                 c.AddHorizontalOption(
                     "TeamOption",
                     new HorizontalOptionConfig {
@@ -462,6 +462,13 @@ internal class ModMenu {
                             Values = ["Off", "On"],
                             Saver = index => _modSettings.ShowEmotes = index == 1,
                             Loader = () => _modSettings.ShowEmotes ? 1 : 0
+                        },
+                        new IMenuMod.MenuEntry {
+                            Name = "Count Me",
+                            Description = "Counts how many people play. Sends nothing about you",
+                            Values = ["Off", "On"],
+                            Saver = index => _modSettings.CountMe = index == 1,
+                            Loader = () => _modSettings.CountMe ? 1 : 0
                         }
                     ],
                     c,

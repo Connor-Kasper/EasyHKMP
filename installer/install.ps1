@@ -1,9 +1,15 @@
-# Installs Easy HKMP and the Hollow Knight Modding API (Windows, Steam).
+# Installs Easy HKMP and the Hollow Knight Modding API (Windows, game from Steam or the Microsoft Store).
 # It copies your saves to Documents first. Then it changes the game's Managed folder, and if you use Lumafly, the entry of
 # HKMP in its list.
 param(
-    # For testing: use this game folder, without looking at Steam
+    # For testing: use this game folder, without looking for one
     [string] $GamePath,
+    # Where Steam is, or nothing if this PC does not have it
+    [string] $SteamPath = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath,
+    # Where to look for the game from the Microsoft Store or the Xbox app, and for its saves
+    [string[]] $StoreDrives = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } |
+        ForEach-Object { $_.RootDirectory.FullName }),
+    [string] $StoreSavePath = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Packages\TeamCherry*\SystemAppData\wgs'),
     [string] $SavePath = (Join-Path $env:USERPROFILE 'AppData\LocalLow\Team Cherry\Hollow Knight'),
     [string] $BackupRoot = [Environment]::GetFolderPath('MyDocuments'),
     # Where Lumafly keeps its settings and its list of installed mods
@@ -39,11 +45,10 @@ function Write-Step([string] $Text) { Write-Host "`n> $Text" -ForegroundColor Cy
 
 # Returns the Steam manifest of the game, or nothing
 function Find-Manifest {
-    $steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
-    if (-not $steam) { return }
+    if (-not $SteamPath) { return }
 
-    $libraries = @($steam)
-    $list = Join-Path $steam 'steamapps\libraryfolders.vdf'
+    $libraries = @($SteamPath)
+    $list = Join-Path $SteamPath 'steamapps\libraryfolders.vdf'
     if (Test-Path -LiteralPath $list) {
         $libraries += [regex]::Matches((Get-Content -LiteralPath $list -Raw -Encoding UTF8), '"path"\s+"([^"]+)"') |
             ForEach-Object { $_.Groups[1].Value -replace '\\\\', '\' }
@@ -52,6 +57,37 @@ function Find-Manifest {
     foreach ($library in $libraries) {
         $manifest = Join-Path $library "steamapps\appmanifest_$AppId.acf"
         if (Test-Path -LiteralPath $manifest) { return $manifest }
+    }
+}
+
+# Returns the folder in the game folder that has the files of the game in it, or nothing if it is another game
+function Find-DataFolder([string] $Path) {
+    foreach ($folder in Get-ChildItem -LiteralPath $Path -Directory -Filter '*_Data' -ErrorAction SilentlyContinue) {
+        if (-not (Test-Path -LiteralPath (Join-Path $folder.FullName 'Managed\Assembly-CSharp.dll'))) { continue }
+        if ($folder.Name -in 'hollow_knight_Data', 'Hollow Knight_Data') { return $folder.FullName }
+
+        # The developer and the name of the game
+        $info = Join-Path $folder.FullName 'app.info'
+        if ((Test-Path -LiteralPath $info) -and @(Get-Content -LiteralPath $info)[1] -eq 'Hollow Knight') { return $folder.FullName }
+    }
+}
+
+# Returns the game folders of the Microsoft Store version. The Xbox app has a folder with games on each drive.
+function Find-StoreGames {
+    foreach ($drive in $StoreDrives) {
+        $names = @('XboxGames')
+        $file = Join-Path $drive '.GamingRoot'
+        if (Test-Path -LiteralPath $file) {
+            # The player can choose another folder. Its name comes after 8 other bytes
+            try { $names += [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($file)).Substring(4).Split([char] 0) } catch { }
+        }
+
+        foreach ($name in $names | Where-Object { $_ } | Select-Object -Unique) {
+            foreach ($game in Get-ChildItem -LiteralPath (Join-Path $drive $name) -Directory -ErrorAction SilentlyContinue) {
+                $content = Join-Path $game.FullName 'Content'
+                if (Find-DataFolder $content) { $content }
+            }
+        }
     }
 }
 
@@ -162,16 +198,35 @@ function Install-Everything {
     }
 
     Write-Step 'Looking for Hollow Knight'
+    $isStore = $false
     if (-not $GamePath) {
         $manifest = Find-Manifest
-        if (-not $manifest) { throw 'Could not find the Steam version of Hollow Knight on this PC.' }
+        $storeGames = @(Find-StoreGames)
+        if (-not $manifest -and -not $storeGames) {
+            throw ("Could not find Hollow Knight on this PC. The mod works with the Steam version.`n" +
+                'If you have it from the Microsoft Store, install the game with the Xbox app first.')
+        }
 
-        $folder = [regex]::Match((Get-Content -LiteralPath $manifest -Raw -Encoding UTF8), '"installdir"\s+"([^"]+)"').Groups[1].Value
-        $script:GamePath = Join-Path (Split-Path $manifest) "common\$folder"
+        $isStore = -not $manifest
+        if ($manifest -and $storeGames) {
+            Write-Host 'You have Hollow Knight from Steam and from the Microsoft Store.'
+            do { $answer = Read-Host 'Type 1 for Steam or 2 for the Microsoft Store and press Enter' } until ($answer -in '1', '2')
+            $isStore = $answer -eq '2'
+        }
+
+        if ($isStore) {
+            $manifest = $null
+            $script:GamePath = $storeGames[0]
+        } else {
+            $folder = [regex]::Match((Get-Content -LiteralPath $manifest -Raw -Encoding UTF8), '"installdir"\s+"([^"]+)"').Groups[1].Value
+            $script:GamePath = Join-Path (Split-Path $manifest) "common\$folder"
+        }
     }
     Write-Host "Found: $GamePath"
 
-    $managed = Join-Path $GamePath 'hollow_knight_Data\Managed'
+    $data = Find-DataFolder $GamePath
+    if (-not $data) { $data = Join-Path $GamePath 'hollow_knight_Data' }
+    $managed = Join-Path $data 'Managed'
     $gameDll = Join-Path $managed 'Assembly-CSharp.dll'
 
     if (-not (Test-SteamReady $manifest)) {
@@ -193,7 +248,10 @@ function Install-Everything {
     $version = Find-Version $gameDll
     if (-not $version) {
         $oldest = $Versions[-1].Game
-        if (-not $manifest) { throw "The mod needs Hollow Knight $(($Versions | ForEach-Object { $_.Game }) -join ' or ')." }
+        if (-not $manifest) {
+            $hint = if ($isStore) { ' Look for an update of the game in the Xbox app.' }
+            throw "The mod needs Hollow Knight $(($Versions | ForEach-Object { $_.Game }) -join ' or ').$hint"
+        }
 
         Write-Step 'The mod does not work with this version of Hollow Knight yet'
         Write-Host 'Steam now opens the settings of Hollow Knight. There:'
@@ -209,8 +267,9 @@ function Install-Everything {
     Write-Host "Version: $($version.Game)"
     $source = Join-Path $PSScriptRoot $version.Folder
 
-    $exe = Join-Path $GamePath 'hollow_knight.exe'
-    $isRunning = { Get-Process hollow_knight -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path -eq $exe } }
+    $exeName = (Split-Path $data -Leaf) -replace '_Data$', ''
+    $exe = Join-Path $GamePath "$exeName.exe"
+    $isRunning = { Get-Process $exeName -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path -eq $exe } }
     if (& $isRunning) {
         Write-Step 'Please close Hollow Knight. This window then continues by itself.'
         while (& $isRunning) { Start-Sleep -Seconds 1 }
@@ -221,6 +280,19 @@ function Install-Everything {
         Write-Step 'Backing up your saves'
         New-Item -ItemType Directory -Path $backup -Force | Out-Null
         Copy-Item -LiteralPath $SavePath -Destination (Join-Path $backup 'Saves') -Recurse
+        Write-Host "Saved in: $backup"
+    }
+    if ($isStore -and (Test-Path -Path $StoreSavePath)) {
+        Write-Step 'Backing up your saves of the Microsoft Store version'
+        New-Item -ItemType Directory -Path $backup -Force | Out-Null
+        # Silksong has a folder like that too. The names are short, because Windows does not allow paths over 260 characters
+        # and those in there are already long
+        $number = 0
+        foreach ($folder in Get-Item -Path $StoreSavePath) {
+            $number++
+            Copy-Item -LiteralPath $folder.FullName -Destination (Join-Path $backup "Store $number") -Recurse
+            Add-Content -LiteralPath (Join-Path $backup 'Store.txt') -Value "Store $number is from $($folder.FullName)" -Encoding UTF8
+        }
         Write-Host "Saved in: $backup"
     }
 
@@ -271,7 +343,8 @@ function Install-Everything {
     Move-OtherHkmp (Join-Path $managed 'Mods')
     Register-WithLumafly $managed $backup
 
-    Write-Host "`nDone! Start Hollow Knight from Steam and choose Start Multiplayer." -ForegroundColor Green
+    $from = if ($isStore) { 'the Xbox app' } else { 'Steam' }
+    Write-Host "`nDone! Start Hollow Knight from $from and choose Start Multiplayer." -ForegroundColor Green
 }
 
 try {

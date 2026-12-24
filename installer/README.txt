@@ -16,6 +16,15 @@ INSTALL ON STEAM DECK AND LINUX
 Run it again if you change the Compatibility setting of the game in Steam.
 People on Windows, Linux and Steam Deck can play together.
 
+GAME FROM THE MICROSOFT STORE OR XBOX APP (PC)
+Install it like on Windows above. This version has no Steam, so you use a code:
+Host: Start Multiplayer > Host a game > Anyone with my code. Pause, copy the join
+      code and send it. If Windows asks about the firewall, press Allow.
+      Friends with the Steam version choose "People without Steam too" to host.
+Join: Start Multiplayer > Join with a code.
+If your router doesn't let friends in, let one of them host. Your IP address is
+in the code, so only give it to friends.
+
 To update later, use the Update button under Start Multiplayer when it appears.
 
 Everyone who plays together needs this same version of the mod, and the same
@@ -50,6 +59,8 @@ makes a copy too.
 2. Open "EasyHKMP Backups", then your slot, then the date you want.
 3. Copy the files in there into the "Hollow Knight" folder from step 1 and replace the ones that are there.
 The copies of the installer are in Documents, in the folders called "Hollow Knight Backup".
+These steps are for the Steam version. The game from the Microsoft Store keeps its saves somewhere else, so they don't
+work there. Keep the copies and ask on github.com/Connor-Kasper/EasyHKMP/issues, and don't delete the save slot.
 
 REMOVE
 Delete hollow_knight_Data/Managed/Mods/HKMP in the game folder.

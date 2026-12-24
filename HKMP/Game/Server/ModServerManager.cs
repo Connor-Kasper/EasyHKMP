@@ -1,6 +1,8 @@
 // Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using Hkmp.Api.Server;
 using Hkmp.Game.Client.Save;
 using Hkmp.Game.Command.Server;
@@ -42,9 +44,24 @@ internal class ModServerManager : ServerManager {
     private HostMode _hostMode;
 
     /// <summary>
-    /// The PIN of the current session, or 0 if it is not hosted over Steam.
+    /// The PIN of the current session, or 0 if players connect with the IP address and port.
     /// </summary>
     private uint _sessionPin;
+
+    /// <summary>
+    /// How many wrong PINs one address may send in a session, so that nobody can try all of them.
+    /// </summary>
+    private const int MaxWrongPins = 10;
+
+    /// <summary>
+    /// How many wrong PINs each address sent in the current session.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, int> _wrongPins = new();
+
+    /// <summary>
+    /// The port that the router passes on to us for the current session, or null.
+    /// </summary>
+    private RouterPort _routerPort;
     
     /// <summary>
     /// The settings command.
@@ -84,8 +101,8 @@ internal class ModServerManager : ServerManager {
         ModHooks.FinishedLoadingModsHook += AddonManager.LoadAddons;
 
         // Register handlers for UI events
-        _uiManager.RequestServerStartHostEvent += (port, hostMode) =>
-            OnRequestServerStartHost(port, hostMode, _modSettings.SaveMode);
+        _uiManager.RequestServerStartHostEvent += (port, hostMode, routerPort) =>
+            OnRequestServerStartHost(port, hostMode, routerPort, _modSettings.SaveMode);
         _uiManager.RequestKickEvent += KickPlayer;
         _uiManager.RequestPermissionEvent += SetPermission;
         _uiManager.GetOtherPlayers = GetOtherPlayers;
@@ -101,7 +118,10 @@ internal class ModServerManager : ServerManager {
         };
 
         // Register application quit handler
-        ModHooks.ApplicationQuitHook += Stop;
+        ModHooks.ApplicationQuitHook += () => {
+            Stop();
+            RouterPort.CloseAll();
+        };
     }
 
     /// <summary>
@@ -109,8 +129,9 @@ internal class ModServerManager : ServerManager {
     /// </summary>
     /// <param name="port">The port to start the server on.</param>
     /// <param name="hostMode">How other players can join.</param>
+    /// <param name="routerPort">The port that the router passes on to us, or null.</param>
     /// <param name="saveMode">What is shared and saved.</param>
-    private void OnRequestServerStartHost(int port, HostMode hostMode, SaveMode saveMode) {
+    private void OnRequestServerStartHost(int port, HostMode hostMode, RouterPort routerPort, SaveMode saveMode) {
         // Stop first, because a running server still needs the old values to clean up
         Stop();
 
@@ -141,19 +162,23 @@ internal class ModServerManager : ServerManager {
 
         _hostMode = hostMode;
         _sessionPin = useSteam ? JoinCode.CreatePin() : 0;
+        _wrongPins.Clear();
+        _routerPort = routerPort;
         _netServer.EnableSteamP2P = useSteam;
-        _netServer.LocalOnlyUdp = useSteam;
+        _netServer.LocalOnlyUdp = hostMode is HostMode.SteamFriends or HostMode.CodeOnly;
 
         ShareSaves = _isSharedWorld;
         OwnBosses = saveMode.HasOwnBosses();
 
         Start(port, saveMode.HasSharedEnemies());
 
-        if (useSteam && _netServer.SteamAddress != null) {
-            _uiManager.OnHostingStarted(JoinCode.Encode(SteamP2P.LocalSteamId, _sessionPin));
-            SteamLobby.CreateHostLobby(_sessionPin, hostMode == HostMode.SteamFriends);
-        } else {
-            _uiManager.OnHostingStarted(null);
+        var hasSteam = useSteam && _netServer.SteamAddress != null;
+        var joinCode = _routerPort != null ? JoinCode.Encode(_routerPort.Address, _routerPort.Port, _sessionPin) :
+            hasSteam ? JoinCode.Encode(SteamP2P.LocalSteamId, _sessionPin) : null;
+        _uiManager.OnHostingStarted(joinCode, hasSteam, _routerPort != null);
+
+        if (hasSteam) {
+            SteamLobby.CreateHostLobby(_sessionPin, hostMode != HostMode.CodeOnly);
         }
     }
 
@@ -162,6 +187,8 @@ internal class ModServerManager : ServerManager {
     /// </summary>
     private void OnHostingStopped() {
         _sessionPin = 0;
+        _routerPort?.Close();
+        _routerPort = null;
         SteamLobby.CloseHostLobby();
         _uiManager.OnHostingStopped();
     }
@@ -176,21 +203,35 @@ internal class ModServerManager : ServerManager {
 
     /// <inheritdoc />
     protected override string CheckAccess(PeerId peer, uint joinPin) {
-        // Direct connections are either the host itself, or allowed because the session is hosted that way
-        if (!peer.IsSteam) {
+        // Direct connections are either the host itself, or allowed because the session is hosted that way. Only if the router
+        // passes on a port, everyone on the internet can reach us
+        if (!IsRemoteAddress(peer.Address)) {
             return null;
+        }
+
+        if (_wrongPins.TryGetValue(peer.Address, out var wrongPins) && wrongPins >= MaxWrongPins) {
+            return "Too many wrong join codes. The host has to host again.";
         }
 
         if (_sessionPin != 0 && joinPin == _sessionPin) {
             return null;
         }
 
-        if (_hostMode == HostMode.SteamFriends && SteamP2P.IsFriend(peer.SteamId)) {
+        if (_hostMode != HostMode.CodeOnly && peer.IsSteam && SteamP2P.IsFriend(peer.SteamId)) {
             return null;
+        }
+
+        // People who have no code at all, only the lobby of a friend, are not guessing
+        if (joinPin != 0) {
+            _wrongPins.AddOrUpdate(peer.Address, 1, (_, count) => count + 1);
         }
 
         return "Wrong or old join code. Ask the host for the current one.";
     }
+
+    /// <inheritdoc />
+    protected override bool IsRemoteAddress(string address) => base.IsRemoteAddress(address) ||
+        _hostMode == HostMode.Internet && !(IPAddress.TryParse(address, out var ipAddress) && IPAddress.IsLoopback(ipAddress));
 
     /// <inheritdoc />
     protected override void RegisterCommands() {

@@ -38,6 +38,11 @@ internal class ServerConnectionManager : ConnectionManager {
     private Action _finishCallback;
 
     /// <summary>
+    /// Whether the client already sent its client info.
+    /// </summary>
+    private bool _hasClientInfo;
+
+    /// <summary>
     /// Event that is called when the client has sent the client info, and thus we can check the connection request.
     /// </summary>
     public event Action<ushort, ClientInfo, ServerInfo> ConnectionRequestEvent;
@@ -98,6 +103,13 @@ internal class ServerConnectionManager : ConnectionManager {
     /// </summary>
     /// <param name="clientInfo"></param>
     public void ProcessClientInfo(ClientInfo clientInfo) {
+        // Once is enough. Otherwise, somebody could try many PINs before they are disconnected
+        if (_hasClientInfo) {
+            Logger.Debug($"Received client info again from client with ID: {_clientId}, ignoring it");
+            return;
+        }
+
+        _hasClientInfo = true;
         Logger.Debug($"Received client info from client with ID: {_clientId}");
 
         var serverInfo = new ServerInfo();

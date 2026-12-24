@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Hkmp.Networking.Steam;
 using UnityEngine;
 using Logger = Hkmp.Logging.Logger;
 
@@ -35,18 +36,35 @@ internal static class SaveBackup {
     public static void Make(int slot) {
         // The path can only be asked for on the main thread
         var saves = Application.persistentDataPath;
-        Task.Run(() => {
-            try {
-                Copy(saves, slot);
-            } catch (Exception e) {
-                Logger.Warn($"Could not make a copy of save slot {slot}: {e.Message}");
-            }
-        });
+        if (SteamP2P.IsMissing) {
+            // The game from the Microsoft Store does not keep its saves as files, so it has to read them for us
+            Platform.Current.ReadSaveSlot(slot, content => {
+                if (content is { Length: > 0 }) {
+                    CopyInBackground(saves, slot, content);
+                }
+            });
+        } else {
+            CopyInBackground(saves, slot, null);
+        }
     }
 
-    private static void Copy(string saves, int slot) {
+    private static void CopyInBackground(string saves, int slot, byte[] content) => Task.Run(() => {
+        try {
+            Copy(saves, slot, content);
+        } catch (Exception e) {
+            Logger.Warn($"Could not make a copy of save slot {slot}: {e.Message}");
+        }
+    });
+
+    /// <summary>
+    /// Copy the files of a save slot, unless the newest copy is the same.
+    /// </summary>
+    /// <param name="saves">The folder of the saves.</param>
+    /// <param name="slot">The number of the slot.</param>
+    /// <param name="content">The save file if the game read it for us, or null to copy it from the folder.</param>
+    private static void Copy(string saves, int slot, byte[] content) {
         var main = new FileInfo(Path.Combine(saves, $"user{slot}.dat"));
-        if (!main.Exists) {
+        if (content == null && !main.Exists) {
             return;
         }
 
@@ -61,15 +79,21 @@ internal static class SaveBackup {
             .ToList();
         var newest = copies.Count == 0 ? null : new FileInfo(Path.Combine(copies.Last().FullName, main.Name));
         // Copying does not keep the exact time on every system
-        if (newest is { Exists: true } && newest.Length == main.Length &&
-            (newest.LastWriteTimeUtc - main.LastWriteTimeUtc).Duration() < TimeSpan.FromSeconds(1)) {
+        if (newest is { Exists: true } && (content != null
+                ? newest.Length == content.Length && File.ReadAllBytes(newest.FullName).SequenceEqual(content)
+                : newest.Length == main.Length &&
+                  (newest.LastWriteTimeUtc - main.LastWriteTimeUtc).Duration() < TimeSpan.FromSeconds(1))) {
             return;
         }
 
         var folder = root.CreateSubdirectory(DateTime.Now.ToString(NameFormat, CultureInfo.InvariantCulture));
+        if (content != null) {
+            File.WriteAllBytes(Path.Combine(folder.FullName, main.Name), content);
+        }
+
         foreach (var name in new[] { main.Name, $"user{slot}.modded.json" }) {
             var file = Path.Combine(saves, name);
-            if (File.Exists(file)) {
+            if (File.Exists(file) && (content == null || name != main.Name)) {
                 File.Copy(file, Path.Combine(folder.FullName, name), true);
             }
         }

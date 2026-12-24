@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Threading.Tasks;
 using Hkmp.Game.Server;
 using Hkmp.Game.Settings;
 using Hkmp.Networking;
@@ -89,6 +90,11 @@ internal class ConnectInterface {
     private static readonly Color StartFrameColor = new(1f, 1f, 1f, 0.45f);
 
     /// <summary>
+    /// The time in seconds between looking whether the router answered.
+    /// </summary>
+    private const float RouterCheckTime = 0.1f;
+
+    /// <summary>
     /// The port passed along for Steam connections, which do not use ports.
     /// </summary>
     private const int UnusedPort = 1;
@@ -97,6 +103,11 @@ internal class ConnectInterface {
         "Steam is not available.\nStart the game through Steam, or use an IP address.";
 
     private readonly ModSettings _modSettings;
+
+    /// <summary>
+    /// Whether this copy of the game can use Steam, unlike for example the one from the Microsoft Store.
+    /// </summary>
+    private readonly bool _hasSteam;
 
     /// <summary>
     /// The dark area behind the pages.
@@ -156,9 +167,14 @@ internal class ConnectInterface {
     private bool _busy;
 
     /// <summary>
-    /// Whether the current connection attempt uses Steam, for choosing the advice when it fails.
+    /// The request to the router that we wait for, or null. It is another object each time.
     /// </summary>
-    private bool _connectingOverSteam;
+    private object _routerRequest;
+
+    /// <summary>
+    /// The advice for when the host of the current connection attempt does not answer.
+    /// </summary>
+    private string _noAnswerText;
 
     /// <summary>
     /// Event that is executed when the player joins a game, with the address, port and username.
@@ -166,9 +182,10 @@ internal class ConnectInterface {
     public event Action<string, int, string> ConnectButtonPressed;
 
     /// <summary>
-    /// Event that is executed when the player hosts a game, with the username, port and host mode.
+    /// Event that is executed when the player hosts a game, with the username, port, host mode and the port that the router
+    /// passes on to us, or null.
     /// </summary>
-    public event Action<string, int, HostMode> StartHostButtonPressed;
+    public event Action<string, int, HostMode, RouterPort> StartHostButtonPressed;
 
     /// <summary>
     /// Event that is executed when a page opens, with the component to choose first.
@@ -177,6 +194,9 @@ internal class ConnectInterface {
 
     public ConnectInterface(ModSettings modSettings, ComponentGroup connectGroup) {
         _modSettings = modSettings;
+
+        SteamP2P.TryInitialize(out _);
+        _hasSteam = !SteamP2P.IsMissing;
 
         // This goes first, so it is behind everything else
         _background = new ImageComponent(
@@ -235,6 +255,7 @@ internal class ConnectInterface {
     public void OnSuccessfulConnect() {
         _busy = false;
         SetFeedbackText(Color.green, "Connected!");
+        UserCount.CountDay();
     }
 
     /// <summary>
@@ -245,10 +266,7 @@ internal class ConnectInterface {
         SetFeedbackText(ErrorColor, result.Reason switch {
             ConnectionFailedReason.InvalidAddons =>
                 "You and the host have different HKMP add-ons.\nInstall the same ones. The chat lists what differs.",
-            ConnectionFailedReason.TimedOut when _connectingOverSteam =>
-                "No answer from the host.\nCheck that they are still hosting and have the same mod version.",
-            ConnectionFailedReason.TimedOut =>
-                "No answer from that address.\nCheck the IP and port, and that the host's router allows it.",
+            ConnectionFailedReason.TimedOut => _noAnswerText,
             ConnectionFailedReason.Other when result is ConnectionFailedMessageResult messageResult =>
                 messageResult.Message,
             _ => "Could not connect. Check your internet connection and the address."
@@ -300,6 +318,8 @@ internal class ConnectInterface {
     }
 
     private void ShowPage(ComponentGroup page) {
+        CancelRouterRequest();
+
         var previousPage = _currentPage;
 
         foreach (var otherPage in new[] { _homePage, _hostPage, _friendsPage, _codePage, _directPage }) {
@@ -362,7 +382,10 @@ internal class ConnectInterface {
         y = CreateLine(_homePage, y - InputComponent.DefaultHeight);
 
         y = CreatePageButton(y, "Host a game", _hostPage);
-        y = CreatePageButton(y, "Join a Steam friend", _friendsPage);
+        if (_hasSteam) {
+            y = CreatePageButton(y, "Join a Steam friend", _friendsPage);
+        }
+
         y = CreatePageButton(y, "Join with a code", _codePage);
         y = CreatePageButton(y, "Use an IP address (advanced)", _directPage);
         _firstItems[_homePage] = _pageButtons[_hostPage];
@@ -432,9 +455,15 @@ internal class ConnectInterface {
         CreateText(_hostPage, y, "Who can join your game?");
         y -= TextHeight + Spacing;
 
-        y = CreateStartButton(_hostPage, y, "My Steam friends", () => HostOverSteam(HostMode.SteamFriends), out var button);
-        y = CreateStartButton(_hostPage, y, "Only people I invite", () => HostOverSteam(HostMode.CodeOnly), out _);
-        _firstItems[_hostPage] = button;
+        if (_hasSteam) {
+            y = CreateStartButton(_hostPage, y, "My Steam friends", () => HostOverSteam(HostMode.SteamFriends), out var button);
+            _firstItems[_hostPage] = button;
+            y = CreateStartButton(_hostPage, y, "Only people I invite", () => HostOverSteam(HostMode.CodeOnly), out _);
+            y = CreateStartButton(_hostPage, y, "People without Steam too", HostOverInternet, out _);
+        } else {
+            y = CreateStartButton(_hostPage, y, "Anyone with my code", HostOverInternet, out var button);
+            _firstItems[_hostPage] = button;
+        }
 
         EndPage(_hostPage, y);
     }
@@ -495,7 +524,8 @@ internal class ConnectInterface {
         y -= TextHeight + Spacing;
 
         var codeInput = CreateInput(
-            _codePage, new Vector2(CenterX, y - InputComponent.DefaultHeight / 2f), InnerWidth, "", "XXXX-XXXX-XXXX", 20,
+            _codePage, new Vector2(CenterX, y - InputComponent.DefaultHeight / 2f), InnerWidth, "",
+            _hasSteam ? "XXXX-XXXX-XXXX" : "XXXX-XXXX-XXXX-XXXX", 20,
             addedChar => char.IsLetterOrDigit(addedChar) || addedChar == '-' ? char.ToUpperInvariant(addedChar) : '\0'
         );
         _codeInput = codeInput;
@@ -696,6 +726,8 @@ internal class ConnectInterface {
     #region Hosting
 
     private void HostOverSteam(HostMode hostMode) {
+        CancelRouterRequest();
+
         if (!CanStart(out var username)) {
             return;
         }
@@ -712,7 +744,79 @@ internal class ConnectInterface {
             return;
         }
 
-        StartHostButtonPressed?.Invoke(username, port, hostMode);
+        StartHostButtonPressed?.Invoke(username, port, hostMode, null);
+    }
+
+    /// <summary>
+    /// Host a game that people can join without Steam, by asking the router to pass on a port to us.
+    /// </summary>
+    private void HostOverInternet() {
+        if (!CanStart(out var username)) {
+            return;
+        }
+
+        if (!TryGetFreePort(IPAddress.Any, _modSettings.HostPort, out var port) &&
+            !TryGetFreePort(IPAddress.Any, 0, out port)) {
+            SetFeedbackText(ErrorColor, "Could not start hosting. Restart the game and try again.");
+            return;
+        }
+
+        _busy = true;
+        _routerRequest = new object();
+        SetFeedbackText(Color.white, "Asking your router to let your friends in...", false);
+        MonoBehaviourUtil.Instance.StartCoroutine(OpenRouterPortRoutine(username, port, _routerRequest));
+    }
+
+    /// <summary>
+    /// Stop waiting for the router, because the player does something else now.
+    /// </summary>
+    private void CancelRouterRequest() {
+        if (_routerRequest == null) {
+            return;
+        }
+
+        _routerRequest = null;
+        _busy = false;
+        _feedbackGroup.SetActive(false);
+        UpdateLayout();
+    }
+
+    private IEnumerator OpenRouterPortRoutine(string username, int port, object request) {
+        var task = Task.Run(() => RouterPort.Open(port));
+        while (!task.IsCompleted) {
+            yield return new WaitForSecondsRealtime(RouterCheckTime);
+        }
+
+        if (task.Exception != null) {
+            Logger.Error($"Could not ask the router to open a port:\n{task.Exception}");
+        }
+
+        // The player may have done something else in the meantime, or closed the menu
+        var isCancelled = _routerRequest != request;
+        if (!isCancelled) {
+            _routerRequest = null;
+            _busy = false;
+        }
+
+        if (isCancelled || !_hostPage.IsActive()) {
+            if (task.Exception == null) {
+                task.Result.Port?.Close();
+            }
+
+            yield break;
+        }
+
+        var (routerPort, error) = task.Exception != null
+            ? (null, "Could not start hosting. Restart the game and try again.")
+            : task.Result;
+        if (error != null) {
+            SetFeedbackText(ErrorColor, error);
+            yield break;
+        }
+
+        _feedbackGroup.SetActive(false);
+        UpdateLayout();
+        StartHostButtonPressed?.Invoke(username, port, HostMode.Internet, routerPort);
     }
 
     private void OnHostPortPressed() {
@@ -726,7 +830,7 @@ internal class ConnectInterface {
         }
 
         _modSettings.HostPort = port;
-        StartHostButtonPressed?.Invoke(username, port, HostMode.Direct);
+        StartHostButtonPressed?.Invoke(username, port, HostMode.Direct, null);
     }
 
     private static bool TryGetFreePort(IPAddress address, int requestedPort, out int port) {
@@ -748,8 +852,24 @@ internal class ConnectInterface {
     #region Joining
 
     private void OnJoinCodePressed() {
-        if (!JoinCode.TryDecode(_codeInput.GetInput(), out var steamId, out var pin)) {
+        var code = _codeInput.GetInput();
+        if (JoinCode.TryDecode(code, out var address, out var port, out var directPin)) {
+            Join(
+                PeerId.CreateDirectAddress(address, directPin), port,
+                "No answer from the host. Check that they are still hosting,\nand that they allowed the game in the Windows firewall."
+            );
+            return;
+        }
+
+        if (!JoinCode.TryDecode(code, out var steamId, out var pin)) {
             SetFeedbackText(ErrorColor, "That code is not right. Check for typos, or copy and paste it.");
+            return;
+        }
+
+        if (!_hasSteam) {
+            SetFeedbackText(
+                ErrorColor, "That code only works with the Steam version of the game.\nThe host has to choose \"People without Steam too\"."
+            );
             return;
         }
 
@@ -762,6 +882,8 @@ internal class ConnectInterface {
     /// <param name="steamId">The SteamID64 of the host.</param>
     /// <param name="pin">The PIN of the session, or 0 if not known.</param>
     public void JoinSteamHost(ulong steamId, uint pin) {
+        CancelRouterRequest();
+
         if (!SteamP2P.TryInitialize(out var error)) {
             Logger.Warn($"Cannot join over Steam: {error}");
             SetFeedbackText(ErrorColor, SteamUnavailableText);
@@ -773,7 +895,10 @@ internal class ConnectInterface {
             return;
         }
 
-        Join(PeerId.CreateSteamAddress(steamId, pin), UnusedPort, true);
+        Join(
+            PeerId.CreateSteamAddress(steamId, pin), UnusedPort,
+            "No answer from the host.\nCheck that they are still hosting and have the same mod version."
+        );
     }
 
     private void OnJoinAddressPressed() {
@@ -790,16 +915,16 @@ internal class ConnectInterface {
         _modSettings.ConnectAddress = address;
         _modSettings.ConnectPort = port;
 
-        Join(address, port, false);
+        Join(address, port, "No answer from that address.\nCheck the IP and port, and that the host's router allows it.");
     }
 
-    private void Join(string address, int port, bool overSteam) {
+    private void Join(string address, int port, string noAnswerText) {
         if (!CanStart(out var username)) {
             return;
         }
 
         _busy = true;
-        _connectingOverSteam = overSteam;
+        _noAnswerText = noAnswerText;
         SetFeedbackText(Color.white, "Connecting... this can take up to 30 seconds.", false);
 
         ConnectButtonPressed?.Invoke(address, port, username);
@@ -894,7 +1019,8 @@ internal class ConnectInterface {
     private static string GetDefaultUsername() {
         var name = new string((SteamP2P.GetLocalName() ?? "").Where(char.IsLetterOrDigit).ToArray());
         if (name.Length == 0) {
-            return "Knight";
+            // With a number, because two players cannot have the same name
+            return "Knight" + UnityEngine.Random.Range(100, 1000);
         }
 
         return name.Length > ServerManager.UsernameMaxLength

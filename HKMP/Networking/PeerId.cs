@@ -102,6 +102,22 @@ internal sealed class PeerId : IEquatable<PeerId> {
     }
 
     /// <summary>
+    /// Create the address for connecting to the given IP address with the given PIN.
+    /// </summary>
+    public static string CreateDirectAddress(IPAddress address, uint pin) => address + "#" + pin;
+
+    /// <summary>
+    /// Split an address that is not a Steam address into the address itself and the PIN, which is 0 if there is none.
+    /// </summary>
+    public static (string Address, uint Pin) SplitDirectAddress(string address) {
+        var separator = address?.IndexOf('#') ?? -1;
+
+        return separator >= 0 && uint.TryParse(address!.Substring(separator + 1), out var pin)
+            ? (address.Substring(0, separator), pin)
+            : (address, 0);
+    }
+
+    /// <summary>
     /// Try to parse an IP address, with or without a port, or a Steam address.
     /// </summary>
     /// <param name="text">The text to parse.</param>

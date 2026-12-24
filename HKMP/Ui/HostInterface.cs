@@ -28,6 +28,12 @@ internal class HostInterface {
 
     private const float HeaderBottomY = TopY - PanelStyle.HeaderHeight;
 
+    /// <summary>
+    /// The width and vertical position of the buttons below the join code.
+    /// </summary>
+    private const float ButtonWidth = (InnerWidth - Spacing) / 2f;
+    private const float ButtonY = HeaderBottomY - 112f;
+
     private const float RowHeight = 50f;
 
     private const string CopyText = "Copy join code";
@@ -53,9 +59,9 @@ internal class HostInterface {
     private readonly ComponentGroup _group;
 
     /// <summary>
-    /// The components for inviting through Steam.
+    /// The join code and the buttons for inviting.
     /// </summary>
-    private readonly ComponentGroup _steamGroup;
+    private readonly ComponentGroup _codeGroup;
 
     private readonly ImageComponent _background;
 
@@ -64,7 +70,12 @@ internal class HostInterface {
     private readonly ButtonComponent _copyButton;
 
     /// <summary>
-    /// The components that move up if the game is not hosted over Steam.
+    /// The button for inviting through Steam.
+    /// </summary>
+    private readonly ButtonComponent _inviteButton;
+
+    /// <summary>
+    /// The components that move up if there is no join code.
     /// </summary>
     private readonly ImageComponent _playersLine;
     private readonly ITextComponent _playersText;
@@ -109,7 +120,7 @@ internal class HostInterface {
 
     public HostInterface() {
         _group = new ComponentGroup(false);
-        _steamGroup = new ComponentGroup(true, _group);
+        _codeGroup = new ComponentGroup(true, _group);
 
         // This goes first, so it is behind everything else
         _background = new ImageComponent(
@@ -118,16 +129,15 @@ internal class HostInterface {
 
         PanelStyle.CreateHeader(_group, new Vector2(CenterX, TopY), InnerWidth, "You are hosting");
 
-        CreateText(_steamGroup, new Vector2(CenterX, HeaderBottomY - 26f), InnerWidth, "Join code", 22)
+        CreateText(_codeGroup, new Vector2(CenterX, HeaderBottomY - 26f), InnerWidth, "Join code", 22)
             .SetColor(PanelStyle.ExplanationColor);
         _codeText = CreateText(
-            _steamGroup, new Vector2(CenterX, HeaderBottomY - 62f), InnerWidth, "", UiManager.HeaderFontSize
+            _codeGroup, new Vector2(CenterX, HeaderBottomY - 62f), InnerWidth, "", UiManager.HeaderFontSize
         );
 
-        const float buttonWidth = (InnerWidth - Spacing) / 2f;
-        const float buttonY = HeaderBottomY - 112f;
-
-        _copyButton = CreateButton(_steamGroup, new Vector2(Left + buttonWidth / 2f, buttonY), buttonWidth, CopyText);
+        _copyButton = CreateButton(
+            _codeGroup, new Vector2(Left + ButtonWidth / 2f, ButtonY), ButtonWidth, CopyText
+        );
         _copyButton.SetOnPress(() => {
             GUIUtility.systemCopyBuffer = _joinCode;
             // Some systems do not let the game do this, but the code is shown too
@@ -135,10 +145,10 @@ internal class HostInterface {
             _codeText.SetText(_joinCode ?? "");
         });
 
-        var inviteButton = CreateButton(
-            _steamGroup, new Vector2(Right - buttonWidth / 2f, buttonY), buttonWidth, InviteText
+        _inviteButton = CreateButton(
+            _codeGroup, new Vector2(Right - ButtonWidth / 2f, ButtonY), ButtonWidth, InviteText
         );
-        inviteButton.SetOnPress(() => inviteButton.SetText(
+        _inviteButton.SetOnPress(() => _inviteButton.SetText(
             !SteamLobby.OpenInviteDialog() ? "Not ready, try again" :
             SteamP2P.IsOverlayEnabled() ? InviteText : "Turn on Steam overlay"
         ));
@@ -169,12 +179,15 @@ internal class HostInterface {
     /// <summary>
     /// Callback method for when hosting starts.
     /// </summary>
-    /// <param name="joinCode">The code for joining, or null if the game is not hosted over Steam.</param>
-    public void OnHostingStarted(string joinCode) {
+    /// <param name="joinCode">The code for joining, or null if players connect with the IP address and port.</param>
+    /// <param name="hasSteam">Whether friends can be invited through Steam.</param>
+    public void OnHostingStarted(string joinCode, bool hasSteam) {
         _hosting = true;
         _joinCode = joinCode;
         _codeText.SetText(HiddenCode);
-        _steamGroup.SetActive(joinCode != null);
+        _codeGroup.SetActive(joinCode != null);
+        _inviteButton.SetActive(hasSteam);
+        _copyButton.SetPosition(new Vector2(hasSteam ? Left + ButtonWidth / 2f : CenterX, ButtonY));
 
         UpdateActive();
     }

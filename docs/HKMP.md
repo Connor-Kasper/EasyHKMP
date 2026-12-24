@@ -12,9 +12,9 @@ Alternatively, you could use software to facilitate extending your LAN, such as 
 
 The interface can also be hidden by pressing a key-bind (`right ALT` by default). This key-bind can be changed in the config for the mod, which can be found at the following locations depending on OS:
 
-- **Windows**: `%appdata%\..\LocalLow\Team Cherry\Hollow Knight\HKMP.GlobalSettings.json`
-- **Mac**: `~/Library/Application Support/unity.Team Cherry.Hollow Knight/HKMP.GlobalSettings.json`
-- **Linux**: `~/.config/unity3d/Team Cherry/Hollow Knight/HKMP.GlobalSettings.json`
+- **Windows**: `%appdata%\..\LocalLow\Team Cherry\Hollow Knight\HkmpMod.GlobalSettings.json`
+- **Mac**: `~/Library/Application Support/unity.Team Cherry.Hollow Knight/HkmpMod.GlobalSettings.json`
+- **Linux**: `~/.config/unity3d/Team Cherry/Hollow Knight/HkmpMod.GlobalSettings.json`
 
 The key-binds are stored in keycode form, please consult [this list](https://gist.github.com/Extremelyd1/4bcd495e21453ed9e1dffa27f6ba5f69) for all possible keycode options.
 

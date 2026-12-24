@@ -112,7 +112,7 @@ Changes made in December 2026:
 - The check for changed progress in each frame is much faster and hardly creates garbage, which made the game stop for a
   moment about once a minute.
 - The multiplayer menu shows when a newer version is on GitHub, and can install it. For this, the mod asks GitHub for the
-  latest version when the game starts. Set `CheckForUpdates` to `false` in `HKMP.GlobalSettings.json` to turn that off.
+  latest version when the game starts. Set `CheckForUpdates` to `false` in `HkmpMod.GlobalSettings.json` to turn that off.
 - Players who share bosses stay together in a pantheon. A player who enters a pantheon that others are already further in
   (also after dying) starts right in the room of the player who is furthest, with the bindings they chose. A player who
   is behind in a pantheon goes straight to that room in one step, instead of every room in between ending by itself one
@@ -385,5 +385,16 @@ Changes made in December 2026:
 - New: the rule "More Boss Health", off by default. A boss gets 50% more health for every player in its room after the first. Its
   health stays the same and the damage it takes is divided instead, so phases still start at the right moment and it follows
   the number of players during the fight. Only for shared bosses.
+- New: the mod counts how many people play. It downloads a text file from the release `player-count` on GitHub once per player, and
+  one for the day on days on which the player hosts or joins a game. Nothing about the player is sent. "Count Me" in Your
+  Settings turns it off, and so does `CheckForUpdates`.
+- New: playing together without Steam, for the game from the Microsoft Store or the Xbox app, also with people who have the Steam
+  version. The host's router is asked over UPnP to pass on a port, and the join code has the IP address, the port and a random
+  PIN in it. The host refuses players without that PIN, and an address after ten wrong ones. The port closes when hosting stops, and after at most an hour if the
+  game crashes, on routers that can do that.
+- New: the installer finds the game from the Microsoft Store and copies its saves. The mod's own copies of a save slot work with
+  that version too, which does not keep its saves as normal files.
+- Changed: without Steam, the menu leaves out what needs it, and the first name in it has a number, because two players with the
+  same name cannot play together.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.
