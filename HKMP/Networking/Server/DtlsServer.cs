@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using Hkmp.Logging;
@@ -57,6 +58,16 @@ internal class DtlsServer {
     private readonly ConcurrentDictionary<PeerId, DtlsServerClient> _dtlsClients;
 
     /// <summary>
+    /// The time in milliseconds after which a client is disconnected if it connected, but never sent anything.
+    /// </summary>
+    private const int UnusedTimeout = 10000;
+
+    /// <summary>
+    /// Lock for <see cref="DtlsServerClient.IsInUse"/>.
+    /// </summary>
+    private readonly object _inUseLock = new();
+
+    /// <summary>
     /// Event that is called when data is received from the given DTLS server client.
     /// </summary>
     public event Action<DtlsServerClient, byte[], int> DataReceivedEvent;
@@ -106,8 +117,11 @@ internal class DtlsServer {
 
         _pendingHandshakes.Clear();
 
-        foreach (var dtlsServerClient in _dtlsClients.Values) {
-            InternalDisconnectClient(dtlsServerClient);
+        foreach (var peer in _dtlsClients.Keys) {
+            // Only who removed a client disconnects it, because it could also leave right now
+            if (_dtlsClients.TryRemove(peer, out var dtlsServerClient)) {
+                InternalDisconnectClient(dtlsServerClient);
+            }
         }
 
         _dtlsClients.Clear();
@@ -134,6 +148,43 @@ internal class DtlsServer {
         }
 
         InternalDisconnectClient(dtlsServerClient);
+    }
+
+    /// <summary>
+    /// Mark the given client as in use, after which <see cref="DisconnectClient"/> has to be called for it.
+    /// </summary>
+    /// <param name="dtlsServerClient">The DTLS server client.</param>
+    /// <returns>False if it is disconnected already. Its peer can have a new connection since then.</returns>
+    public bool TryUseClient(DtlsServerClient dtlsServerClient) {
+        lock (_inUseLock) {
+            if (!_dtlsClients.TryGetValue(dtlsServerClient.Peer, out var current) || current != dtlsServerClient) {
+                return false;
+            }
+
+            dtlsServerClient.IsInUse = true;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Disconnect the given client if nothing uses it. Otherwise it would stay forever, and its peer could not connect again.
+    /// </summary>
+    /// <param name="dtlsServerClient">The DTLS server client.</param>
+    /// <returns>Whether this disconnected it.</returns>
+    private bool DisconnectUnusedClient(DtlsServerClient dtlsServerClient) {
+        lock (_inUseLock) {
+            var isRemoved = !dtlsServerClient.IsInUse &&
+                ((ICollection<KeyValuePair<PeerId, DtlsServerClient>>) _dtlsClients).Remove(
+                    new KeyValuePair<PeerId, DtlsServerClient>(dtlsServerClient.Peer, dtlsServerClient)
+                );
+            if (!isRemoved) {
+                return false;
+            }
+        }
+
+        Logger.Info($"Disconnecting {dtlsServerClient.Peer}, it connected but never sent anything");
+        InternalDisconnectClient(dtlsServerClient);
+        return true;
     }
 
     /// <summary>
@@ -331,10 +382,15 @@ internal class DtlsServer {
     /// <param name="cancellationToken">The cancellation token to cancel to loop.</param>
     private void ClientReceiveLoop(DtlsServerClient dtlsServerClient, CancellationToken cancellationToken) {
         var dtlsTransport = dtlsServerClient.DtlsTransport;
+        var stopwatch = Stopwatch.StartNew();
 
         // If the client closes the connection, the transport closes as well and receiving returns immediately. Then we stop,
         // instead of running at full speed until the client times out
         while (!cancellationToken.IsCancellationRequested && !dtlsServerClient.DatagramTransport.IsClosed) {
+            if (stopwatch.ElapsedMilliseconds > UnusedTimeout && DisconnectUnusedClient(dtlsServerClient)) {
+                return;
+            }
+
             var buffer = new byte[dtlsTransport.GetReceiveLimit()];
 
             int numReceived;
@@ -356,5 +412,7 @@ internal class DtlsServer {
                 Logger.Error($"Error occurred while invoking DataReceivedEvent:\n{e}");
             }
         }
+
+        DisconnectUnusedClient(dtlsServerClient);
     }
 }

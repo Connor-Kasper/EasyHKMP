@@ -57,6 +57,11 @@ internal class UiManager : IUiManager {
     private const string LocalhostAddress = "127.0.0.1";
 
     /// <summary>
+    /// The name of the scene of the main menu.
+    /// </summary>
+    private const string MainMenuScene = "Menu_Title";
+
+    /// <summary>
     /// Expression for the GameManager instance.
     /// </summary>
     // ReSharper disable once InconsistentNaming
@@ -143,6 +148,11 @@ internal class UiManager : IUiManager {
     public event Action RequestClientDisconnectEvent;
 
     /// <summary>
+    /// Event that is fired when the player stops connecting before that worked or failed.
+    /// </summary>
+    public event Action RequestClientCancelConnectEvent;
+
+    /// <summary>
     /// The mod settings for HKMP.
     /// </summary>
     private readonly ModSettings _modSettings;
@@ -166,6 +176,32 @@ internal class UiManager : IUiManager {
     /// The host that the player asked to join through Steam while we were not in the main menu yet, or null.
     /// </summary>
     private (ulong SteamId, uint Pin)? _pendingSteamHost;
+
+    /// <summary>
+    /// Why the player can't join the friend that they chose through Steam, if that is not shown yet, or null.
+    /// </summary>
+    private string _pendingSteamError;
+
+    /// <summary>
+    /// A text for the chat that the player could not see yet, or null.
+    /// </summary>
+    private string _waitingChatText;
+
+    /// <summary>
+    /// Whether <see cref="WaitForMenuRoutine"/> is running.
+    /// </summary>
+    private bool _isWaitingForMenu;
+
+    /// <summary>
+    /// Whether the multiplayer menu is about to be shown.
+    /// </summary>
+    private bool _isOpeningMultiplayerMenu;
+
+    /// <summary>
+    /// The time in seconds that the main menu has to be shown before we open the multiplayer menu by ourselves. While the game
+    /// switches between menus, it looks for a moment as if the previous one is still open.
+    /// </summary>
+    private const float MenuReadyTime = 0.25f;
 
     /// <summary>
     /// The menu screen for the connection UI.
@@ -309,6 +345,11 @@ internal class UiManager : IUiManager {
             
             eventSystem.enabled = !isNonGamePlayScene;
             inGameGroup.SetActive(!isNonGamePlayScene);
+
+            if (newScene.name == MainMenuScene) {
+                // It was about the game that ended
+                _waitingChatText = null;
+            }
         };
 
         ModHooks.LanguageGetHook += (key, sheet, orig) => {
@@ -331,19 +372,26 @@ internal class UiManager : IUiManager {
             orig(self);
 
             TryAddMultiplayerScreen();
-            TryJoinPendingSteamHost();
         };
 
         SteamLobby.JoinHostRequested += (steamId, pin) => {
             _pendingSteamHost = (steamId, pin);
-            TryJoinPendingSteamHost();
+            _pendingSteamError = null;
+            HandlePendingSteamJoin();
         };
-        SteamLobby.JoinFailed += message => _connectInterface.ShowError(message);
+        SteamLobby.JoinFailed += message => {
+            _pendingSteamHost = null;
+            _pendingSteamError = message;
+            HandlePendingSteamJoin();
+        };
         SteamLobby.Initialize();
+        MonoBehaviourUtil.Instance.OnUpdateEvent += ShowWaitingChatTexts;
         
         TryAddMultiplayerScreen();
 
         _connectInterface.StartHostButtonPressed += (username, port, hostMode, routerPort) => {
+            SteamLobby.CancelJoin();
+
             OpenSaveSlotSelection(saveSelected => {
                 if (!saveSelected) {
                     routerPort?.Close();
@@ -358,6 +406,7 @@ internal class UiManager : IUiManager {
         _connectInterface.ConnectButtonPressed += (address, port, username) => {
             RequestClientConnectEvent?.Invoke(address, port, username, false);
         };
+        _connectInterface.JoinCancelled += () => RequestClientCancelConnectEvent?.Invoke();
 
         On.UIManager.ReturnToMainMenu += (orig, self) => {
             RequestClientDisconnectEvent?.Invoke();
@@ -591,6 +640,11 @@ internal class UiManager : IUiManager {
             return;
         }
 
+        // Otherwise the game would suddenly start while the player does something else
+        _connectInterface.CancelJoin();
+        _pendingSteamHost = null;
+        _pendingSteamError = null;
+
         UM.StartCoroutine(UM.HideCurrentMenu());
         UM.UIGoToMainMenu();
 
@@ -623,6 +677,7 @@ internal class UiManager : IUiManager {
     /// Coroutine to go to the multiplayer menu of the main menu. 
     /// </summary>
     private IEnumerator GoToMultiplayerMenu() {
+        _isOpeningMultiplayerMenu = true;
         IH.StopUIInput();
 
         if (UM.menuState == MainMenuState.MAIN_MENU) {
@@ -642,48 +697,123 @@ internal class UiManager : IUiManager {
 
         _connectInterface.ShowHomePage();
         _connectGroup.SetActive(true);
+        _isOpeningMultiplayerMenu = false;
     }
 
     /// <summary>
-    /// Join the host that the player chose through Steam if we are in the main menu. Otherwise, this is tried again when
-    /// the main menu opens.
+    /// Join the host that the player chose through Steam, or show why that is not possible. In a game, this uses the chat.
+    /// Otherwise, it happens in the multiplayer menu as soon as that can be opened.
     /// </summary>
-    private void TryJoinPendingSteamHost() {
-        if (_pendingSteamHost == null) {
-            return;
-        }
-
+    private void HandlePendingSteamJoin() {
         if (_netClient.IsConnected) {
-            InternalChatBox.AddMessage("Leave this game first, then accept the invite again.");
+            _waitingChatText = _pendingSteamError ?? ConnectTexts.LeaveFirst;
             _pendingSteamHost = null;
+            _pendingSteamError = null;
             return;
         }
 
-        if (!UM || !SceneUtil.IsNonGameplayScene(SceneUtil.GetCurrentSceneName())) {
-            InternalChatBox.AddMessage("Quit to the main menu to join your friend.");
-            return;
-        }
-
-        if (!_connectMenu || UM.menuState is not (
-                MainMenuState.MAIN_MENU or MainMenuState.SAVE_PROFILES or MainMenuState.DYNAMIC_MENU)) {
-            return;
-        }
-
-        var (steamId, pin) = _pendingSteamHost.Value;
-        _pendingSteamHost = null;
-
-        UM.StartCoroutine(JoinRoutine());
-        return;
-
-        IEnumerator JoinRoutine() {
-            // The player may have been choosing a save slot for hosting
-            EndSaveSlotSelection(false);
-
-            if (UM.menuState != MainMenuState.DYNAMIC_MENU || UM.currentDynamicMenu != _connectMenu) {
-                yield return GoToMultiplayerMenu();
+        if (UM && !SceneUtil.IsNonGameplayScene(SceneUtil.GetCurrentSceneName())) {
+            if (_pendingSteamError != null) {
+                _waitingChatText = _pendingSteamError;
+                _pendingSteamError = null;
+                return;
             }
 
-            _connectInterface.JoinSteamHost(steamId, pin);
+            _waitingChatText = "Quit to the main menu to join your friend.";
+        }
+
+        if (!_isWaitingForMenu) {
+            _isWaitingForMenu = true;
+            MonoBehaviourUtil.Instance.StartCoroutine(WaitForMenuRoutine());
+        }
+    }
+
+    /// <summary>
+    /// Wait until the multiplayer menu is open or can be opened, for what the player chose through Steam.
+    /// </summary>
+    private IEnumerator WaitForMenuRoutine() {
+        var readyTime = 0f;
+
+        while (_pendingSteamHost != null || _pendingSteamError != null) {
+            if (_netClient.IsConnected) {
+                // The player joined or hosted another game in the meantime
+                HandlePendingSteamJoin();
+                break;
+            }
+
+            var isOpen = IsMultiplayerMenuOpen();
+            readyTime = CanOpenMultiplayerMenu() ? readyTime + Time.unscaledDeltaTime : 0f;
+
+            if (_connectInterface.CanJoin && (isOpen || readyTime >= MenuReadyTime)) {
+                var host = _pendingSteamHost;
+                var error = _pendingSteamError;
+                _pendingSteamHost = null;
+                _pendingSteamError = null;
+                readyTime = 0f;
+
+                if (!isOpen) {
+                    // The player may have been choosing a save slot for hosting
+                    EndSaveSlotSelection(false);
+
+                    yield return GoToMultiplayerMenu();
+                }
+
+                if (host != null) {
+                    _connectInterface.JoinSteamHost(host.Value.SteamId, host.Value.Pin);
+                } else {
+                    _connectInterface.ShowError(error);
+                }
+            }
+
+            yield return null;
+        }
+
+        _isWaitingForMenu = false;
+    }
+
+    /// <summary>
+    /// Whether the multiplayer menu is completely shown.
+    /// </summary>
+    private bool IsMultiplayerMenuOpen() =>
+        UM && _connectMenu && !_isOpeningMultiplayerMenu && _connectGroup.IsActive() &&
+        UM.menuState == MainMenuState.DYNAMIC_MENU && UM.currentDynamicMenu == _connectMenu;
+
+    /// <summary>
+    /// Whether the main menu or the save slots are shown, from where the multiplayer menu can be opened.
+    /// </summary>
+    private bool CanOpenMultiplayerMenu() =>
+        UM && _connectMenu && !_isOpeningMultiplayerMenu && IH && IH.acceptingInput &&
+        SceneUtil.GetCurrentSceneName() == MainMenuScene &&
+        UM.uiState is not (UIState.LOADING or UIState.CUTSCENE or UIState.PLAYING or UIState.PAUSED) &&
+        UM.menuState is MainMenuState.MAIN_MENU or MainMenuState.SAVE_PROFILES;
+
+    /// <summary>
+    /// Show the texts that the player should not miss, as soon as the chat can be seen. A message disappears after some seconds,
+    /// also while the game loads, in the pause menu, and while the player is in another window to invite somebody.
+    /// </summary>
+    private void ShowWaitingChatTexts() {
+        if (!InGameGroup.IsActive() || !Application.isFocused) {
+            return;
+        }
+
+        var hostMessage = SteamLobby.TakeHostMessage();
+        if (hostMessage != null) {
+            AddChatLines(hostMessage);
+        }
+
+        if (_waitingChatText != null) {
+            var waitingText = _waitingChatText;
+            _waitingChatText = null;
+            AddChatLines(waitingText);
+        }
+    }
+
+    /// <summary>
+    /// Show a text in the chat, which has one message for each line.
+    /// </summary>
+    private static void AddChatLines(string text) {
+        foreach (var line in text.Split('\n')) {
+            InternalChatBox.AddMessage(line);
         }
     }
 

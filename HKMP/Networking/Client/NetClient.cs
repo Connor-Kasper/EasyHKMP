@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net.Sockets;
 using System.Threading;
+using System.Threading.Tasks;
 using Hkmp.Api.Client;
 using Hkmp.Api.Client.Networking;
 using Hkmp.Logging;
@@ -13,7 +14,6 @@ using Hkmp.Networking.Packet;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Networking.Packet.Update;
 using Hkmp.Util;
-using Org.BouncyCastle.Tls;
 
 namespace Hkmp.Networking.Client;
 
@@ -22,6 +22,17 @@ namespace Hkmp.Networking.Client;
 /// manages client side networking, e.g. sending to and receiving from the server.
 /// </summary>
 internal class NetClient : INetClient {
+    /// <summary>
+    /// The time in milliseconds to wait for the answer of the server after cancelling, to leave it properly.
+    /// </summary>
+    private const int CancelWaitTime = 1000;
+
+    /// <summary>
+    /// The time in milliseconds between being let in by the server and leaving it, if the player cancelled in the meantime.
+    /// The server only listens to that once it knows that its answer arrived.
+    /// </summary>
+    private const int LeaveWaitTime = 500;
+
     /// <summary>
     /// The packet manager instance.
     /// </summary>
@@ -85,6 +96,16 @@ internal class NetClient : INetClient {
     private byte[] _leftoverData;
 
     /// <summary>
+    /// The current attempt to connect, or null if we are connected or not connecting.
+    /// </summary>
+    private volatile ConnectAttempt _attempt;
+
+    /// <summary>
+    /// Starts the next attempt to connect once the current one ended, or null if there is no next one.
+    /// </summary>
+    private Action _startNextAttempt;
+
+    /// <summary>
     /// Construct the net client with the given packet manager.
     /// </summary>
     /// <param name="packetManager">The packet manager instance.</param>
@@ -118,16 +139,14 @@ internal class NetClient : INetClient {
         string authKey,
         List<AddonData> addonData
     ) {
-        ConnectionStatus = ClientConnectionStatus.Connecting;
-        _leftoverData = null;
-
         // Pick the transport: "steam:<SteamID64>" connects over Steam P2P (port is ignored), anything else over UDP
         ClientDatagramTransport transport;
         if (PeerId.TryParseSteamAddress(address, out var hostSteamId, out var joinPin)) {
             if (!SteamP2P.TryCreateClientTransport(hostSteamId, out transport, out var steamError)) {
                 Logger.Error($"Cannot connect over Steam P2P: {steamError}");
 
-                HandleConnectFailed(new ConnectionFailedMessageResult {
+                _attempt = new ConnectAttempt(null);
+                HandleConnectFailed(_attempt, new ConnectionFailedMessageResult {
                     Reason = ConnectionFailedReason.Other,
                     Message = steamError
                 });
@@ -138,50 +157,131 @@ internal class NetClient : INetClient {
             transport = new UdpClientDatagramTransport(address, port);
         }
 
+        StartAttempt(transport, username, authKey, addonData, joinPin);
+    }
+
+    /// <summary>
+    /// Start to connect over the given transport. If we are connecting already, that is cancelled and ends first, because all
+    /// attempts use the same objects.
+    /// </summary>
+    /// <param name="transport">The transport.</param>
+    /// <param name="username">The username of the client.</param>
+    /// <param name="authKey">The auth key of the client.</param>
+    /// <param name="addonData">A list of addon data that the client has.</param>
+    /// <param name="joinPin">The PIN of the game, or 0 if it is not known.</param>
+    private void StartAttempt(
+        ClientDatagramTransport transport,
+        string username,
+        string authKey,
+        List<AddonData> addonData,
+        uint joinPin
+    ) {
+        if (_attempt != null) {
+            CancelConnect();
+            _startNextAttempt = () => StartAttempt(transport, username, authKey, addonData, joinPin);
+            return;
+        }
+
+        ConnectionStatus = ClientConnectionStatus.Connecting;
+        _leftoverData = null;
+
+        var attempt = new ConnectAttempt(transport);
+        _attempt = attempt;
+
         // Start a new thread for establishing the connection, otherwise Unity will hang
         new Thread(() => {
             try {
                 _dtlsClient.Connect(transport);
-            } catch (TlsTimeoutException) {
-                Logger.Info("DTLS connection timed out");
 
-                HandleConnectFailed(new ConnectionFailedResult {
-                    Reason = ConnectionFailedReason.TimedOut
+                UpdateManager.Reset();
+                UpdateManager.DtlsTransport = _dtlsClient.DtlsTransport;
+                // During the connection process we register the connection failed callback if we time out
+                UpdateManager.TimeoutEvent += OnConnectTimedOut;
+
+                UpdateManager.StartUpdates();
+
+                Logger.Debug("Starting connection with connection manager");
+                _chunkSender.Start();
+                _connectionManager.StartConnection(username, authKey, addonData, joinPin);
+            } catch (ConnectionFailedException e) {
+                Logger.Info(e.Message);
+
+                HandleConnectFailed(attempt, new ConnectionFailedResult {
+                    Reason = e.Reason
                 });
-                return;
             } catch (SocketException e) {
                 Logger.Error($"Failed to connect due to SocketException:\n{e}");
 
-                HandleConnectFailed(new ConnectionFailedResult {
+                HandleConnectFailed(attempt, new ConnectionFailedResult {
                     Reason = ConnectionFailedReason.SocketException
                 });
-                return;
             } catch (IOException e) {
                 Logger.Error($"Failed to connect due to IOException:\n{e}");
 
-                HandleConnectFailed(new ConnectionFailedResult {
+                HandleConnectFailed(attempt, new ConnectionFailedResult {
                     Reason = ConnectionFailedReason.IOException
                 });
-                return;
+            } catch (Exception e) {
+                // Without this, the menu would wait forever
+                Logger.Error($"Failed to connect due to unexpected exception:\n{e}");
+
+                HandleConnectFailed(attempt, new ConnectionFailedResult {
+                    Reason = ConnectionFailedReason.IOException
+                });
             }
-
-            UpdateManager.Reset();
-            UpdateManager.DtlsTransport = _dtlsClient.DtlsTransport;
-            // During the connection process we register the connection failed callback if we time out
-            UpdateManager.TimeoutEvent += OnConnectTimedOut;
-
-            UpdateManager.StartUpdates();
-
-            Logger.Debug("Starting connection with connection manager");
-            _chunkSender.Start();
-            _connectionManager.StartConnection(username, authKey, addonData, joinPin);
         }).Start();
+    }
+
+    /// <summary>
+    /// Stop connecting, if we are not connected yet. The <see cref="ConnectFailedEvent"/> is called once it stopped.
+    /// </summary>
+    public void CancelConnect() {
+        _startNextAttempt = null;
+
+        var attempt = _attempt;
+        if (attempt == null || attempt.IsCancelled) {
+            return;
+        }
+
+        Logger.Info("Connecting was cancelled");
+
+        if (attempt.Cancel()) {
+            return;
+        }
+
+        // The server was reached and is about to answer. If it lets us in, we say goodbye, otherwise it would have to notice
+        // by itself that we are gone.
+        Task.Delay(CancelWaitTime).ContinueWith(_ => {
+            if (!attempt.IsLeaving) {
+                HandleConnectCancelled(attempt);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Leave the server again, because the player cancelled before it let us in.
+    /// </summary>
+    /// <param name="attempt">The attempt that was cancelled.</param>
+    private void LeaveAfterCancel(ConnectAttempt attempt) {
+        Logger.Info("Leaving the server again, because connecting was cancelled");
+
+        attempt.IsLeaving = true;
+        ConnectionStatus = ClientConnectionStatus.Connecting;
+
+        Task.Delay(LeaveWaitTime).ContinueWith(_ => {
+            if (_attempt == attempt) {
+                UpdateManager.SetPlayerDisconnect();
+                HandleConnectCancelled(attempt);
+            }
+        });
     }
 
     /// <summary>
     /// Disconnect from the current server.
     /// </summary>
     public void Disconnect() {
+        _attempt = null;
+
         UpdateManager.StopUpdates();
         UpdateManager.TimeoutEvent -= OnConnectTimedOut;
         UpdateManager.TimeoutEvent -= OnUpdateTimedOut;
@@ -248,17 +348,40 @@ internal class NetClient : INetClient {
     }
     
     private void OnServerInfoReceived(ServerInfo serverInfo) {
+        var attempt = _attempt;
+        if (attempt == null) {
+            return;
+        }
+
         if (serverInfo.ConnectionResult == ServerConnectionResult.Accepted) {
             Logger.Debug("Connection to server accepted");
+
+            if (attempt.IsCancelled) {
+                LeaveAfterCancel(attempt);
+                return;
+            }
             
             // De-register the "connect failed" and register the actual timeout handler if we time out
             UpdateManager.TimeoutEvent -= OnConnectTimedOut;
             UpdateManager.TimeoutEvent += OnUpdateTimedOut;
 
-            // Invoke callback if it exists on the main thread of Unity
-            ThreadUtil.RunActionOnMainThread(() => { ConnectEvent?.Invoke(serverInfo); });
-
             ConnectionStatus = ClientConnectionStatus.Connected;
+
+            // Invoke callback if it exists on the main thread of Unity
+            ThreadUtil.RunActionOnMainThread(() => {
+                if (_attempt != attempt) {
+                    return;
+                }
+
+                // The player can still cancel until now, because that happens on the main thread too
+                if (attempt.IsCancelled) {
+                    LeaveAfterCancel(attempt);
+                    return;
+                }
+
+                _attempt = null;
+                ConnectEvent?.Invoke(serverInfo);
+            });
             return;
         }
 
@@ -283,15 +406,22 @@ internal class NetClient : INetClient {
         }
         
         // Fully clean up the connection, so the player can try again right away (for example with another code)
-        HandleConnectFailed(result);
+        HandleConnectFailed(attempt, result);
     }
 
     /// <summary>
-    /// Callback method for when the client connection fails.
+    /// Callback method for when the server does not answer anymore while connecting.
     /// </summary>
-    private void OnConnectTimedOut() => HandleConnectFailed(new ConnectionFailedResult {
-        Reason = ConnectionFailedReason.TimedOut
-    });
+    private void OnConnectTimedOut() {
+        var attempt = _attempt;
+        if (attempt == null) {
+            return;
+        }
+
+        HandleConnectFailed(attempt, new ConnectionFailedResult {
+            Reason = attempt.Transport.GetTimeoutReason()
+        });
+    }
 
     /// <summary>
     /// Callback method for when the client times out while connected.
@@ -303,14 +433,42 @@ internal class NetClient : INetClient {
     /// <summary>
     /// Handles a failed connection with the given result.
     /// </summary>
-    private void HandleConnectFailed(ConnectionFailedResult result) {
+    /// <param name="attempt">The attempt that failed.</param>
+    /// <param name="result">The result of it.</param>
+    private void HandleConnectFailed(ConnectAttempt attempt, ConnectionFailedResult result) {
         // This can be called from networking threads, while the handlers change the UI
         ThreadUtil.RunActionOnMainThread(() => {
+            if (_attempt != attempt) {
+                // It is over already
+                return;
+            }
+
+            if (attempt.IsCancelled) {
+                result = new ConnectionFailedResult {
+                    Reason = ConnectionFailedReason.Cancelled
+                };
+            }
+
             Disconnect();
+
+            var startNextAttempt = _startNextAttempt;
+            if (startNextAttempt != null) {
+                _startNextAttempt = null;
+                startNextAttempt();
+                return;
+            }
 
             ConnectFailedEvent?.Invoke(result);
         });
     }
+
+    /// <summary>
+    /// Handles an attempt that ended because the player cancelled it.
+    /// </summary>
+    /// <param name="attempt">The attempt.</param>
+    private void HandleConnectCancelled(ConnectAttempt attempt) => HandleConnectFailed(attempt, new ConnectionFailedResult {
+        Reason = ConnectionFailedReason.Cancelled
+    });
 
     /// <inheritdoc />
     public IClientAddonNetworkSender<TPacketId> GetNetworkSender<TPacketId>(

@@ -343,7 +343,7 @@ internal abstract class BasePacket<TPacketId> where TPacketId : Enum {
     /// <param name="packet">The raw packet instance to read from.</param>
     /// <param name="addonDataDict">The dictionary for all addon data to write the read data into.</param>
     /// <exception cref="Exception">Thrown if any part of reading the data throws.</exception>
-    protected void ReadAddonDataDict(
+    protected virtual void ReadAddonDataDict(
         Packet packet,
         Dictionary<byte, AddonPacketData> addonDataDict
     ) {

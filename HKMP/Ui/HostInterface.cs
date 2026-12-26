@@ -148,10 +148,15 @@ internal class HostInterface {
         _inviteButton = CreateButton(
             _codeGroup, new Vector2(Right - ButtonWidth / 2f, ButtonY), ButtonWidth, InviteText
         );
-        _inviteButton.SetOnPress(() => _inviteButton.SetText(
-            !SteamLobby.OpenInviteDialog() ? "Not ready, try again" :
-            SteamP2P.IsOverlayEnabled() ? InviteText : "Turn on Steam overlay"
-        ));
+        _inviteButton.SetOnPress(() => {
+            if (!SteamLobby.OpenInviteDialog()) {
+                SteamLobby.RetryHostLobby();
+                _inviteButton.SetText("Not ready, try again");
+                return;
+            }
+
+            _inviteButton.SetText(SteamP2P.IsOverlayEnabled() ? InviteText : "Turn on Steam overlay");
+        });
 
         _playersLine = PanelStyle.CreateLine(_group, new Vector2(CenterX, 0f), InnerWidth);
         _playersText = CreateText(_group, new Vector2(CenterX, 0f), InnerWidth, "", NameFontSize);

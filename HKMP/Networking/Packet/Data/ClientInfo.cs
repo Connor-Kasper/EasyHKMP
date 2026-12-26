@@ -64,6 +64,9 @@ internal class ClientInfo : IPacketData {
             packet.Write(AddonData[i].Version);
         }
 
+        // Hosts on easy18 and older do not read what follows if their version is another one. They take this byte as "no
+        // data of addons" and answer that the versions are different. Without it, they could not read the packet at all
+        packet.Write((byte) 0);
         packet.Write(GameVersion ?? "");
     }
 
@@ -71,7 +74,8 @@ internal class ClientInfo : IPacketData {
     public void ReadData(IPacket packet) {
         ModVersion = packet.ReadString(32);
         JoinPin = packet.ReadUInt();
-        Username = packet.ReadString(ServerManager.UsernameMaxLength);
+        // The limit here is in bytes, and a character can have up to 4. The server checks the number of characters later
+        Username = packet.ReadString(ServerManager.UsernameMaxLength * 4);
         AuthKey = packet.ReadString();
 
         var addonDataLength = packet.ReadByte();
@@ -90,7 +94,13 @@ internal class ClientInfo : IPacketData {
         }
 
         // Another version of the mod might not send this, and has to get the answer that its version is wrong
-        GameVersion = ModVersion == Version.String ? packet.ReadString(32) : "";
+        if (ModVersion != Version.String) {
+            GameVersion = "";
+            return;
+        }
+
+        packet.ReadByte();
+        GameVersion = packet.ReadString(32);
     }
 }
 

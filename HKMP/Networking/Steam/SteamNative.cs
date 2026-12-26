@@ -92,6 +92,29 @@ internal static class SteamNative {
     }
 
     /// <summary>
+    /// Get the state of the P2P session with the given user.
+    /// </summary>
+    /// <param name="steamId">The Steam ID of the user.</param>
+    /// <param name="isActive">Whether we are connected with their computer.</param>
+    /// <param name="isConnecting">Whether Steam is trying to connect.</param>
+    /// <param name="error">The last <see cref="EP2PSessionError"/>.</param>
+    /// <returns>False if there is no session.</returns>
+    public static bool TryGetSession(ulong steamId, out bool isActive, out bool isConnecting, out int error) {
+        var hasSession = SteamNetworking.GetP2PSessionState(new CSteamID(steamId), out var state);
+
+        isActive = hasSession && state.m_bConnectionActive != 0;
+        isConnecting = hasSession && state.m_bConnecting != 0;
+        error = hasSession ? state.m_eP2PSessionError : (int) EP2PSessionError.k_EP2PSessionErrorNone;
+        return hasSession;
+    }
+
+    /// <summary>
+    /// Whether Steam has a connection to its servers. It does not in offline mode, for example.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static bool IsOnline() => SteamUser.BLoggedOn();
+
+    /// <summary>
     /// Describe the state of the P2P session with the given user, for diagnostics.
     /// </summary>
     public static string DescribeSession(ulong steamId) {

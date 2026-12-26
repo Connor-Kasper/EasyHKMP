@@ -49,7 +49,7 @@ internal abstract class UdpDatagramTransport : DatagramTransport {
     /// <param name="len">The number of bytes that can be stored in the buffer.</param>
     /// <param name="waitMillis">The number of milliseconds to wait for data to fill.</param>
     /// <returns>The number of bytes that were received, or -1 if no bytes were received in the given time.</returns>
-    public int Receive(byte[] buf, int off, int len, int waitMillis) {
+    public virtual int Receive(byte[] buf, int off, int len, int waitMillis) {
         if (_cancellationTokenSource.IsCancellationRequested) {
             return -1;
         }

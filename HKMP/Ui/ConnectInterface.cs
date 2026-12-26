@@ -99,9 +99,6 @@ internal class ConnectInterface {
     /// </summary>
     private const int UnusedPort = 1;
 
-    private const string SteamUnavailableText =
-        "Steam is not available.\nStart the game through Steam, or use an IP address.";
-
     private readonly ModSettings _modSettings;
 
     /// <summary>
@@ -152,6 +149,11 @@ internal class ConnectInterface {
     private Coroutine _feedbackHideCoroutine;
 
     /// <summary>
+    /// Whether the feedback text is about joining a game, which stays until the player does something else.
+    /// </summary>
+    private bool _isJoinText;
+
+    /// <summary>
     /// What to choose first on each page when the player uses a controller or the keyboard.
     /// </summary>
     private readonly Dictionary<ComponentGroup, IFocusable> _firstItems = new();
@@ -162,9 +164,24 @@ internal class ConnectInterface {
     private readonly Dictionary<ComponentGroup, IFocusable> _pageButtons = new();
 
     /// <summary>
-    /// Whether we are trying to connect, or just failed to, in which case joining and hosting is not possible.
+    /// Whether we wait for the router or an update, in which case joining and hosting is not possible.
     /// </summary>
     private bool _busy;
+
+    /// <summary>
+    /// The game that we are joining, or null. It is another object each time.
+    /// </summary>
+    private object _currentJoin;
+
+    /// <summary>
+    /// How the player joins that game.
+    /// </summary>
+    private JoinKind _joinKind;
+
+    /// <summary>
+    /// The time from which joining and hosting is possible again after a failed attempt.
+    /// </summary>
+    private float _retryTime;
 
     /// <summary>
     /// The request to the router that we wait for, or null. It is another object each time.
@@ -172,14 +189,26 @@ internal class ConnectInterface {
     private object _routerRequest;
 
     /// <summary>
-    /// The advice for when the host of the current connection attempt does not answer.
-    /// </summary>
-    private string _noAnswerText;
-
-    /// <summary>
     /// Event that is executed when the player joins a game, with the address, port and username.
     /// </summary>
     public event Action<string, int, string> ConnectButtonPressed;
+
+    /// <summary>
+    /// Event that is executed when the player stops joining a game before it worked or failed.
+    /// </summary>
+    public event Action JoinCancelled;
+
+    /// <summary>
+    /// Whether nothing prevents the player from joining a game right now.
+    /// </summary>
+    public bool CanJoin => _currentJoin == null && !IsWaitingForRetry && (!_busy || _routerRequest != null);
+
+    /// <summary>
+    /// Whether we are connecting, or looking for the game of a friend for that.
+    /// </summary>
+    private bool IsJoining => _currentJoin != null || SteamLobby.IsJoining;
+
+    private bool IsWaitingForRetry => Time.realtimeSinceStartup < _retryTime;
 
     /// <summary>
     /// Event that is executed when the player hosts a game, with the username, port, host mode and the port that the router
@@ -254,6 +283,7 @@ internal class ConnectInterface {
     /// </summary>
     public void OnSuccessfulConnect() {
         _busy = false;
+        _currentJoin = null;
         SetFeedbackText(Color.green, "Connected!");
         UserCount.CountDay();
     }
@@ -263,27 +293,37 @@ internal class ConnectInterface {
     /// </summary>
     /// <param name="result">The result of the failed connection.</param>
     public void OnFailedConnect(ConnectionFailedResult result) {
-        SetFeedbackText(ErrorColor, result.Reason switch {
-            ConnectionFailedReason.InvalidAddons =>
-                "You and the host have different HKMP add-ons.\nInstall the same ones. The chat lists what differs.",
-            ConnectionFailedReason.TimedOut => _noAnswerText,
-            ConnectionFailedReason.Other when result is ConnectionFailedMessageResult messageResult =>
-                messageResult.Message,
-            _ => "Could not connect. Check your internet connection and the address."
-        });
+        if (result.Reason == ConnectionFailedReason.Cancelled) {
+            return;
+        }
 
-        MonoBehaviourUtil.Instance.StartCoroutine(AllowRetryRoutine());
+        var kind = _currentJoin == null ? JoinKind.OwnGame : _joinKind;
+        _currentJoin = null;
+        _retryTime = Time.realtimeSinceStartup + RetryTime;
+
+        // This stays until the player does something else, because joining can take a while and they may look away
+        SetJoinText(ErrorColor, ConnectTexts.GetFailed(
+            result.Reason, kind, SteamP2P.IsOnline(), (result as ConnectionFailedMessageResult)?.Message
+        ));
     }
 
     /// <summary>
     /// Show a message about joining a friend.
     /// </summary>
-    public void ShowError(string message) => SetFeedbackText(ErrorColor, message);
+    public void ShowError(string message) => SetJoinText(ErrorColor, message);
 
-    private IEnumerator AllowRetryRoutine() {
-        yield return new WaitForSecondsRealtime(RetryTime);
+    /// <summary>
+    /// Stop joining a game, because the player leaves the menu.
+    /// </summary>
+    public void CancelJoin() {
+        SteamLobby.CancelJoin();
 
-        _busy = false;
+        if (_currentJoin != null) {
+            _currentJoin = null;
+            JoinCancelled?.Invoke();
+        }
+
+        HideOldJoinText();
     }
 
     #endregion
@@ -291,9 +331,12 @@ internal class ConnectInterface {
     #region Pages
 
     /// <summary>
-    /// Go back to the first page.
+    /// Go back to the first page, for when the menu opens.
     /// </summary>
-    public void ShowHomePage() => ShowPage(_homePage);
+    public void ShowHomePage() {
+        HideOldJoinText();
+        ShowPage(_homePage);
+    }
 
     /// <summary>
     /// Go back to the first page, for the back button of the menu below the panel.
@@ -312,7 +355,10 @@ internal class ConnectInterface {
     /// Switch to a page when the player presses a button, which also hides messages about the previous page.
     /// </summary>
     private void OpenPage(ComponentGroup page) {
-        _feedbackGroup.SetActive(false);
+        // Joining continues, so its message stays
+        if (!IsJoining) {
+            _feedbackGroup.SetActive(false);
+        }
 
         ShowPage(page);
     }
@@ -403,7 +449,7 @@ internal class ConnectInterface {
     /// Install the newest version of the mod.
     /// </summary>
     private void OnUpdatePressed() {
-        if (_busy) {
+        if (_busy || _currentJoin != null) {
             return;
         }
 
@@ -734,7 +780,7 @@ internal class ConnectInterface {
 
         if (!SteamP2P.TryInitialize(out var error)) {
             Logger.Warn($"Cannot host over Steam: {error}");
-            SetFeedbackText(ErrorColor, SteamUnavailableText);
+            SetFeedbackText(ErrorColor, ConnectTexts.SteamUnavailable);
             return;
         }
 
@@ -854,10 +900,7 @@ internal class ConnectInterface {
     private void OnJoinCodePressed() {
         var code = _codeInput.GetInput();
         if (JoinCode.TryDecode(code, out var address, out var port, out var directPin)) {
-            Join(
-                PeerId.CreateDirectAddress(address, directPin), port,
-                "No answer from the host. Check that they are still hosting,\nand that they allowed the game in the Windows firewall."
-            );
+            Join(PeerId.CreateDirectAddress(address, directPin), port, JoinKind.Code);
             return;
         }
 
@@ -886,7 +929,7 @@ internal class ConnectInterface {
 
         if (!SteamP2P.TryInitialize(out var error)) {
             Logger.Warn($"Cannot join over Steam: {error}");
-            SetFeedbackText(ErrorColor, SteamUnavailableText);
+            SetFeedbackText(ErrorColor, ConnectTexts.SteamUnavailable);
             return;
         }
 
@@ -895,10 +938,7 @@ internal class ConnectInterface {
             return;
         }
 
-        Join(
-            PeerId.CreateSteamAddress(steamId, pin), UnusedPort,
-            "No answer from the host.\nCheck that they are still hosting and have the same mod version."
-        );
+        Join(PeerId.CreateSteamAddress(steamId, pin), UnusedPort, JoinKind.Steam);
     }
 
     private void OnJoinAddressPressed() {
@@ -915,19 +955,37 @@ internal class ConnectInterface {
         _modSettings.ConnectAddress = address;
         _modSettings.ConnectPort = port;
 
-        Join(address, port, "No answer from that address.\nCheck the IP and port, and that the host's router allows it.");
+        Join(address, port, JoinKind.Address);
     }
 
-    private void Join(string address, int port, string noAnswerText) {
+    private void Join(string address, int port, JoinKind kind) {
         if (!CanStart(out var username)) {
             return;
         }
 
-        _busy = true;
-        _noAnswerText = noAnswerText;
-        SetFeedbackText(Color.white, "Connecting... this can take up to 30 seconds.", false);
+        // The player may have chosen a friend before, whose game would be joined after this one
+        SteamLobby.CancelJoin();
+
+        _currentJoin = new object();
+        _joinKind = kind;
+        MonoBehaviourUtil.Instance.StartCoroutine(ShowConnectingRoutine(_currentJoin, kind));
 
         ConnectButtonPressed?.Invoke(address, port, username);
+    }
+
+    /// <summary>
+    /// Show for how long we have been connecting, until that worked, failed or was cancelled.
+    /// </summary>
+    private IEnumerator ShowConnectingRoutine(object join, JoinKind kind) {
+        var startTime = Time.realtimeSinceStartup;
+
+        while (_currentJoin == join) {
+            var time = Time.realtimeSinceStartup - startTime;
+            var seconds = (int) time;
+            SetJoinText(Color.white, ConnectTexts.GetConnecting(kind, seconds));
+
+            yield return new WaitForSecondsRealtime(seconds + 1 - time);
+        }
     }
 
     private IEnumerator RefreshFriendsRoutine() {
@@ -947,9 +1005,11 @@ internal class ConnectInterface {
     /// Show a button for each friend that we can join.
     /// </summary>
     private void ShowFriends(List<(ulong LobbyId, string Name)> friends) {
-        _friendsText.SetText(friends.Count > 0
-            ? "Choose a friend to join"
-            : "No friends are hosting right now. This list updates by itself."
+        _friendsText.SetText(
+            friends.Count > 0 ? "Choose a friend to join" :
+            !SteamP2P.TryInitialize(out _) ? ConnectTexts.SteamUnavailable :
+            !SteamP2P.IsOnline() ? ConnectTexts.SteamOffline :
+            ConnectTexts.NoFriends
         );
 
         for (var i = 0; i < MaxFriends; i++) {
@@ -966,15 +1026,19 @@ internal class ConnectInterface {
                     return;
                 }
 
-                SetFeedbackText(Color.white, "Finding your friend's game...");
+                SetJoinText(Color.white, ConnectTexts.FindingGame);
                 SteamLobby.JoinLobby(lobbyId);
             });
             button.SetActive(true);
         }
 
-        // The page ends right below the last friend
+        // The page ends right below the last friend, or below the second line of the text if there are none
         var y = _friendButtons[0].GetPosition().y + ButtonComponent.DefaultHeight / 2f -
                 System.Math.Min(friends.Count, MaxFriends) * (ButtonComponent.DefaultHeight + Spacing);
+        if (friends.Count == 0) {
+            y -= TextHeight;
+        }
+
         EndPage(_friendsPage, y);
 
         UpdateLayout();
@@ -990,7 +1054,13 @@ internal class ConnectInterface {
     private bool CanStart(out string username) {
         username = _usernameInput.GetInput()?.Trim() ?? "";
 
-        if (_busy) {
+        if (_feedbackGroup.IsActive() && (_currentJoin != null || IsWaitingForRetry)) {
+            // The text shows that we are connecting or why that failed, which is more useful
+            Logger.Info($"Ignoring a button, {(_currentJoin != null ? "we are connecting" : "connecting just failed")}");
+            return false;
+        }
+
+        if (_busy || _currentJoin != null || IsWaitingForRetry) {
             SetFeedbackText(Color.white, "One moment, then try again.");
             return false;
         }
@@ -1033,6 +1103,7 @@ internal class ConnectInterface {
         _feedbackText.SetText(text);
         _feedbackGroup.SetActive(true);
         UpdateLayout();
+        _isJoinText = false;
 
         if (_feedbackHideCoroutine != null) {
             MonoBehaviourUtil.Instance.StopCoroutine(_feedbackHideCoroutine);
@@ -1049,6 +1120,24 @@ internal class ConnectInterface {
 
         _feedbackGroup.SetActive(false);
         UpdateLayout();
+    }
+
+    /// <summary>
+    /// Show a text about joining a game.
+    /// </summary>
+    private void SetJoinText(Color color, string text) {
+        SetFeedbackText(color, text, false);
+        _isJoinText = true;
+    }
+
+    /// <summary>
+    /// Hide the text about joining a game if we are not joining one anymore.
+    /// </summary>
+    private void HideOldJoinText() {
+        if (_isJoinText && !IsJoining) {
+            _feedbackGroup.SetActive(false);
+            UpdateLayout();
+        }
     }
 
     #endregion

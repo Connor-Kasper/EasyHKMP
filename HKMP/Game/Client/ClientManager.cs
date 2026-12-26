@@ -399,6 +399,7 @@ internal class ClientManager : IClientManager {
             Connect(address, port, username);
         };
         _uiManager.RequestClientDisconnectEvent += Disconnect;
+        _uiManager.RequestClientCancelConnectEvent += _netClient.CancelConnect;
         _uiManager.RequestServerStartHostEvent += (_, _, _) => {
             _saveManager.IsHostingServer = true;
         };

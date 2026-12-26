@@ -69,6 +69,10 @@ internal sealed class SteamServerChannel : IServerChannel {
         Logger.Warn(
             $"Steam P2P session with {steamId} failed: {(EP2PSessionError) failure.m_eP2PSessionError} " +
             $"(packets received from peer: {_seenPeers.ContainsKey(steamId)})");
+
+        if (failure.m_eP2PSessionError == SteamSessionWatcher.NoRightsToApp) {
+            SteamLobby.ShowHostFailure(true);
+        }
     }
 
     /// <inheritdoc />

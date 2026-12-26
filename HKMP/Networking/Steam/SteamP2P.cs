@@ -129,6 +129,18 @@ internal static class SteamP2P {
     }
 
     /// <summary>
+    /// Whether Steam has a connection to its servers. Also true if that is not known.
+    /// </summary>
+    public static bool IsOnline() {
+        try {
+            return !TryInitialize(out _) || SteamNative.IsOnline();
+        } catch (Exception e) {
+            Logger.Warn($"Could not check whether Steam is online: {e.Message}");
+            return true;
+        }
+    }
+
+    /// <summary>
     /// Get the Steam name of the local user, or null if it is not available.
     /// </summary>
     public static string GetLocalName() {

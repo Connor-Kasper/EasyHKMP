@@ -53,6 +53,8 @@ internal class DtlsClient {
     /// <param name="transport">The (not yet opened) datagram transport to connect over.</param>
     /// <exception cref="SocketException">Thrown when the underlying socket fails to connect to the server.</exception>
     /// <exception cref="IOException">Thrown when the DTLS protocol fails to connect to the server.</exception>
+    /// <exception cref="ConnectionFailedException">Thrown when the server does not answer, or when connecting was ended early.
+    /// </exception>
     public void Connect(ClientDatagramTransport transport) {
         if (_tlsClient != null ||
             _clientDatagramTransport != null || 
@@ -85,7 +87,14 @@ internal class DtlsClient {
 
         try {
             DtlsTransport = clientProtocol.Connect(_tlsClient, transport);
+            transport.FinishHandshake();
         } catch (TlsTimeoutException) {
+            // Before disconnecting, because that forgets the state of the connection
+            var reason = transport.GetTimeoutReason();
+
+            Disconnect();
+            throw new ConnectionFailedException(reason);
+        } catch (ConnectionFailedException) {
             Disconnect();
             throw;
         } catch (IOException e) {

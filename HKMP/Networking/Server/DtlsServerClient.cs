@@ -26,6 +26,11 @@ internal class DtlsServerClient {
     public IServerChannel Channel { get; init; }
 
     /// <summary>
+    /// Whether the client sent something that the server listened to. From then on, the server notices when it is gone.
+    /// </summary>
+    public bool IsInUse { get; set; }
+
+    /// <summary>
     /// The cancellation token source for the "receive loop".
     /// </summary>
     public CancellationTokenSource ReceiveLoopTokenSource { get; init; }

@@ -55,6 +55,10 @@ Changes made in December 2026:
   rooms have other objects in the newer one. The host refuses others, with a message that says what to do.
 - The host refuses players with another version of the mod, with a message that says so.
 - Fixed: a refused player was disconnected before receiving the reason, and saw a time-out instead.
+- Fixed: players with another version than the host got no answer at all since easy3, instead of the message about it. Now
+  it also works when only one of the two has easy19.
+- Fixed: players with a longer name in another alphabet, such as 11 Cyrillic or 7 Chinese letters, got no answer from the
+  host and could not host either.
 - Fixed: a player dropping out could keep a processor core of the host busy until they timed out.
 - Fixed: joining again after an earlier attempt could leave a thread running at full speed.
 - These enemies are shared now, which HKMP has no entry for: Failed Champion, Entombed Husks, Mossy Vagabonds, Royal
@@ -396,5 +400,25 @@ Changes made in December 2026:
   that version too, which does not keep its saves as normal files.
 - Changed: without Steam, the menu leaves out what needs it, and the first name in it has a number, because two players with the
   same name cannot play together.
+- Changed: when Steam could not connect to the host, the rest of the time was lost, because Steam only tries again when there is
+  something new to send. Now the game listens to Steam's answer, tries a second time by itself and has 45 seconds for it
+  instead of 30. If Steam refuses, it stops at once.
+- Changed: the menu says why joining failed: Steam could not reach the host, the host's PC was reached but no game answered,
+  Steam is offline, or Steam refused the account. It counts the seconds while connecting, and the message stays until the
+  player does something else.
+- Fixed: joining a friend through the friend list or an invite could end in nothing. If Steam does not answer within 15
+  seconds or can't open the game, the menu says so. An invite that is accepted in the options, another menu or a game
+  without multiplayer now joins as soon as the main menu is back, and one that is accepted while hosting gets a message.
+- Fixed: when Steam could not create the lobby for friends and invites, the host did not notice it. Now the game tries again
+  after 5 and 15 seconds, when the button for inviting is pressed and when Steam is connected again. If it still does not
+  work, the chat tells the host to use the join code. If the code can't work either, because Steam is offline on the host's
+  PC, it says that instead. These messages, and the ones about invites that are accepted during a game, wait until the chat can
+  be seen, so they are not missed while the game loads, in the pause menu or in another window.
+- Changed: the friend list says what to do when it is empty, and when Steam is offline.
+- Fixed: a player whose connection ended right after it was made could not join that host again until they hosted again. The
+  host now removes a connection that nothing was sent over after 10 seconds, or as soon as it is closed.
+- Fixed: when the last data of a player arrived just after they left, the host made a new player out of it, and coming back
+  did not work the first time.
+- Changed: leaving the multiplayer menu stops joining. Before, the game could start later while the player did something else.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.

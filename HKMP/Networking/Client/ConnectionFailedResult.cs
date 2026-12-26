@@ -1,3 +1,4 @@
+// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System.Collections.Generic;
 using Hkmp.Networking.Packet.Data;
 
@@ -53,6 +54,22 @@ internal enum ConnectionFailedReason {
     /// An IO exception occurred while trying to establish the connection.
     /// </summary>
     IOException,
+    /// <summary>
+    /// Steam does not let our account use this game over its network.
+    /// </summary>
+    SteamRefused,
+    /// <summary>
+    /// Steam could not reach the host. It does not say whether the host is offline, does not host or is blocked by a firewall.
+    /// </summary>
+    SteamUnreachable,
+    /// <summary>
+    /// The computer of the host was reached, but the game there did not answer.
+    /// </summary>
+    HostSilent,
+    /// <summary>
+    /// The player did something else in the meantime.
+    /// </summary>
+    Cancelled,
     /// <summary>
     /// The reason is miscellaneous.
     /// </summary>

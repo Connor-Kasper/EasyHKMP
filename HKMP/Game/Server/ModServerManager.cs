@@ -178,7 +178,7 @@ internal class ModServerManager : ServerManager {
         _uiManager.OnHostingStarted(joinCode, hasSteam, _routerPort != null);
 
         if (hasSteam) {
-            SteamLobby.CreateHostLobby(_sessionPin, hostMode != HostMode.CodeOnly);
+            SteamLobby.CreateHostLobby(_sessionPin, hostMode != HostMode.CodeOnly, _routerPort == null);
         }
     }
 

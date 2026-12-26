@@ -229,6 +229,13 @@ internal class NetServer : INetServer {
                 _throttledClients.TryRemove(peer.Address, out _);
             }
 
+            // The last data of a client can still be waiting after it left. A new client for that would take the place of the
+            // next connection of the same player, who then gets no answer
+            if (!_dtlsServer.TryUseClient(dtlsServerClient)) {
+                Logger.Debug($"Ignoring data of a closed connection from {peer}");
+                return;
+            }
+
             Logger.Info(
                 $"Received packet from unknown client with address: {peer}, creating new client");
 
