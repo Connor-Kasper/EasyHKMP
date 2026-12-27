@@ -55,6 +55,8 @@ function Find-Manifest {
     }
 
     foreach ($library in $libraries) {
+        # Steam remembers folders on drives that are gone, and Join-Path fails with those
+        if (-not (Test-Path -LiteralPath $library)) { continue }
         $manifest = Join-Path $library "steamapps\appmanifest_$AppId.acf"
         if (Test-Path -LiteralPath $manifest) { return $manifest }
     }
@@ -75,6 +77,7 @@ function Find-DataFolder([string] $Path) {
 # Returns the game folders of the Microsoft Store version. The Xbox app has a folder with games on each drive.
 function Find-StoreGames {
     foreach ($drive in $StoreDrives) {
+        if (-not (Test-Path -LiteralPath $drive)) { continue }
         $names = @('XboxGames')
         $file = Join-Path $drive '.GamingRoot'
         if (Test-Path -LiteralPath $file) {
@@ -275,13 +278,31 @@ function Install-Everything {
         while (& $isRunning) { Start-Sleep -Seconds 1 }
     }
 
-    $backup = Join-Path $BackupRoot ('Hollow Knight Backup ' + (Get-Date -Format 'yyyy-MM-dd HH.mm.ss'))
-    if (Test-Path -LiteralPath $SavePath) {
-        Write-Step 'Backing up your saves'
-        New-Item -ItemType Directory -Path $backup -Force | Out-Null
-        Copy-Item -LiteralPath $SavePath -Destination (Join-Path $backup 'Saves') -Recurse
-        Write-Host "Saved in: $backup"
+    $hasSaves = Test-Path -LiteralPath $SavePath
+    if ($hasSaves) { Write-Step 'Backing up your saves' }
+    $backupName = 'Hollow Knight Backup ' + (Get-Date -Format 'yyyy-MM-dd HH.mm.ss')
+    # Windows can keep programs from writing to Documents, for example with its protection against ransomware. Then the copy
+    # goes next to it, into the user's own folder
+    $backup = $null
+    foreach ($root in @($BackupRoot, $env:USERPROFILE) | Where-Object { $_ } | Select-Object -Unique) {
+        $folder = Join-Path $root $backupName
+        try {
+            New-Item -ItemType Directory -Path $folder -Force | Out-Null
+            $test = Join-Path $folder 'test.txt'
+            [IO.File]::WriteAllText($test, 'test')
+            Remove-Item -LiteralPath $test
+            if ($hasSaves) { Copy-Item -LiteralPath $SavePath -Destination (Join-Path $folder 'Saves') -Recurse }
+            $backup = $folder
+            break
+        } catch {
+            $backupError = $_.Exception.Message
+            Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
+    if (-not $backup) { throw "Could not copy your saves, so nothing was changed. $backupError" }
+    # Without saves the folder is only made again if something else has to be kept
+    if ($hasSaves) { Write-Host "Saved in: $backup" } else { Remove-Item -LiteralPath $backup }
+
     if ($isStore -and (Test-Path -Path $StoreSavePath)) {
         Write-Step 'Backing up your saves of the Microsoft Store version'
         New-Item -ItemType Directory -Path $backup -Force | Out-Null

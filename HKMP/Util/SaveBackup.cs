@@ -34,17 +34,21 @@ internal static class SaveBackup {
     /// </summary>
     /// <param name="slot">The number of the slot that was just loaded.</param>
     public static void Make(int slot) {
-        // The path can only be asked for on the main thread
-        var saves = Application.persistentDataPath;
-        if (SteamP2P.IsMissing) {
-            // The game from the Microsoft Store does not keep its saves as files, so it has to read them for us
-            Platform.Current.ReadSaveSlot(slot, content => {
-                if (content is { Length: > 0 }) {
-                    CopyInBackground(saves, slot, content);
-                }
-            });
-        } else {
-            CopyInBackground(saves, slot, null);
+        try {
+            // The path can only be asked for on the main thread
+            var saves = Application.persistentDataPath;
+            if (SteamP2P.IsMissing) {
+                // The game from the Microsoft Store does not keep its saves as files, so it has to read them for us
+                Platform.Current.ReadSaveSlot(slot, content => {
+                    if (content is { Length: > 0 }) {
+                        CopyInBackground(saves, slot, content);
+                    }
+                });
+            } else {
+                CopyInBackground(saves, slot, null);
+            }
+        } catch (Exception e) {
+            Logger.Warn($"Could not start a copy of save slot {slot}: {e.Message}");
         }
     }
 

@@ -895,12 +895,22 @@ internal class ClientManager : IClientManager {
     private void OnDisconnect(ServerClientDisconnect disconnect) {
         Logger.Info($"Received ServerClientDisconnect, reason: {disconnect.Reason}");
 
-        if (disconnect.Reason == DisconnectReason.Banned) {
-            UiManager.InternalChatBox.AddMessage("You are banned from the server");
-        } else if (disconnect.Reason == DisconnectReason.Kicked) {
-            UiManager.InternalChatBox.AddMessage("You are kicked from the server");
-        } else if (disconnect.Reason == DisconnectReason.Shutdown) {
-            UiManager.InternalChatBox.AddMessage("You are disconnected from the server (server is shutting down)");
+        var message = disconnect.Reason switch {
+            DisconnectReason.Banned => "You are banned from the server",
+            DisconnectReason.Kicked => "You are kicked from the server",
+            DisconnectReason.Shutdown => "You are disconnected from the server (server is shutting down)",
+            _ => null
+        };
+
+        if (_uiManager.IsSelectingSaveSlot) {
+            // Disconnect without sending the server that we disconnect, because the server knows that already
+            InternalDisconnect();
+            _uiManager.ReturnToMultiplayerMenuFromSaveSelection(message ?? "You are disconnected from the server");
+            return;
+        }
+
+        if (message != null) {
+            UiManager.InternalChatBox.AddMessage(message);
         }
         
         _uiManager.ReturnToMainMenuFromGame();
@@ -1609,10 +1619,17 @@ internal class ClientManager : IClientManager {
         }
 
         Logger.Info("Connection to server timed out, moving to main menu");
+
+        const string message = "You are disconnected from the server (server timed out)";
+        if (_uiManager.IsSelectingSaveSlot) {
+            Disconnect();
+            _uiManager.ReturnToMultiplayerMenuFromSaveSelection(message);
+            return;
+        }
         
         _uiManager.ReturnToMainMenuFromGame();
         
-        UiManager.InternalChatBox.AddMessage("You are disconnected from the server (server timed out)");
+        UiManager.InternalChatBox.AddMessage(message);
 
         Disconnect();
     }

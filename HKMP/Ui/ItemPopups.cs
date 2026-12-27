@@ -199,7 +199,8 @@ internal class ItemPopups {
             _glow.enabled = icon && _glow.sprite;
 
             // The font of the menus does not have the letters of all languages
-            var isInMenuFont = title.All(letter => letter == ' ' || UiFonts.MenuFont.HasCharacter(letter));
+            var isInMenuFont = UiFonts.MenuFont != null &&
+                               title.All(letter => letter == ' ' || UiFonts.MenuFont.HasCharacter(letter));
             _title.font = isInMenuFont ? UiFonts.MenuFont : UiFonts.UIFontRegular;
             _title.text = title;
             _text.text = text;

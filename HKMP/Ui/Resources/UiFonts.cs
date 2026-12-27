@@ -31,7 +31,11 @@ internal static class UiFonts {
     /// Load the fonts by trying to find them in the game through Unity.
     /// </summary>
     public static void LoadFonts() {
+        Font fallbackFont = null;
         foreach (var font in UnityEngine.Resources.FindObjectsOfTypeAll<Font>()) {
+            if (!fallbackFont) {
+                fallbackFont = font;
+            }
             switch (font.name) {
                 case "Perpetua":
                     UIFontRegular = font;
@@ -52,6 +56,7 @@ internal static class UiFonts {
 
         if (UIFontRegular == null) {
             Logger.Error("UI font regular is missing!");
+            UIFontRegular = MenuFont ? MenuFont : fallbackFont;
         }
 
         if (MenuFont == null) {

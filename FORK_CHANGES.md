@@ -427,5 +427,13 @@ Changes made in December 2026:
   lost and sent again, it could arrive after the news about the next room, and the host then put the player in the wrong one.
 - Fixed: what was sent in the moment a player joined could be lost, such as the room they are in or that someone else joined.
 - Fixed: a player whose data arrived at the moment the host stopped could not join the next game of that host.
+- New: an installer for Mac (`installer/install-mac.sh`), for the Steam version of the game.
+- Fixed: joining could stay on "Connecting" or end without a message, for example when the host left while the friend was still
+  choosing a save, when an invite was accepted during another try, or when hosting could not start.
+- Fixed: when Steam created the lobby for friends and invites late, the game threw it away and asked for another one.
+- Changed: when the mod can't start, the main menu says why and what to do. A missing or damaged file that is not needed for
+  playing, such as a skin or a list of banned players, no longer stops it from starting.
+- Fixed: the installer for Windows stopped when Steam listed a folder on a drive that is gone, and when Windows did not let it copy
+  the saves to Documents. They go to the user's own folder then.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.

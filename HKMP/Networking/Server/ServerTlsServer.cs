@@ -87,8 +87,13 @@ internal class ServerTlsServer : AbstractTlsServer {
     public int HandshakeTimeoutMillis { get; set; } = 30000;
 
     public ServerTlsServer(TlsCrypto crypto) : base(crypto) {
-        KeyPairFilePath = Path.Combine(FileUtil.GetCurrentPath(), KeyPairFileName);
-        CertificateFilePath = Path.Combine(FileUtil.GetCurrentPath(), CertificateFileName);
+        try {
+            var currentPath = FileUtil.GetCurrentPath();
+            KeyPairFilePath = Path.Combine(currentPath, KeyPairFileName);
+            CertificateFilePath = Path.Combine(currentPath, CertificateFileName);
+        } catch (Exception e) {
+            Logger.Warn($"Could not get directory for TLS key files, using temporary credentials in memory: {e.Message}");
+        }
 
         lock (CredentialsLock) {
             if (_cachedKeyPair != null && _cachedCertificate != null) {
@@ -97,8 +102,8 @@ internal class ServerTlsServer : AbstractTlsServer {
                 return;
             }
 
-            _keyPair = LoadOrGenerateECDHKeyPair();
-            _certificate = LoadOrGenerateCertificate();
+            _keyPair = LoadOrGenerateECDHKeyPair(out var keyGenerated);
+            _certificate = LoadOrGenerateCertificate(keyGenerated);
 
             if (_keyPair != null && _certificate != null) {
                 _cachedKeyPair = _keyPair;
@@ -113,18 +118,27 @@ internal class ServerTlsServer : AbstractTlsServer {
     }
 
     /// <summary>
-    /// Loads the ECDH key pair from file if it exists, otherwise generates the key pair and stores it to a file.
+    /// Loads the ECDH key pair from file if it exists and is valid, otherwise generates a new key pair and stores it.
     /// </summary>
+    /// <param name="generated">Set to true if a new key pair was generated, so a matching certificate must be created.</param>
     /// <returns>The loaded or generated asymmetric EC key pair.</returns>
-    private AsymmetricCipherKeyPair LoadOrGenerateECDHKeyPair() {
+    private AsymmetricCipherKeyPair LoadOrGenerateECDHKeyPair(out bool generated) {
         Logger.Info($"LoadOrGenerateECDHKeyPair: {KeyPairFilePath}");
-        
-        if (File.Exists(KeyPairFilePath)) {
+        generated = false;
+
+        if (KeyPairFilePath != null && File.Exists(KeyPairFilePath)) {
             Logger.Info("KeyPair file exists, loading...");
-            return LoadECDHKeyPair();
+            var loadedKeyPair = LoadECDHKeyPair();
+            if (loadedKeyPair is { Private: ECPrivateKeyParameters, Public: ECPublicKeyParameters }) {
+                return loadedKeyPair;
+            }
+
+            Logger.Warn("KeyPair file is damaged or invalid, generating a new key pair and certificate");
+        } else {
+            Logger.Info("KeyPair file does not exist, generating and storing...");
         }
 
-        Logger.Info("KeyPair file does not exist, generating and storing...");
+        generated = true;
         var generatedKeyPair = GenerateECDHKeyPair(GetECBuiltInBinaryDomainParameters());
         WriteObjectAsPemToFile(KeyPairFilePath, generatedKeyPair);
 
@@ -183,18 +197,25 @@ internal class ServerTlsServer : AbstractTlsServer {
     }
 
     /// <summary>
-    /// Loads the X509 certificate from file if it exists, otherwise generates the certificate and stores it to a file.
+    /// Loads the X509 certificate from file if it exists and is valid, otherwise generates a new certificate and stores it.
     /// </summary>
+    /// <param name="forceRegenerate">Whether a new certificate must be generated (for example because a new key pair was generated).</param>
     /// <returns>The loaded or generated certificate.</returns>
-    private X509Certificate LoadOrGenerateCertificate() {
+    private X509Certificate LoadOrGenerateCertificate(bool forceRegenerate) {
         Logger.Info($"LoadOrGenerateCertificate: {CertificateFilePath}");
 
-        if (File.Exists(CertificateFilePath)) {
+        if (!forceRegenerate && CertificateFilePath != null && File.Exists(CertificateFilePath)) {
             Logger.Info("Certificate file exists, loading...");
-            return LoadCertificate();
+            var loadedCertificate = LoadCertificate();
+            if (loadedCertificate != null) {
+                return loadedCertificate;
+            }
+
+            Logger.Warn("Certificate file is damaged or invalid, generating a new certificate");
+        } else {
+            Logger.Info("Certificate does not exist or needs regeneration, generating and storing...");
         }
 
-        Logger.Info("Certificate does not exist, generating and storing...");
         var generatedCertificate = GenerateCertificate(
             new X509Name("CN=TestCA"),
             new X509Name("CN=TestEE"),
@@ -276,6 +297,10 @@ internal class ServerTlsServer : AbstractTlsServer {
     /// <param name="filePath">The full path of the file to write the object to.</param>
     /// <param name="obj">The object to write to file.</param>
     private static void WriteObjectAsPemToFile(string filePath, object obj) {
+        if (string.IsNullOrEmpty(filePath)) {
+            return;
+        }
+
         var stringWriter = new StringWriter();
         var pemWriter = new PemWriter(stringWriter);
 

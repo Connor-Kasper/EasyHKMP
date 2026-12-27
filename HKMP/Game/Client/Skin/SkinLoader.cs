@@ -56,14 +56,14 @@ internal static class SkinLoader {
     private const int MaxSkinsPerArchive = 100;
 
     /// <summary>
-    /// The full path of the HKMP mod folder.
+    /// The full path of the HKMP mod folder, or null if it could not be determined.
     /// </summary>
-    public static string ModFolderPath { get; } = Path.Combine(GetModsFolder(), ModFolderName);
+    public static string ModFolderPath { get; } = GetModFolderPath();
 
     /// <summary>
-    /// The full path of the skin folder.
+    /// The full path of the skin folder, or null if it could not be determined.
     /// </summary>
-    private static readonly string SkinFolderPath = Path.Combine(ModFolderPath, SkinFolderName);
+    private static readonly string SkinFolderPath = ModFolderPath == null ? null : Path.Combine(ModFolderPath, SkinFolderName);
 
     /// <summary>
     /// Find all skins in the Skins folder, and give IDs to those that don't have one.
@@ -74,12 +74,23 @@ internal static class SkinLoader {
         problems = [];
         var skins = new List<InstalledSkin>();
 
+        if (SkinFolderPath == null) {
+            Logger.Warn("Could not determine the Skins folder path");
+            problems.Add("The Skins folder can't be found");
+            return skins;
+        }
+
         try {
             Directory.CreateDirectory(SkinFolderPath);
             ImportArchives(problems);
 
             foreach (var path in Directory.GetDirectories(SkinFolderPath)) {
-                AddSkins(path, skins, problems);
+                try {
+                    AddSkins(path, skins, problems);
+                } catch (Exception e) {
+                    Logger.Warn($"Could not read skin folder '{path}': {e.Message}");
+                    problems.Add($"'{Path.GetFileName(path)}' can't be read");
+                }
             }
 
             if (FindFile(SkinFolderPath, KnightTextureFileName) != null) {
@@ -90,7 +101,13 @@ internal static class SkinLoader {
             problems.Add("The Skins folder can't be read");
         }
 
-        AssignIds(skins, problems);
+        try {
+            AssignIds(skins, problems);
+        } catch (Exception e) {
+            Logger.Error($"Could not assign skin IDs:\n{e}");
+            skins.Clear();
+            problems.Add("Skins could not be loaded");
+        }
 
         foreach (var skin in skins) {
             Logger.Info($"Found skin '{skin.Name}' with ID {skin.Id}");
@@ -107,8 +124,17 @@ internal static class SkinLoader {
     /// Open the Skins folder in the file manager of the computer.
     /// </summary>
     public static void OpenFolder() {
-        Directory.CreateDirectory(SkinFolderPath);
-        Application.OpenURL(new Uri(SkinFolderPath).AbsoluteUri);
+        if (SkinFolderPath == null) {
+            Logger.Warn("Could not open the Skins folder because its path is unknown");
+            return;
+        }
+
+        try {
+            Directory.CreateDirectory(SkinFolderPath);
+            Application.OpenURL(new Uri(SkinFolderPath).AbsoluteUri);
+        } catch (Exception e) {
+            Logger.Warn($"Could not open the Skins folder: {e.Message}");
+        }
     }
 
     /// <summary>
@@ -194,7 +220,14 @@ internal static class SkinLoader {
 
             Directory.Move(newFolder, folder);
         } catch {
-            Directory.Delete(newFolder, true);
+            try {
+                if (Directory.Exists(newFolder)) {
+                    Directory.Delete(newFolder, true);
+                }
+            } catch (Exception) {
+                // Keep the original archive error
+            }
+
             throw;
         }
 
@@ -346,6 +379,18 @@ internal static class SkinLoader {
         } catch (Exception e) {
             Logger.Warn($"Could not read the ID of a skin: {e.Message}");
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Get the HKMP mod folder path, or null if it cannot be determined.
+    /// </summary>
+    private static string GetModFolderPath() {
+        try {
+            return Path.Combine(GetModsFolder(), ModFolderName);
+        } catch (Exception e) {
+            Logger.Warn($"Could not determine HKMP mod folder path: {e.Message}");
+            return null;
         }
     }
 

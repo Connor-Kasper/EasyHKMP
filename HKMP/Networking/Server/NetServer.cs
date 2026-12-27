@@ -158,33 +158,64 @@ internal class NetServer : INetServer {
         }
         
         Logger.Info($"Starting NetServer on port {port}");
-        IsStarted = true;
-        lock (_newClientLock) {
-            _acceptsClients = true;
-        }
-        
-        var channels = new List<IServerChannel> { new UdpServerChannel(port, LocalOnlyUdp) };
 
-        SteamAddress = null;
-        if (EnableSteamP2P) {
-            if (SteamP2P.TryCreateServerChannel(out var steamChannel, out var steamError)) {
-                channels.Add(steamChannel);
-                SteamAddress = SteamP2P.LocalSteamAddress;
-                Logger.Info($"Steam P2P enabled, clients can connect using address: {SteamAddress}");
-            } else {
-                Logger.Warn($"Steam P2P is not available, only accepting UDP connections: {steamError}");
+        var channels = new List<IServerChannel>();
+        try {
+            channels.Add(new UdpServerChannel(port, LocalOnlyUdp));
+
+            SteamAddress = null;
+            if (EnableSteamP2P) {
+                if (SteamP2P.TryCreateServerChannel(out var steamChannel, out var steamError)) {
+                    channels.Add(steamChannel);
+                    SteamAddress = SteamP2P.LocalSteamAddress;
+                    Logger.Info($"Steam P2P enabled, clients can connect using address: {SteamAddress}");
+                } else {
+                    Logger.Warn($"Steam P2P is not available, only accepting UDP connections: {steamError}");
+                }
             }
+
+            lock (_newClientLock) {
+                _acceptsClients = true;
+            }
+
+            _dtlsServer.DataReceivedEvent += OnDataReceived;
+            _dtlsServer.ClientClosedEvent += OnClientClosed;
+            _dtlsServer.Start(channels);
+
+            // Create a cancellation token source for the tasks that we are creating
+            _taskTokenSource = new CancellationTokenSource();
+            var token = _taskTokenSource.Token;
+
+            // Start a thread for handling the processing of received data
+            new Thread(() => StartProcessing(token)) { Name = "HKMP server processing" }.Start();
+
+            IsStarted = true;
+        } catch {
+            lock (_newClientLock) {
+                _acceptsClients = false;
+            }
+
+            _dtlsServer.DataReceivedEvent -= OnDataReceived;
+            _dtlsServer.ClientClosedEvent -= OnClientClosed;
+            _dtlsServer.Stop();
+
+            foreach (var channel in channels) {
+                try {
+                    channel.Close();
+                } catch (Exception e) {
+                    Logger.Error($"Exception while closing channel {channel.Name}:\n{e}");
+                }
+            }
+
+            SteamAddress = null;
+
+            _taskTokenSource?.Cancel();
+            _taskTokenSource?.Dispose();
+            _taskTokenSource = null;
+
+            IsStarted = false;
+            throw;
         }
-
-        _dtlsServer.Start(channels);
-
-        // Create a cancellation token source for the tasks that we are creating
-        _taskTokenSource = new CancellationTokenSource();
-
-        // Start a thread for handling the processing of received data
-        new Thread(() => StartProcessing(_taskTokenSource.Token)) { Name = "HKMP server processing" }.Start();
-
-        _dtlsServer.DataReceivedEvent += OnDataReceived;
     }
 
     /// <summary>
@@ -198,6 +229,18 @@ internal class NetServer : INetServer {
             DtlsServerClient = dtlsServerClient,
             Buffer = buffer,
             NumReceived = length
+        });
+        _processingWaitHandle.Set();
+    }
+
+    /// <summary>
+    /// Callback method for when an in-use DTLS client closed its connection. Enqueues a marker so any packets
+    /// received before the close are processed first.
+    /// </summary>
+    /// <param name="dtlsServerClient">The DTLS server client that closed.</param>
+    private void OnClientClosed(DtlsServerClient dtlsServerClient) {
+        _receivedQueue.Enqueue(new ReceivedData {
+            DtlsServerClient = dtlsServerClient
         });
         _processingWaitHandle.Set();
     }
@@ -231,7 +274,28 @@ internal class NetServer : INetServer {
         var dtlsServerClient = receivedData.DtlsServerClient;
         var peer = dtlsServerClient.Peer;
 
-        if (!_clientsByPeer.TryGetValue(peer, out var client)) {
+        if (receivedData.Buffer == null) {
+            if (_clientsByPeer.TryGetValue(peer, out var closedClient) &&
+                closedClient.DtlsClient == dtlsServerClient) {
+                HandleClientTimeout(closedClient, "connection closed");
+            } else {
+                _dtlsServer.DisconnectClient(dtlsServerClient, false);
+            }
+
+            return;
+        }
+
+        if (_clientsByPeer.TryGetValue(peer, out var client) && client.DtlsClient != dtlsServerClient) {
+            if (client.DtlsClient == null || !client.DtlsClient.DatagramTransport.IsClosed) {
+                Logger.Debug($"Ignoring data of an old connection from {peer}");
+                return;
+            }
+
+            HandleClientTimeout(client, "connection closed");
+            client = null;
+        }
+
+        if (client == null) {
             // If the client is throttled, check their stopwatch for how long still
             if (_throttledClients.TryGetValue(peer.Address, out var clientStopwatch)) {
                 if (clientStopwatch.ElapsedMilliseconds < ThrottleTime) {
@@ -298,7 +362,9 @@ internal class NetServer : INetServer {
     /// <param name="dtlsServerClient">The DTLS server client to create the client from.</param>
     /// <returns>A new net server client instance.</returns>
     private NetServerClient CreateNewClient(DtlsServerClient dtlsServerClient) {
-        var netServerClient = new NetServerClient(dtlsServerClient.DtlsTransport, _packetManager, dtlsServerClient.Peer);
+        var netServerClient = new NetServerClient(dtlsServerClient.DtlsTransport, _packetManager, dtlsServerClient.Peer) {
+            DtlsClient = dtlsServerClient
+        };
         
         netServerClient.ChunkSender.Start();
 
@@ -316,22 +382,48 @@ internal class NetServer : INetServer {
     }
 
     /// <summary>
+    /// Remove the given client from the server's dictionaries if it is still registered.
+    /// </summary>
+    /// <param name="client">The client to remove.</param>
+    /// <returns>True if this call removed the client, false if it was already removed.</returns>
+    private bool TryRemoveClient(NetServerClient client) {
+        var isRemoved = ((ICollection<KeyValuePair<ushort, NetServerClient>>) _clientsById).Remove(
+            new KeyValuePair<ushort, NetServerClient>(client.Id, client)
+        );
+        if (!isRemoved) {
+            return false;
+        }
+
+        ((ICollection<KeyValuePair<PeerId, NetServerClient>>) _clientsByPeer).Remove(
+            new KeyValuePair<PeerId, NetServerClient>(client.Peer, client)
+        );
+
+        return true;
+    }
+
+    /// <summary>
     /// Handles the event when a client times out. Disconnects the UDP client and cleans up any references
     /// to the client.
     /// </summary>
     /// <param name="client">The client that timed out.</param>
     /// <param name="reason">Which timeout fired, for the log.</param>
     private void HandleClientTimeout(NetServerClient client, string reason) {
+        if (!TryRemoveClient(client)) {
+            return;
+        }
+
         var id = client.Id;
 
         // Also when the client is not registered yet: its connection may already have been accepted, and then the
         // server manager has player data for it that must be removed. Clients without player data are ignored there
         ClientTimeoutEvent?.Invoke(id);
 
+        if (client.DtlsClient?.DatagramTransport.IsClosed == true) {
+            client.UpdateManager.DtlsTransport = null;
+        }
+
         client.Disconnect();
-        _dtlsServer.DisconnectClient(client.Peer);
-        _clientsByPeer.TryRemove(client.Peer, out _);
-        _clientsById.TryRemove(id, out _);
+        _dtlsServer.DisconnectClient(client.DtlsClient);
 
         Logger.Info($"Client {id} timed out ({reason})");
     }
@@ -455,8 +547,10 @@ internal class NetServer : INetServer {
         }
         
         // Clean up existing clients
-        foreach (var client in _clientsByPeer.Values) {
-            client.Disconnect();
+        foreach (var client in _clientsById.Values) {
+            if (TryRemoveClient(client)) {
+                client.Disconnect();
+            }
         }
 
         _clientsByPeer.Clear();
@@ -466,12 +560,14 @@ internal class NetServer : INetServer {
         _dtlsServer.Stop();
         SteamAddress = null;
         _dtlsServer.DataReceivedEvent -= OnDataReceived;
+        _dtlsServer.ClientClosedEvent -= OnClientClosed;
 
         IsStarted = false;
 
         // Request cancellation for the tasks that are still running
-        _taskTokenSource.Cancel();
+        _taskTokenSource?.Cancel();
         _taskTokenSource?.Dispose();
+        _taskTokenSource = null;
 
         // Invoke the shutdown event to notify all registered parties of the shutdown
         ShutdownEvent?.Invoke();
@@ -482,15 +578,17 @@ internal class NetServer : INetServer {
     /// </summary>
     /// <param name="id">The ID of the client.</param>
     public void OnClientDisconnect(ushort id) {
-        if (!_clientsById.TryGetValue(id, out var client)) {
+        if (!_clientsById.TryGetValue(id, out var client) || !TryRemoveClient(client)) {
             Logger.Warn($"Handling disconnect from ID {id}, but there's no matching client");
             return;
         }
 
+        if (client.DtlsClient?.DatagramTransport.IsClosed == true) {
+            client.UpdateManager.DtlsTransport = null;
+        }
+
         client.Disconnect();
-        _dtlsServer.DisconnectClient(client.Peer);
-        _clientsByPeer.TryRemove(client.Peer, out _);
-        _clientsById.TryRemove(id, out _);
+        _dtlsServer.DisconnectClient(client.DtlsClient);
 
         Logger.Info($"Client {id} disconnected");
     }

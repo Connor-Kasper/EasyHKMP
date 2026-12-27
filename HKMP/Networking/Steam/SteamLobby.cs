@@ -1,6 +1,8 @@
 // Part of the HKMP Steam P2P fork (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
 using System;
 using System.Collections;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Hkmp.Ui;
 using Hkmp.Util;
 using Steamworks;
@@ -38,19 +40,17 @@ internal static class SteamLobby {
     private const float JoinTimeout = 15f;
 
     /// <summary>
+    /// The time in seconds to wait for Steam to create our host lobby.
+    /// </summary>
+    private const float CreateTimeout = 15f;
+
+    /// <summary>
     /// The most time in seconds that one frame counts for that. While the game loads, it can stand still for longer, and the
     /// answer of Steam only arrives after that.
     /// </summary>
     private const float MaxFrameTime = 0.25f;
 
     private static bool _initialized;
-
-    // Steam callbacks must be referenced to not be garbage collected
-    private static Callback<GameLobbyJoinRequested_t> _lobbyJoinRequested;
-    private static Callback<GameRichPresenceJoinRequested_t> _richPresenceJoinRequested;
-    private static Callback<LobbyEnter_t> _lobbyEnter;
-    private static CallResult<LobbyCreated_t> _lobbyCreated;
-    private static Callback<SteamServersConnected_t> _steamConnected;
 
     /// <summary>
     /// The lobby of a friend that we are joining.
@@ -68,14 +68,24 @@ internal static class SteamLobby {
     private static bool _wantHostLobby;
 
     /// <summary>
-    /// Whether Steam is creating a lobby for us. It answers that once it took the request, so there is only one at a time.
+    /// Whether Steam is creating a lobby for us.
     /// </summary>
     private static bool _isCreatingLobby;
 
     /// <summary>
-    /// The type of the lobby that is being created.
+    /// The number of times that we started to create a host lobby.
     /// </summary>
-    private static ELobbyType _createdType;
+    private static int _createNumber;
+
+    /// <summary>
+    /// The first of those that belongs to the game we host now. A lobby from before that is never used.
+    /// </summary>
+    private static int _firstCreateNumber;
+
+    /// <summary>
+    /// The routine that times out creating the host lobby, or null.
+    /// </summary>
+    private static Coroutine _createTimeoutCoroutine;
 
     /// <summary>
     /// Decides when to try again if the lobby could not be created.
@@ -128,7 +138,7 @@ internal static class SteamLobby {
     /// to join a friend). Can be called repeatedly, does nothing once initialized or without Steam.
     /// </summary>
     public static void Initialize() {
-        if (_initialized) {
+        if (_initialized || SteamP2P.IsMissing) {
             return;
         }
 
@@ -138,12 +148,7 @@ internal static class SteamLobby {
                 return;
             }
 
-            _lobbyJoinRequested = Callback<GameLobbyJoinRequested_t>.Create(OnLobbyJoinRequested);
-            _richPresenceJoinRequested =
-                Callback<GameRichPresenceJoinRequested_t>.Create(OnRichPresenceJoinRequested);
-            _lobbyEnter = Callback<LobbyEnter_t>.Create(OnLobbyEnter);
-            _lobbyCreated = CallResult<LobbyCreated_t>.Create(OnLobbyCreated);
-            _steamConnected = Callback<SteamServersConnected_t>.Create(OnSteamConnected);
+            SteamworksBridge.RegisterCallbacks(OnLobbyJoinRequested, OnRichPresenceJoinRequested, OnSteamConnected);
             _initialized = true;
 
             Logger.Info("Steam lobbies initialized");
@@ -194,8 +199,10 @@ internal static class SteamLobby {
     /// </summary>
     private static void RecreateHostLobby() {
         StopRetryCoroutine();
+        StopCreateTimeout();
         HostRetry.Reset();
         FailureMessages.Withdraw();
+        _firstCreateNumber = _createNumber + 1;
 
         try {
             LeaveHostLobby();
@@ -219,26 +226,56 @@ internal static class SteamLobby {
         }
 
         try {
-            _createdType = GetLobbyType();
-            var call = SteamMatchmaking.CreateLobby(_createdType, MaxLobbyMembers);
-            if (call == SteamAPICall_t.Invalid) {
+            var createdVisibleToFriends = _visibleToFriends;
+            var number = ++_createNumber;
+            if (!SteamworksBridge.StartCreateLobby(
+                    createdVisibleToFriends,
+                    MaxLobbyMembers,
+                    (ioFailure, resultText, isOk, isAccessDenied, lobbyId) =>
+                        OnLobbyCreated(ioFailure, resultText, isOk, isAccessDenied, lobbyId, number, createdVisibleToFriends)
+                )) {
                 // There will be no answer to this one
                 Logger.Warn("Could not create Steam lobby: Steam did not take the request");
                 OnHostLobbyFailed(false);
                 return;
             }
 
-            _lobbyCreated.Set(call);
             _isCreatingLobby = true;
+            _createTimeoutCoroutine = MonoBehaviourUtil.Instance.StartCoroutine(CreateTimeoutRoutine(number));
             Logger.Info($"Creating Steam lobby, visible to friends: {_visibleToFriends}");
         } catch (Exception e) {
+            StopCreateTimeout();
             Logger.Error($"Could not create Steam lobby: {e}");
             OnHostLobbyFailed(false);
         }
     }
 
-    private static ELobbyType GetLobbyType() =>
-        _visibleToFriends ? ELobbyType.k_ELobbyTypeFriendsOnly : ELobbyType.k_ELobbyTypePrivate;
+    private static IEnumerator CreateTimeoutRoutine(int number) {
+        for (var time = 0f; time < CreateTimeout; time += Mathf.Min(Time.unscaledDeltaTime, MaxFrameTime)) {
+            yield return null;
+        }
+
+        if (!_isCreatingLobby || number != _createNumber) {
+            yield break;
+        }
+
+        _createTimeoutCoroutine = null;
+        _isCreatingLobby = false;
+        Logger.Warn("Steam did not answer the request to create a lobby");
+
+        if (_wantHostLobby) {
+            OnHostLobbyFailed(false);
+        }
+    }
+
+    private static void StopCreateTimeout() {
+        _isCreatingLobby = false;
+
+        if (_createTimeoutCoroutine != null) {
+            MonoBehaviourUtil.Instance.StopCoroutine(_createTimeoutCoroutine);
+            _createTimeoutCoroutine = null;
+        }
+    }
 
     /// <summary>
     /// Try again later if the lobby could not be created, or tell the host about it.
@@ -304,6 +341,7 @@ internal static class SteamLobby {
     public static void CloseHostLobby() {
         _wantHostLobby = false;
         StopRetryCoroutine();
+        StopCreateTimeout();
 
         try {
             LeaveHostLobby();
@@ -322,7 +360,7 @@ internal static class SteamLobby {
         }
 
         try {
-            SteamFriends.ActivateGameOverlayInviteDialog(new CSteamID(_hostLobby));
+            SteamworksBridge.OpenInviteDialog(_hostLobby);
             return true;
         } catch (Exception e) {
             Logger.Error($"Could not open Steam invite dialog: {e}");
@@ -336,48 +374,66 @@ internal static class SteamLobby {
         }
 
         Logger.Info($"Leaving Steam lobby {_hostLobby}");
-        SteamMatchmaking.LeaveLobby(new CSteamID(_hostLobby));
-        SteamFriends.ClearRichPresence();
+        var lobby = _hostLobby;
         _hostLobby = 0;
+        SteamworksBridge.LeaveLobby(lobby, true);
     }
 
-    private static void OnLobbyCreated(LobbyCreated_t result, bool ioFailure) {
-        _isCreatingLobby = false;
+    private static void OnLobbyCreated(
+        bool ioFailure,
+        string resultText,
+        bool isOk,
+        bool isAccessDenied,
+        ulong lobbyId,
+        int number,
+        bool createdVisibleToFriends
+    ) {
+        var isCurrent = _isCreatingLobby && number == _createNumber;
+        if (isCurrent) {
+            StopCreateTimeout();
+        }
 
-        if (ioFailure || result.m_eResult != EResult.k_EResultOK) {
-            Logger.Warn($"Could not create Steam lobby: {(ioFailure ? "IO failure" : result.m_eResult.ToString())}");
+        if (ioFailure || !isOk) {
+            Logger.Warn($"Could not create Steam lobby: {(ioFailure ? "IO failure" : resultText)}");
 
-            if (_wantHostLobby) {
-                OnHostLobbyFailed(!ioFailure && result.m_eResult == EResult.k_EResultAccessDenied);
+            if (isCurrent && _wantHostLobby) {
+                OnHostLobbyFailed(!ioFailure && isAccessDenied);
             }
 
             return;
         }
 
-        var lobby = new CSteamID(result.m_ulSteamIDLobby);
-        if (!_wantHostLobby) {
-            // Hosting stopped while the lobby was being created
-            SteamMatchmaking.LeaveLobby(lobby);
+        // Steam can answer after we gave up on the request. That lobby is still good if we have none yet
+        var isLateButGood = !isCurrent && _hostLobby == 0 && lobbyId != 0 && number >= _firstCreateNumber;
+
+        if (!_wantHostLobby || !isCurrent && !isLateButGood) {
+            // Hosting stopped, or we have another lobby by now
+            if (lobbyId != 0 && lobbyId != _hostLobby) {
+                Logger.Info($"Leaving unused Steam lobby {lobbyId}");
+                SteamworksBridge.LeaveLobby(lobbyId, false);
+            }
+
             return;
         }
 
-        _hostLobby = result.m_ulSteamIDLobby;
+        if (isLateButGood) {
+            Logger.Info("Steam answered late, using that lobby");
+            StopRetryCoroutine();
+            StopCreateTimeout();
+        }
+
+        _hostLobby = lobbyId;
         FailureMessages.Withdraw();
-        if (_createdType != GetLobbyType()) {
-            // The host stopped and started again in the meantime, with another choice
-            SteamMatchmaking.SetLobbyType(lobby, GetLobbyType());
-        }
-
-        SteamMatchmaking.SetLobbyData(lobby, HostKey, SteamP2P.LocalSteamId.ToString());
-        SteamMatchmaking.SetLobbyData(lobby, PinKey, _hostPin.ToString());
-        SteamMatchmaking.SetLobbyJoinable(lobby, true);
-
-        if (_visibleToFriends) {
-            // Makes "Join game" in the friends list deliver the lobby to the joining friend
-            SteamFriends.SetRichPresence("connect", $"{ConnectLobbyArgument} {_hostLobby}");
-        }
-
-        SteamFriends.SetRichPresence("status", "HKMP");
+        SteamworksBridge.ConfigureHostLobby(
+            lobbyId,
+            createdVisibleToFriends != _visibleToFriends,
+            _visibleToFriends,
+            HostKey,
+            SteamP2P.LocalSteamId.ToString(),
+            PinKey,
+            _hostPin.ToString(),
+            ConnectLobbyArgument
+        );
 
         Logger.Info($"Created Steam lobby {_hostLobby}");
     }
@@ -385,23 +441,21 @@ internal static class SteamLobby {
     /// <summary>
     /// Callback for when Steam is connected again, for example after the internet was gone. The lobby is lost by then.
     /// </summary>
-    private static void OnSteamConnected(SteamServersConnected_t result) {
-        if (_wantHostLobby && !_isCreatingLobby) {
+    private static void OnSteamConnected() {
+        if (_wantHostLobby) {
             Logger.Info("Steam is connected again, creating a new lobby");
             RecreateHostLobby();
         }
     }
 
-    private static void OnLobbyJoinRequested(GameLobbyJoinRequested_t request) {
-        Logger.Info($"Steam join request for lobby {request.m_steamIDLobby.m_SteamID} " +
-                    $"of friend {request.m_steamIDFriend.m_SteamID}");
-        JoinLobby(request.m_steamIDLobby.m_SteamID);
+    private static void OnLobbyJoinRequested(ulong lobbyId, ulong friendId) {
+        Logger.Info($"Steam join request for lobby {lobbyId} of friend {friendId}");
+        JoinLobby(lobbyId);
     }
 
-    private static void OnRichPresenceJoinRequested(GameRichPresenceJoinRequested_t request) {
-        var lobby = ParseConnectLobby(request.m_rgchConnect);
-        Logger.Info($"Steam rich presence join request of friend {request.m_steamIDFriend.m_SteamID}: " +
-                    $"'{request.m_rgchConnect}'");
+    private static void OnRichPresenceJoinRequested(ulong friendId, string connectText) {
+        var lobby = ParseConnectLobby(connectText);
+        Logger.Info($"Steam rich presence join request of friend {friendId}: '{connectText}'");
         if (lobby != 0) {
             JoinLobby(lobby);
         }
@@ -434,7 +488,16 @@ internal static class SteamLobby {
         }
 
         try {
-            SteamMatchmaking.JoinLobby(new CSteamID(lobby));
+            if (!SteamworksBridge.StartJoinLobby(
+                    lobby,
+                    (ioFailure, enterResponse, lobbyId) => OnLobbyEnter(ioFailure, enterResponse, lobbyId, number)
+                )) {
+                Logger.Warn("Could not join Steam lobby: Steam did not take the request");
+                CurrentJoin.Cancel();
+                JoinFailed?.Invoke(ConnectTexts.GetLobbyFailed(null, SteamP2P.IsOnline()));
+                return;
+            }
+
             MonoBehaviourUtil.Instance.StartCoroutine(JoinTimeoutRoutine(number));
         } catch (Exception e) {
             Logger.Error($"Could not join Steam lobby: {e}");
@@ -459,42 +522,39 @@ internal static class SteamLobby {
         }
     }
 
-    private static void OnLobbyEnter(LobbyEnter_t result) {
-        if (result.m_ulSteamIDLobby == _hostLobby) {
-            // Entering our own lobby after creating it
-            return;
-        }
-
-        var lobby = new CSteamID(result.m_ulSteamIDLobby);
+    private static void OnLobbyEnter(bool ioFailure, uint enterResponse, ulong lobbyId, int number) {
         // 1 = k_EChatRoomEnterResponseSuccess
-        var isEntered = result.m_EChatRoomEnterResponse == 1;
+        var isEntered = !ioFailure && enterResponse == 1;
 
-        var answer = CurrentJoin.OnAnswer(result.m_ulSteamIDLobby);
+        var answer = CurrentJoin.OnAnswer(number, lobbyId, isEntered);
         if (answer != LobbyJoin.Answer.Use) {
-            Logger.Info($"Not using Steam lobby {lobby.m_SteamID}, response: {result.m_EChatRoomEnterResponse}");
-            if (isEntered && answer == LobbyJoin.Answer.Leave) {
-                SteamMatchmaking.LeaveLobby(lobby);
+            Logger.Info($"Not using Steam lobby {lobbyId}, " +
+                        $"response: {(ioFailure ? "IO failure" : enterResponse.ToString())}");
+            if (isEntered && answer == LobbyJoin.Answer.Leave &&
+                lobbyId != 0 && lobbyId != _hostLobby) {
+                SteamworksBridge.LeaveLobby(lobbyId, false);
             }
 
             return;
         }
 
         if (!isEntered) {
-            Logger.Warn($"Could not enter Steam lobby {lobby.m_SteamID}, response: {result.m_EChatRoomEnterResponse}");
-            JoinFailed?.Invoke(ConnectTexts.GetLobbyFailed(result.m_EChatRoomEnterResponse, SteamP2P.IsOnline()));
+            Logger.Warn($"Could not enter Steam lobby {lobbyId}, " +
+                        $"response: {(ioFailure ? "IO failure" : enterResponse.ToString())}");
+            JoinFailed?.Invoke(ConnectTexts.GetLobbyFailed(
+                ioFailure ? (uint?) null : enterResponse, SteamP2P.IsOnline()
+            ));
             return;
         }
 
-        if (!ulong.TryParse(SteamMatchmaking.GetLobbyData(lobby, HostKey), out var hostId) || hostId == 0) {
-            hostId = SteamMatchmaking.GetLobbyOwner(lobby).m_SteamID;
+        if (lobbyId == _hostLobby) {
+            // Entering our own lobby
+            return;
         }
 
-        uint.TryParse(SteamMatchmaking.GetLobbyData(lobby, PinKey), out var pin);
+        var (hostId, pin) = SteamworksBridge.ReadHostAndLeave(lobbyId, HostKey, PinKey);
 
-        // The lobby is only used to find the host, the connection itself goes over Steam P2P
-        SteamMatchmaking.LeaveLobby(lobby);
-
-        Logger.Info($"Entered Steam lobby {lobby.m_SteamID}, host: {hostId}");
+        Logger.Info($"Entered Steam lobby {lobbyId}, host: {hostId}");
         JoinHostRequested?.Invoke(hostId, pin);
     }
 
@@ -514,5 +574,142 @@ internal static class SteamLobby {
         }
 
         return 0;
+    }
+
+    /// <summary>
+    /// Holds all references to Steamworks types so <see cref="SteamLobby"/> can be loaded even when the
+    /// Steamworks assembly is missing (such as Microsoft Store, GOG, or standalone installs).
+    /// </summary>
+    private static class SteamworksBridge {
+        // Steam callbacks must be referenced to not be garbage collected
+        private static Callback<GameLobbyJoinRequested_t> _lobbyJoinRequested;
+        private static Callback<GameRichPresenceJoinRequested_t> _richPresenceJoinRequested;
+        private static Callback<SteamServersConnected_t> _steamConnected;
+
+        /// <summary>
+        /// Pending calls to create a lobby, kept so late answers still arrive and their lobbies are left.
+        /// </summary>
+        private static readonly HashSet<CallResult<LobbyCreated_t>> PendingCreates = [];
+
+        /// <summary>
+        /// Pending calls to join a lobby, kept so late answers still arrive and their lobbies are left.
+        /// </summary>
+        private static readonly HashSet<CallResult<LobbyEnter_t>> PendingJoins = [];
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void RegisterCallbacks(
+            Action<ulong, ulong> onLobbyJoin,
+            Action<ulong, string> onRichPresenceJoin,
+            Action onSteamConnected
+        ) {
+            _lobbyJoinRequested = Callback<GameLobbyJoinRequested_t>.Create(request =>
+                onLobbyJoin(request.m_steamIDLobby.m_SteamID, request.m_steamIDFriend.m_SteamID));
+            _richPresenceJoinRequested = Callback<GameRichPresenceJoinRequested_t>.Create(request =>
+                onRichPresenceJoin(request.m_steamIDFriend.m_SteamID, request.m_rgchConnect));
+            _steamConnected = Callback<SteamServersConnected_t>.Create(_ => onSteamConnected());
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static bool StartCreateLobby(
+            bool visibleToFriends,
+            int maxMembers,
+            Action<bool, string, bool, bool, ulong> onCreated
+        ) {
+            var call = SteamMatchmaking.CreateLobby(GetLobbyType(visibleToFriends), maxMembers);
+            if (call == SteamAPICall_t.Invalid) {
+                return false;
+            }
+
+            CallResult<LobbyCreated_t> callResult = null;
+            callResult = CallResult<LobbyCreated_t>.Create((result, ioFailure) => {
+                PendingCreates.Remove(callResult);
+                onCreated(
+                    ioFailure,
+                    result.m_eResult.ToString(),
+                    result.m_eResult == EResult.k_EResultOK,
+                    result.m_eResult == EResult.k_EResultAccessDenied,
+                    result.m_ulSteamIDLobby
+                );
+            });
+            PendingCreates.Add(callResult);
+            callResult.Set(call);
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void ConfigureHostLobby(
+            ulong lobbyId,
+            bool updateType,
+            bool visibleToFriends,
+            string hostKey,
+            string hostId,
+            string pinKey,
+            string pin,
+            string connectArg
+        ) {
+            var lobby = new CSteamID(lobbyId);
+            if (updateType) {
+                // The host stopped and started again in the meantime, with another choice
+                SteamMatchmaking.SetLobbyType(lobby, GetLobbyType(visibleToFriends));
+            }
+
+            SteamMatchmaking.SetLobbyData(lobby, hostKey, hostId);
+            SteamMatchmaking.SetLobbyData(lobby, pinKey, pin);
+            SteamMatchmaking.SetLobbyJoinable(lobby, true);
+
+            if (visibleToFriends) {
+                // Makes "Join game" in the friends list deliver the lobby to the joining friend
+                SteamFriends.SetRichPresence("connect", $"{connectArg} {lobbyId}");
+            }
+
+            SteamFriends.SetRichPresence("status", "HKMP");
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void OpenInviteDialog(ulong lobbyId) {
+            SteamFriends.ActivateGameOverlayInviteDialog(new CSteamID(lobbyId));
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void LeaveLobby(ulong lobbyId, bool clearRichPresence) {
+            SteamMatchmaking.LeaveLobby(new CSteamID(lobbyId));
+            if (clearRichPresence) {
+                SteamFriends.ClearRichPresence();
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static bool StartJoinLobby(ulong lobbyId, Action<bool, uint, ulong> onEnter) {
+            var call = SteamMatchmaking.JoinLobby(new CSteamID(lobbyId));
+            if (call == SteamAPICall_t.Invalid) {
+                return false;
+            }
+
+            CallResult<LobbyEnter_t> callResult = null;
+            callResult = CallResult<LobbyEnter_t>.Create((result, ioFailure) => {
+                PendingJoins.Remove(callResult);
+                onEnter(ioFailure, result.m_EChatRoomEnterResponse, result.m_ulSteamIDLobby);
+            });
+            PendingJoins.Add(callResult);
+            callResult.Set(call);
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static (ulong HostId, uint Pin) ReadHostAndLeave(ulong lobbyId, string hostKey, string pinKey) {
+            var lobby = new CSteamID(lobbyId);
+            if (!ulong.TryParse(SteamMatchmaking.GetLobbyData(lobby, hostKey), out var hostId) || hostId == 0) {
+                hostId = SteamMatchmaking.GetLobbyOwner(lobby).m_SteamID;
+            }
+
+            uint.TryParse(SteamMatchmaking.GetLobbyData(lobby, pinKey), out var pin);
+
+            // The lobby is only used to find the host, the connection itself goes over Steam P2P
+            SteamMatchmaking.LeaveLobby(lobby);
+            return (hostId, pin);
+        }
+
+        private static ELobbyType GetLobbyType(bool visibleToFriends) =>
+            visibleToFriends ? ELobbyType.k_ELobbyTypeFriendsOnly : ELobbyType.k_ELobbyTypePrivate;
     }
 }

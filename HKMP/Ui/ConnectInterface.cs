@@ -201,14 +201,24 @@ internal class ConnectInterface {
     /// <summary>
     /// Whether nothing prevents the player from joining a game right now.
     /// </summary>
-    public bool CanJoin => _currentJoin == null && !IsWaitingForRetry && (!_busy || _routerRequest != null);
+    public bool CanJoin => !IsWaitingForRetry && (!_busy || _routerRequest != null);
 
     /// <summary>
     /// Whether we are connecting, or looking for the game of a friend for that.
     /// </summary>
     private bool IsJoining => _currentJoin != null || SteamLobby.IsJoining;
 
+    /// <summary>
+    /// Whether we are connecting to a game.
+    /// </summary>
+    public bool IsConnecting => _currentJoin != null;
+
     private bool IsWaitingForRetry => Time.realtimeSinceStartup < _retryTime;
+
+    /// <summary>
+    /// Event that is executed when the player starts hosting a game, before asking the router or choosing a save.
+    /// </summary>
+    public event Action HostRequested;
 
     /// <summary>
     /// Event that is executed when the player hosts a game, with the username, port, host mode and the port that the router
@@ -253,7 +263,11 @@ internal class ConnectInterface {
         MonoBehaviourUtil.Instance.StartCoroutine(RefreshFriendsRoutine());
 
         if (_modSettings.CheckForUpdates) {
-            MonoBehaviourUtil.Instance.StartCoroutine(Updater.Check(() => ShowUpdateButton(Updater.AvailableVersion)));
+            try {
+                MonoBehaviourUtil.Instance.StartCoroutine(Updater.Check(() => ShowUpdateButton(Updater.AvailableVersion)));
+            } catch (Exception e) {
+                Logger.Warn($"Could not start checking for updates: {e.Message}");
+            }
         }
     }
 
@@ -310,7 +324,10 @@ internal class ConnectInterface {
     /// <summary>
     /// Show a message about joining a friend.
     /// </summary>
-    public void ShowError(string message) => SetJoinText(ErrorColor, message);
+    public void ShowError(string message) {
+        CancelRouterRequest();
+        SetJoinText(ErrorColor, message);
+    }
 
     /// <summary>
     /// Stop joining a game, because the player leaves the menu.
@@ -778,6 +795,9 @@ internal class ConnectInterface {
             return;
         }
 
+        SteamLobby.CancelJoin();
+        HostRequested?.Invoke();
+
         if (!SteamP2P.TryInitialize(out var error)) {
             Logger.Warn($"Cannot host over Steam: {error}");
             SetFeedbackText(ErrorColor, ConnectTexts.SteamUnavailable);
@@ -800,6 +820,10 @@ internal class ConnectInterface {
         if (!CanStart(out var username)) {
             return;
         }
+
+        // The player may have chosen a friend before, whose game would be joined while we wait for the router
+        SteamLobby.CancelJoin();
+        HostRequested?.Invoke();
 
         if (!TryGetFreePort(IPAddress.Any, _modSettings.HostPort, out var port) &&
             !TryGetFreePort(IPAddress.Any, 0, out port)) {
@@ -869,6 +893,9 @@ internal class ConnectInterface {
         if (!TryGetPortInput(out var port) || !CanStart(out var username)) {
             return;
         }
+
+        SteamLobby.CancelJoin();
+        HostRequested?.Invoke();
 
         if (!TryGetFreePort(IPAddress.Any, port, out _)) {
             SetFeedbackText(ErrorColor, $"Port {port} is already in use by another program. Choose another one.");

@@ -178,13 +178,17 @@ internal class SkinClient {
     /// Initialize the skin client by registering its callback methods.
     /// </summary>
     public void Initialize() {
-        _skinManager.MissingEvent += hash => OnMissing(hash, null);
-        _skinManager.SpellsMissingEvent += OnMissing;
-        _skinManager.HashedEvent += SendHash;
-        _skinManager.ReloadedEvent += UseChosenSkin;
-        MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
+        try {
+            _skinManager.MissingEvent += hash => OnMissing(hash, null);
+            _skinManager.SpellsMissingEvent += OnMissing;
+            _skinManager.HashedEvent += SendHash;
+            _skinManager.ReloadedEvent += UseChosenSkin;
+            MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
 
-        UseChosenSkin();
+            UseChosenSkin();
+        } catch (Exception e) {
+            Logger.Error($"Could not initialize skin sharing:\n{e}");
+        }
     }
 
     /// <summary>

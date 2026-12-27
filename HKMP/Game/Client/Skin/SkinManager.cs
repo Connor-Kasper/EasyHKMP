@@ -167,13 +167,17 @@ internal class SkinManager {
     /// wear a skin without being in a multiplayer game.
     /// </summary>
     public void Initialize() {
-        FindSkins();
+        try {
+            FindSkins();
 
-        // Only when the local player object is created can we retrieve the default materials from it,
-        // so we register this on HeroController Start
-        CustomHooks.HeroControllerStartAction += HeroControllerOnStart;
-        On.tk2dSprite.Awake += OnSpriteAwake;
-        _arrivalSkin.RegisterHooks();
+            // Only when the local player object is created can we retrieve the default materials from it,
+            // so we register this on HeroController Start
+            CustomHooks.HeroControllerStartAction += HeroControllerOnStart;
+            On.tk2dSprite.Awake += OnSpriteAwake;
+            _arrivalSkin.RegisterHooks();
+        } catch (Exception e) {
+            Logger.Error($"Could not initialize skins:\n{e}");
+        }
     }
 
     /// <summary>
@@ -201,8 +205,20 @@ internal class SkinManager {
     /// Find the skins and calculate their hashes in the background.
     /// </summary>
     private void FindSkins() {
-        var skins = SkinLoader.FindSkins(out var problems);
-        Skins = [..BuiltInSkins.Skins, ..skins];
+        List<InstalledSkin> skins;
+        List<string> problems;
+        try {
+            skins = SkinLoader.FindSkins(out problems);
+            Skins = [..BuiltInSkins.Skins, ..skins];
+        } catch (Exception e) {
+            Logger.Error($"Could not load skins:\n{e}");
+            Skins = [];
+            _lastFound = [];
+            Problems = ["Skins could not be loaded"];
+            _isHashing = false;
+            return;
+        }
+
         _lastFound = skins;
         Problems = problems;
         _isHashing = true;

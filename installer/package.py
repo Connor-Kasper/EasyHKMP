@@ -19,9 +19,10 @@ files = {
     "README.txt": root / "installer" / "README.txt",
     "files/install.ps1": root / "installer" / "install.ps1",
     "install-linux.sh": root / "installer" / "install-linux.sh",
+    "install-mac.sh": root / "installer" / "install-mac.sh",
     "EasyHKMP-Linux.desktop": root / "installer" / "EasyHKMP-Linux.desktop",
 }
-# Those two are also uploaded next to the zip. Linux needs its own line ends, and the permission to run them
+# Those are also uploaded next to the zip. Linux and Mac need LF line ends and the permission to run them
 linux = {name: path for name, path in files.items() if path.suffix in (".sh", ".desktop")}
 for path in linux.values():
     if b"\r" in path.read_bytes():

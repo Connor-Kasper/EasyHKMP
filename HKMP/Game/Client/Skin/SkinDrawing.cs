@@ -462,7 +462,18 @@ internal class SkinDrawing {
         texture.Apply(false, true);
 
         if (!_material) {
-            _material = new Material(Shader.Find("Hidden/BlitCopy"));
+            var shader = Shader.Find("Hidden/BlitCopy") ?? Shader.Find("Sprites/Default");
+            if (!shader) {
+                Logger.Warn("Can't draw built-in skins, because the shader is missing");
+                _usedTextures.Add(texture);
+                picture.Pixels = null;
+                picture.Draw = null;
+                picture.State = State.Done;
+                _numOpen--;
+                return;
+            }
+
+            _material = new Material(shader);
         }
 
         var activeTexture = RenderTexture.active;

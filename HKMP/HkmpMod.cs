@@ -1,5 +1,8 @@
 // Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Runtime.CompilerServices;
 using Hkmp.Game.Server.Save;
 using Hkmp.Game.Settings;
 using Hkmp.Logging;
@@ -8,6 +11,7 @@ using Hkmp.Util;
 using Modding;
 using UnityEngine;
 using Logger = Hkmp.Logging.Logger;
+using Object = UnityEngine.Object;
 
 namespace Hkmp;
 
@@ -87,20 +91,52 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
 
         if (_otherCopyMessage != null) {
             Object.Destroy(_otherCopyMessage);
+            _otherCopyMessage = null;
         }
 
-        var modDir = System.IO.Path.GetDirectoryName(typeof(HkmpMod).Assembly.Location);
-        var lumaflyDir = System.IO.Path.Combine(
-            System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData), "HKModInstaller"
-        );
-        System.Threading.ThreadPool.QueueUserWorkItem(_ => {
-            try {
-                Logger.Info(OtherHkmp.RegisterWithLumafly(lumaflyDir, modDir, OtherHkmp.IsLumaflyOpen));
-            } catch (System.Exception e) {
-                Logger.Warn($"Could not check Lumafly's list of mods: {e.Message}");
-            }
-        });
+        try {
+            var modDir = Path.GetDirectoryName(typeof(HkmpMod).Assembly.Location);
+            var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            if (!string.IsNullOrEmpty(modDir) && !string.IsNullOrEmpty(appData)) {
+                var lumaflyDir = Path.Combine(appData, "HKModInstaller");
+                if (SystemInfo.operatingSystemFamily == OperatingSystemFamily.MacOSX) {
+                    // On a Mac the game means ~/.config with this, but newer versions of Lumafly use this folder
+                    var macDir = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                        "Library", "Application Support", "HKModInstaller"
+                    );
+                    if (File.Exists(Path.Combine(macDir, "InstalledMods.json"))) {
+                        lumaflyDir = macDir;
+                    }
+                }
 
+                System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+                    try {
+                        Logger.Info(OtherHkmp.RegisterWithLumafly(lumaflyDir, modDir, OtherHkmp.IsLumaflyOpen));
+                    } catch (Exception e) {
+                        Logger.Warn($"Could not check Lumafly's list of mods: {e.Message}");
+                    }
+                });
+            }
+        } catch (Exception e) {
+            Logger.Warn($"Could not check Lumafly's list of mods: {e.Message}");
+        }
+
+        try {
+            InitializeCore();
+        } catch (Exception e) {
+            Logger.Error($"Could not initialize HKMP:\n{e}");
+            OtherHkmp.ShowMessage(GetInitErrorMessage(e));
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Separate non-inlined method so missing dependencies (such as BouncyCastle.Cryptography.dll or mismatched
+    /// game assemblies) throw inside the try/catch of <see cref="Initialize"/> instead of while JIT-compiling it.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void InitializeCore() {
         _gameManager = new Game.GameManager(_modSettings);
 
         _modMenu = new ModMenu(
@@ -116,9 +152,82 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
         UserCount.CountPerson(_modSettings, SaveGlobalSettings);
     }
 
+    /// <summary>
+    /// Build a short plain message for the main menu explaining why HKMP could not start and what to do.
+    /// </summary>
+    private static string GetInitErrorMessage(Exception exception) {
+        var firstLine = GetFirstErrorLine(exception);
+
+        // Without its file the error only names a type of HKMP, so look for the library itself
+        var isBouncyCastleLoaded = Array.Exists(
+            AppDomain.CurrentDomain.GetAssemblies(),
+            assembly => assembly.GetName().Name == "BouncyCastle.Cryptography"
+        );
+
+        for (var current = exception; current != null; current = current.InnerException) {
+            var detail = (current as FileNotFoundException)?.FileName + " " +
+                         (current as FileLoadException)?.FileName + " " +
+                         current.Message;
+
+            if (!isBouncyCastleLoaded || detail.IndexOf("BouncyCastle", StringComparison.OrdinalIgnoreCase) >= 0) {
+                return
+                    "Easy HKMP could not start because BouncyCastle.Cryptography.dll is missing or blocked.\n" +
+                    "Close the game and run the Easy HKMP installer again. If this comes back, your antivirus may be removing the file.\n" +
+                    $"Error: {firstLine}";
+            }
+
+            if (current is TypeLoadException or MissingMethodException or MissingFieldException or FileNotFoundException &&
+                (detail.IndexOf("TMPro", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 detail.IndexOf("TeamCherry.TK2D", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 detail.IndexOf("TeamCherry.Localization", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 detail.IndexOf("MMHOOK_", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 detail.IndexOf("EnterSceneDreamGate", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 detail.IndexOf("HeroController", StringComparison.OrdinalIgnoreCase) >= 0)) {
+                return
+                    "Easy HKMP could not start because this HKMP.dll does not match your Hollow Knight or Modding API version.\n" +
+                    "Close the game and run the Easy HKMP installer again. It picks the right files for your version.\n" +
+                    $"Error: {firstLine}";
+            }
+
+            if (current is FileNotFoundException or FileLoadException or BadImageFormatException or DllNotFoundException) {
+                return
+                    "Easy HKMP could not start because a required file is missing or blocked.\n" +
+                    "Close the game and run the Easy HKMP installer again. If this comes back, your antivirus may be removing the file.\n" +
+                    $"Error: {firstLine}";
+            }
+        }
+
+        return
+            "Easy HKMP could not start. Close the game and run the installer again, or try it without your other mods.\n" +
+            "If it still happens, ask for help and send ModLog.txt.\n" +
+            $"Error: {firstLine}";
+    }
+
+    /// <summary>
+    /// Get the first line of the most specific error for the main menu message.
+    /// </summary>
+    private static string GetFirstErrorLine(Exception exception) {
+        var root = exception is TypeInitializationException && exception.InnerException != null
+            ? exception.InnerException
+            : exception;
+        var message = root.Message ?? "";
+        var lineEnd = message.IndexOfAny(['\r', '\n']);
+        if (lineEnd >= 0) {
+            message = message.Substring(0, lineEnd);
+        }
+
+        var line = string.IsNullOrWhiteSpace(message)
+            ? root.GetType().Name
+            : $"{root.GetType().Name}: {message.Trim()}";
+        return line.Length > 160 ? line.Substring(0, 157) + "..." : line;
+    }
+
     /// <inheritdoc />
     public void OnLoadGlobal(ModSettings modSettings) {
         _modSettings = modSettings ?? new ModSettings();
+        _modSettings.Keybinds ??= new Keybinds();
+        _modSettings.DisabledAddons ??= [];
+        _modSettings.SkinPresets ??= [];
     }
 
     /// <inheritdoc />
@@ -133,12 +242,12 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
     
     /// <inheritdoc />
     public ModSaveFile OnSaveLocal() {
-        return _gameManager.ServerManager.OnSaveLocal();
+        return _gameManager?.ServerManager?.OnSaveLocal() ?? new ModSaveFile();
     }
 
     /// <inheritdoc />
     public MenuScreen GetMenuScreen(MenuScreen modListMenu, ModToggleDelegates? toggleDelegates) {
-        return _modMenu.CreateMenu(modListMenu);
+        return _modMenu?.CreateMenu(modListMenu) ?? modListMenu;
     }
 
     /// <inheritdoc />

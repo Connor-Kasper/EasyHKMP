@@ -16,6 +16,16 @@ INSTALL ON STEAM DECK AND LINUX
 Run it again if you change the Compatibility setting of the game in Steam.
 People on Windows, Linux and Steam Deck can play together.
 
+INSTALL ON MAC (NEW)
+This part is new. The installer is tested on a Mac, but the game with the mod is not yet.
+1. Open Terminal (press Command+Space, type Terminal and press Enter).
+2. Paste this line and press Enter:
+   curl -fsSL https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/install-mac.sh | bash
+   Or extract the zip, open Terminal in that folder and run: bash install-mac.sh
+3. If macOS refuses to change Hollow Knight, allow Terminal under
+   System Settings > Privacy & Security > App Management, reopen Terminal and run it again.
+4. When it's done, start Hollow Knight from Steam. You don't need sudo or launch options.
+
 GAME FROM THE MICROSOFT STORE OR XBOX APP (PC)
 Install it like on Windows above. This version has no Steam, so you use a code:
 Host: Start Multiplayer > Host a game > Anyone with my code. Pause, copy the join
@@ -56,6 +66,7 @@ makes a copy too.
    Linux version of the game: ~/.config/unity3d/Team Cherry/Hollow Knight
    Steam Deck and Linux with Proton: ~/.local/share/Steam/steamapps/compatdata/367520/pfx/drive_c/users/steamuser/AppData/LocalLow/Team Cherry/Hollow Knight
    (if the game is on an SD card, steamapps is on that card)
+   Mac: ~/Library/Application Support/unity.Team Cherry.Hollow Knight
 2. Open "EasyHKMP Backups", then your slot, then the date you want.
 3. Copy the files in there into the "Hollow Knight" folder from step 1 and replace the ones that are there.
 The copies of the installer are in Documents, in the folders called "Hollow Knight Backup".
@@ -63,7 +74,8 @@ These steps are for the Steam version. The game from the Microsoft Store keeps i
 work there. Keep the copies and ask on github.com/Connor-Kasper/EasyHKMP/issues, and don't delete the save slot.
 
 REMOVE
-Delete hollow_knight_Data/Managed/Mods/HKMP in the game folder.
+Delete hollow_knight_Data/Managed/Mods/HKMP in the game folder
+(on Mac: hollow_knight.app/Contents/Resources/Data/Managed/Mods/HKMP).
 With Lumafly, click Update on HKMP there instead to go back to the regular HKMP.
 
 More help, source code and licences: https://github.com/Connor-Kasper/EasyHKMP

@@ -45,7 +45,7 @@ internal abstract class ChunkSender {
     /// Whether we are currently sending a chunk. If we are not sending anything, we ignore incoming chunk
     /// acknowledgements.
     /// </summary>
-    private bool _isSending;
+    private volatile bool _isSending;
     /// <summary>
     /// The ID of the chunk we are currently sending.
     /// </summary>
@@ -61,7 +61,7 @@ internal abstract class ChunkSender {
     /// <summary>
     /// The number of acknowledged slices in the currently sending chunk.
     /// </summary>
-    private int _numAckedSlices;
+    private volatile int _numAckedSlices;
     /// <summary>
     /// The ID of the slice we are currently sending.
     /// </summary>
@@ -90,6 +90,11 @@ internal abstract class ChunkSender {
     private readonly object _finishLock = new object();
 
     /// <summary>
+    /// Lock so a previous send thread finishes its cleanup before a new one uses the shared fields.
+    /// </summary>
+    private readonly object _sendLock = new object();
+
+    /// <summary>
     /// The number of packets that are queued or being sent.
     /// </summary>
     private int _numUnfinishedPackets;
@@ -112,29 +117,33 @@ internal abstract class ChunkSender {
     /// Start the chunk sender by starting the thread that manages the chunk sending.
     /// </summary>
     public void Start() {
-        _sendTaskTokenSource?.Cancel();
-        _sendTaskTokenSource?.Dispose();
-        _sendTaskTokenSource = new CancellationTokenSource();
-
-        // Forget what is left of a previous connection
-        while (_toSendPackets.TryTake(out _)) {
-        }
-
+        CancellationToken token;
         lock (_finishLock) {
+            _sendTaskTokenSource?.Cancel();
+            _sendTaskTokenSource?.Dispose();
+            _sendTaskTokenSource = new CancellationTokenSource();
+            token = _sendTaskTokenSource.Token;
+
+            // Forget what is left of a previous connection
+            while (_toSendPackets.TryTake(out _)) {
+            }
+
             _numUnfinishedPackets = 0;
             _finishSendingCallbacks = null;
         }
 
-        new Thread(() => StartSends(_sendTaskTokenSource.Token)) { Name = "HKMP chunk sender" }.Start();
+        new Thread(() => StartSends(token)) { Name = "HKMP chunk sender" }.Start();
     }
 
     /// <summary>
     /// Stop the chunk sender by cancelling the send task.
     /// </summary>
     public void Stop() {
-        _sendTaskTokenSource?.Cancel();
-        _sendTaskTokenSource?.Dispose();
-        _sendTaskTokenSource = null;
+        lock (_finishLock) {
+            _sendTaskTokenSource?.Cancel();
+            _sendTaskTokenSource?.Dispose();
+            _sendTaskTokenSource = null;
+        }
     }
 
     /// <summary>
@@ -158,10 +167,14 @@ internal abstract class ChunkSender {
     /// <summary>
     /// Mark a packet as finished, and invoke the finish callbacks if it was the last one.
     /// </summary>
-    private void OnPacketFinished() {
+    private void OnPacketFinished(CancellationToken cancellationToken) {
         Action callbacks;
 
         lock (_finishLock) {
+            if (cancellationToken.IsCancellationRequested) {
+                return;
+            }
+
             _numUnfinishedPackets -= 1;
             if (_numUnfinishedPackets > 0) {
                 return;
@@ -181,9 +194,8 @@ internal abstract class ChunkSender {
     public void EnqueuePacket(Packet.Packet packet) {
         lock (_finishLock) {
             _numUnfinishedPackets += 1;
+            _toSendPackets.Add(packet);
         }
-
-        _toSendPackets.Add(packet);
     }
 
     /// <summary>
@@ -232,108 +244,124 @@ internal abstract class ChunkSender {
     /// </summary>
     /// <param name="cancellationToken">The cancellation token for cancelling the sending process.</param>
     private void StartSends(CancellationToken cancellationToken) {
-        while (!cancellationToken.IsCancellationRequested) {
-            Packet.Packet packet;
-            try {
-                packet = _toSendPackets.Take(cancellationToken);
-            } catch (OperationCanceledException) {
-                continue;
-            }
-
-            // Clear the acknowledgements of the previous chunk, otherwise we would never finish sending this one
-            Array.Clear(_acked, 0, _acked.Length);
-            _currentSliceId = 0;
-            _numAckedSlices = 0;
-
-            //Logger.Debug("Successfully taken new packet from blocking collection, starting networking chunk");
-
-            Array.Clear(_sliceStopwatches, 0, _sliceStopwatches.Length);
-
-            var packetBytes = packet.ToArray();
-
-            _chunkSize = packetBytes.Length;
-            _numSlices = _chunkSize / ConnectionManager.MaxSliceSize;
-            if (_chunkSize % ConnectionManager.MaxSliceSize != 0) {
-                _numSlices += 1;
-            }
-
-            //Logger.Debug($"ChunkSize: {_chunkSize}, NumSlices: {_numSlices}");
-
-            // Skip over chunks that exceed the maximum size that our system can handle
-            if (_chunkSize > ConnectionManager.MaxChunkSize) {
-                Logger.Error($"Could not send packet that exceeds max chunk size: {_chunkSize}");
-                OnPacketFinished();
-                continue;
-            }
-
-            // Copy the raw bytes from the packet into the chunk data array
-            Array.Copy(packetBytes, _chunkData, _chunkSize);
-
-            _isSending = true;
-
-            do {
-                //Logger.Debug($"Sending next slice: {_currentSliceId}");
-                SendNextSlice();
-
-                // Obtain (or create) the stopwatch for the slice and start it
-                var sliceStopwatch = _sliceStopwatches[_currentSliceId];
-                if (sliceStopwatch == null) {
-                    sliceStopwatch = new Stopwatch();
-                    _sliceStopwatches[_currentSliceId] = sliceStopwatch;
-                }
-
-                sliceStopwatch.Restart();
-
-                if (!TryGetNextSliceToSend()) {
-                    //Logger.Debug($"All slices have been acked ({_numAckedSlices}), stopping sending slices");
-                    break;
-                }
-
-                long waitMillisNextSlice;
-
-                // Get the stopwatch for this slice, and check whether we have already sent this slice not too long ago
-                // If so, we wait longer before resending the slice. Otherwise, we default to the normal send rate.
-                sliceStopwatch = _sliceStopwatches[_currentSliceId];
-                if (sliceStopwatch == null) {
-                    waitMillisNextSlice = WaitMillisBetweenSlices;
-                } else {
-                    waitMillisNextSlice = WaitMillisResendSlice - sliceStopwatch.ElapsedMilliseconds;
-                    if (waitMillisNextSlice < 0) {
-                        waitMillisNextSlice = WaitMillisBetweenSlices;
-                    }
-                }
-
-                //Logger.Debug($"Waiting on handle for next slice: {waitMillisNextSlice}");
-                try {
-                    _sliceWaitHandle.Wait((int) waitMillisNextSlice, cancellationToken);
-                } catch (OperationCanceledException) {
-                    //Logger.Debug("Wait operation was cancelled, breaking");
-                    break;
-                }
-            } while (!cancellationToken.IsCancellationRequested);
-
-            //Logger.Debug($"Incrementing chunk ID to: {_chunkId + 1}");
-            _chunkId += 1;
-            _isSending = false;
-
-            if (!cancellationToken.IsCancellationRequested) {
-                OnPacketFinished();
-            }
+        if (cancellationToken.IsCancellationRequested) {
+            return;
         }
 
-        //Logger.Debug("Resetting values of chunk sender");
-        
-        // The loop is over when cancellation is requested, so we reset the variables after it
-        _isSending = false;
-        _chunkId = 0;
-        _chunkSize = 0;
-        _numSlices = 0;
-        _numAckedSlices = 0;
-        _currentSliceId = 0;
+        lock (_sendLock) {
+            if (cancellationToken.IsCancellationRequested) {
+                return;
+            }
 
-        for (var i = 0; i < _sliceStopwatches.Length; i++) {
-            _sliceStopwatches[i]?.Stop();
-            _sliceStopwatches[i] = null;
+            try {
+                while (!cancellationToken.IsCancellationRequested) {
+                    Packet.Packet packet;
+                    try {
+                        packet = _toSendPackets.Take(cancellationToken);
+                    } catch (OperationCanceledException) {
+                        continue;
+                    }
+
+                    // Clear the acknowledgements of the previous chunk, otherwise we would never finish sending this one
+                    Array.Clear(_acked, 0, _acked.Length);
+                    _currentSliceId = 0;
+                    _numAckedSlices = 0;
+
+                    //Logger.Debug("Successfully taken new packet from blocking collection, starting networking chunk");
+
+                    Array.Clear(_sliceStopwatches, 0, _sliceStopwatches.Length);
+
+                    var packetBytes = packet.ToArray();
+
+                    _chunkSize = packetBytes.Length;
+                    _numSlices = _chunkSize / ConnectionManager.MaxSliceSize;
+                    if (_chunkSize % ConnectionManager.MaxSliceSize != 0) {
+                        _numSlices += 1;
+                    }
+
+                    //Logger.Debug($"ChunkSize: {_chunkSize}, NumSlices: {_numSlices}");
+
+                    // Skip over chunks that exceed the maximum size that our system can handle
+                    if (_chunkSize > ConnectionManager.MaxChunkSize) {
+                        Logger.Error($"Could not send packet that exceeds max chunk size: {_chunkSize}");
+                        OnPacketFinished(cancellationToken);
+                        continue;
+                    }
+
+                    // Copy the raw bytes from the packet into the chunk data array
+                    Array.Copy(packetBytes, _chunkData, _chunkSize);
+
+                    _isSending = true;
+
+                    do {
+                        if (cancellationToken.IsCancellationRequested) {
+                            break;
+                        }
+
+                        //Logger.Debug($"Sending next slice: {_currentSliceId}");
+                        SendNextSlice();
+
+                        // Obtain (or create) the stopwatch for the slice and start it
+                        var sliceStopwatch = _sliceStopwatches[_currentSliceId];
+                        if (sliceStopwatch == null) {
+                            sliceStopwatch = new Stopwatch();
+                            _sliceStopwatches[_currentSliceId] = sliceStopwatch;
+                        }
+
+                        sliceStopwatch.Restart();
+
+                        if (!TryGetNextSliceToSend()) {
+                            //Logger.Debug($"All slices have been acked ({_numAckedSlices}), stopping sending slices");
+                            break;
+                        }
+
+                        long waitMillisNextSlice;
+
+                        // Get the stopwatch for this slice, and check whether we have already sent this slice not too long ago
+                        // If so, we wait longer before resending the slice. Otherwise, we default to the normal send rate.
+                        sliceStopwatch = _sliceStopwatches[_currentSliceId];
+                        if (sliceStopwatch == null) {
+                            waitMillisNextSlice = WaitMillisBetweenSlices;
+                        } else {
+                            waitMillisNextSlice = WaitMillisResendSlice - sliceStopwatch.ElapsedMilliseconds;
+                            if (waitMillisNextSlice < 0) {
+                                waitMillisNextSlice = WaitMillisBetweenSlices;
+                            }
+                        }
+
+                        //Logger.Debug($"Waiting on handle for next slice: {waitMillisNextSlice}");
+                        try {
+                            _sliceWaitHandle.Wait((int) waitMillisNextSlice, cancellationToken);
+                        } catch (OperationCanceledException) {
+                            //Logger.Debug("Wait operation was cancelled, breaking");
+                            break;
+                        }
+                    } while (!cancellationToken.IsCancellationRequested);
+
+                    //Logger.Debug($"Incrementing chunk ID to: {_chunkId + 1}");
+                    _chunkId += 1;
+                    _isSending = false;
+
+                    if (!cancellationToken.IsCancellationRequested) {
+                        OnPacketFinished(cancellationToken);
+                    }
+                }
+            } finally {
+                //Logger.Debug("Resetting values of chunk sender");
+
+                // The loop is over when cancellation is requested, so we reset the variables after it
+                _isSending = false;
+                _chunkId = 0;
+                _chunkSize = 0;
+                _numSlices = 0;
+                _numAckedSlices = 0;
+                _currentSliceId = 0;
+
+                for (var i = 0; i < _sliceStopwatches.Length; i++) {
+                    _sliceStopwatches[i]?.Stop();
+                    _sliceStopwatches[i] = null;
+                }
+            }
         }
     }
 

@@ -31,7 +31,12 @@ internal class UdpServerChannel : IServerChannel {
         Name = $"UDP:{port}";
 
         _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-        _socket.Bind(new IPEndPoint(localOnly ? IPAddress.Loopback : IPAddress.Any, port));
+        try {
+            _socket.Bind(new IPEndPoint(localOnly ? IPAddress.Loopback : IPAddress.Any, port));
+        } catch {
+            _socket.Close();
+            throw;
+        }
     }
 
     /// <inheritdoc />

@@ -135,42 +135,50 @@ internal class ModServerManager : ServerManager {
         // Stop first, because a running server still needs the old values to clean up
         Stop();
 
-        _isSharedWorld = saveMode.HasSharedWorld();
-
-        if (_isSharedWorld) {
-            // Get the global save data from the save manager, which obtains the global save data from the loaded
-            // save file that the user selected
-            ServerSaveData.GlobalSaveData = SaveManager.GetCurrentSaveData(true);
-            PlayerData.instance.SetIntInternal(ServerSaveData.GrubsVarName, ServerSaveData.UpdateGrubs());
-
-            // Then we import the player save data from the (potentially) loaded modded save file from the user selected
-            // save file
-            var storedData = _loadedLocalSaveData ?? new ServerSaveData();
-            ServerSaveData.PlayerSaveData = storedData.PlayerSaveData;
-            ServerSaveData.PlayerLocations = storedData.PlayerLocations;
-            ServerSaveData.GeoShares = storedData.GeoShares;
-            ServerSaveData.SharedItems = storedData.SharedItems;
-
-            // Lastly, we get the player save data from the save manager, which obtains the player save data from the
-            // loaded save file that the user selected. We add this data to the server save as the local player
-            ServerSaveData.PlayerSaveData[_modSettings.AuthKey] = SaveManager.GetCurrentSaveData(false);
-            ServerSaveData.SeparateTakenEssence(_modSettings.AuthKey);
-            SharedGeo.OwnerKey = _modSettings.AuthKey;
-        }
-
         var useSteam = hostMode != HostMode.Direct;
 
-        _hostMode = hostMode;
-        _sessionPin = useSteam ? JoinCode.CreatePin() : 0;
-        _wrongPins.Clear();
-        _routerPort = routerPort;
-        _netServer.EnableSteamP2P = useSteam;
-        _netServer.LocalOnlyUdp = hostMode is HostMode.SteamFriends or HostMode.CodeOnly;
+        try {
+            _isSharedWorld = saveMode.HasSharedWorld();
 
-        ShareSaves = _isSharedWorld;
-        OwnBosses = saveMode.HasOwnBosses();
+            if (_isSharedWorld) {
+                // Get the global save data from the save manager, which obtains the global save data from the loaded
+                // save file that the user selected
+                ServerSaveData.GlobalSaveData = SaveManager.GetCurrentSaveData(true);
+                PlayerData.instance.SetIntInternal(ServerSaveData.GrubsVarName, ServerSaveData.UpdateGrubs());
 
-        Start(port, saveMode.HasSharedEnemies());
+                // Then we import the player save data from the (potentially) loaded modded save file from the user selected
+                // save file
+                var storedData = _loadedLocalSaveData ?? new ServerSaveData();
+                ServerSaveData.PlayerSaveData = storedData.PlayerSaveData;
+                ServerSaveData.PlayerLocations = storedData.PlayerLocations;
+                ServerSaveData.GeoShares = storedData.GeoShares;
+                ServerSaveData.SharedItems = storedData.SharedItems;
+
+                // Lastly, we get the player save data from the save manager, which obtains the player save data from the
+                // loaded save file that the user selected. We add this data to the server save as the local player
+                ServerSaveData.PlayerSaveData[_modSettings.AuthKey] = SaveManager.GetCurrentSaveData(false);
+                ServerSaveData.SeparateTakenEssence(_modSettings.AuthKey);
+                SharedGeo.OwnerKey = _modSettings.AuthKey;
+            }
+
+            _hostMode = hostMode;
+            _sessionPin = useSteam ? JoinCode.CreatePin() : 0;
+            _wrongPins.Clear();
+            _routerPort = routerPort;
+            _netServer.EnableSteamP2P = useSteam;
+            _netServer.LocalOnlyUdp = hostMode is HostMode.SteamFriends or HostMode.CodeOnly;
+
+            ShareSaves = _isSharedWorld;
+            OwnBosses = saveMode.HasOwnBosses();
+
+            Start(port, saveMode.HasSharedEnemies());
+        } catch {
+            _isSharedWorld = false;
+            _sessionPin = 0;
+            routerPort?.Close();
+            _routerPort = null;
+            throw;
+        }
 
         var hasSteam = useSteam && _netServer.SteamAddress != null;
         var joinCode = _routerPort != null ? JoinCode.Encode(_routerPort.Address, _routerPort.Port, _sessionPin) :

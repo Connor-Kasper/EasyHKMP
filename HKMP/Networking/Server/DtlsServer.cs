@@ -73,6 +73,11 @@ internal class DtlsServer {
     public event Action<DtlsServerClient, byte[], int> DataReceivedEvent;
 
     /// <summary>
+    /// Event that is called when a client that is in use closed its DTLS connection.
+    /// </summary>
+    public event Action<DtlsServerClient> ClientClosedEvent;
+
+    /// <summary>
     /// The channels the server is currently listening on.
     /// </summary>
     public IReadOnlyList<IServerChannel> Channels => _channels;
@@ -147,11 +152,35 @@ internal class DtlsServer {
             return;
         }
 
-        InternalDisconnectClient(dtlsServerClient);
+        InternalDisconnectClient(dtlsServerClient, !dtlsServerClient.DatagramTransport.IsClosed);
     }
 
     /// <summary>
-    /// Mark the given client as in use, after which <see cref="DisconnectClient"/> has to be called for it.
+    /// Disconnect the given DTLS server client if it is still the active connection for its peer.
+    /// </summary>
+    /// <param name="dtlsServerClient">The DTLS server client to disconnect.</param>
+    /// <param name="closeChannel">Whether to close the peer's channel session as well.</param>
+    public void DisconnectClient(DtlsServerClient dtlsServerClient, bool closeChannel = true) {
+        if (dtlsServerClient == null) {
+            return;
+        }
+
+        bool isRemoved;
+        lock (_inUseLock) {
+            isRemoved = ((ICollection<KeyValuePair<PeerId, DtlsServerClient>>) _dtlsClients).Remove(
+                new KeyValuePair<PeerId, DtlsServerClient>(dtlsServerClient.Peer, dtlsServerClient)
+            );
+        }
+
+        if (!isRemoved) {
+            return;
+        }
+
+        InternalDisconnectClient(dtlsServerClient, closeChannel && !dtlsServerClient.DatagramTransport.IsClosed);
+    }
+
+    /// <summary>
+    /// Mark the given client as in use, after which <see cref="DisconnectClient(DtlsServerClient, bool)"/> has to be called for it.
     /// </summary>
     /// <param name="dtlsServerClient">The DTLS server client.</param>
     /// <returns>False if it is disconnected already. Its peer can have a new connection since then.</returns>
@@ -183,8 +212,34 @@ internal class DtlsServer {
         }
 
         Logger.Info($"Disconnecting {dtlsServerClient.Peer}, it connected but never sent anything");
-        InternalDisconnectClient(dtlsServerClient);
+        InternalDisconnectClient(dtlsServerClient, !dtlsServerClient.DatagramTransport.IsClosed);
         return true;
+    }
+
+    /// <summary>
+    /// Remove a client whose DTLS transport is already closed so its peer can start a new handshake without
+    /// closing the peer's channel session.
+    /// </summary>
+    /// <param name="dtlsServerClient">The closed DTLS server client.</param>
+    private void RemoveClosedClient(DtlsServerClient dtlsServerClient) {
+        bool isRemoved;
+        bool isInUse;
+        lock (_inUseLock) {
+            isRemoved = ((ICollection<KeyValuePair<PeerId, DtlsServerClient>>) _dtlsClients).Remove(
+                new KeyValuePair<PeerId, DtlsServerClient>(dtlsServerClient.Peer, dtlsServerClient)
+            );
+            isInUse = dtlsServerClient.IsInUse;
+        }
+
+        if (!isRemoved) {
+            return;
+        }
+
+        InternalDisconnectClient(dtlsServerClient, false);
+
+        if (isInUse) {
+            ClientClosedEvent?.Invoke(dtlsServerClient);
+        }
     }
 
     /// <summary>
@@ -192,12 +247,19 @@ internal class DtlsServer {
     /// for the client and close/cleanup the underlying DTLS objects and channel resources.
     /// </summary>
     /// <param name="dtlsServerClient">The DTLS server client to disconnect.</param>
-    private void InternalDisconnectClient(DtlsServerClient dtlsServerClient) {
+    /// <param name="closeChannel">Whether to close the peer's channel session as well.</param>
+    private void InternalDisconnectClient(DtlsServerClient dtlsServerClient, bool closeChannel = true) {
         dtlsServerClient.ReceiveLoopTokenSource?.Cancel();
         dtlsServerClient.ReceiveLoopTokenSource?.Dispose();
 
         dtlsServerClient.DtlsTransport?.Close();
         dtlsServerClient.DatagramTransport.Dispose();
+
+        if (!closeChannel ||
+            _pendingHandshakes.ContainsKey(dtlsServerClient.Peer) ||
+            _dtlsClients.ContainsKey(dtlsServerClient.Peer)) {
+            return;
+        }
 
         try {
             dtlsServerClient.Channel?.DisconnectPeer(dtlsServerClient.Peer);
@@ -232,18 +294,27 @@ internal class DtlsServer {
                 continue;
             }
 
-            ServerDatagramTransport serverDatagramTransport;
+            ServerDatagramTransport serverDatagramTransport = null;
             if (_dtlsClients.TryGetValue(peer, out var dtlsServerClient)) {
-                serverDatagramTransport = dtlsServerClient.DatagramTransport;
-            } else if (_pendingHandshakes.TryGetValue(peer, out var pending)) {
-                serverDatagramTransport = pending.Transport;
-            } else {
-                pending = TryStartHandshake(channel, peer, cancellationToken);
-                if (pending == null) {
-                    continue;
+                if (dtlsServerClient.DatagramTransport.IsClosed) {
+                    // The old connection is already closed, so let the new packet start a fresh handshake
+                    RemoveClosedClient(dtlsServerClient);
+                } else {
+                    serverDatagramTransport = dtlsServerClient.DatagramTransport;
                 }
+            }
 
-                serverDatagramTransport = pending.Transport;
+            if (serverDatagramTransport == null) {
+                if (_pendingHandshakes.TryGetValue(peer, out var pending)) {
+                    serverDatagramTransport = pending.Transport;
+                } else {
+                    pending = TryStartHandshake(channel, peer, cancellationToken);
+                    if (pending == null) {
+                        continue;
+                    }
+
+                    serverDatagramTransport = pending.Transport;
+                }
             }
 
             try {
@@ -400,6 +471,8 @@ internal class DtlsServer {
             } catch (TlsFatalAlert alert) {
                 Logger.Debug($"DtlsServerClient receive call TLS fatal alert: {alert.Message}");
                 continue;
+            } catch (ObjectDisposedException) {
+                break;
             }
 
             if (numReceived <= 0) {
@@ -413,6 +486,8 @@ internal class DtlsServer {
             }
         }
 
-        DisconnectUnusedClient(dtlsServerClient);
+        if (!DisconnectUnusedClient(dtlsServerClient) && !cancellationToken.IsCancellationRequested) {
+            ClientClosedEvent?.Invoke(dtlsServerClient);
+        }
     }
 }

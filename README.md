@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  Hollow Knight on Steam, on Windows, <a href="#steam-deck-and-linux">Steam Deck and Linux</a>, or from the <a href="#microsoft-store-and-xbox-app">Microsoft Store</a> on PC (no phone, console, Mac or GOG) &nbsp;·&nbsp; newest Hollow Knight, 1.5.12620 &nbsp;·&nbsp; you don't need Lumafly
+  Hollow Knight on Steam, on Windows, <a href="#steam-deck-and-linux">Steam Deck and Linux</a>, <a href="#mac">Mac</a> (new), or from the <a href="#microsoft-store-and-xbox-app">Microsoft Store</a> on PC (no phone, console or GOG) &nbsp;·&nbsp; newest Hollow Knight, 1.5.12620 &nbsp;·&nbsp; you don't need Lumafly
 </p>
 
 **On your phone?** This is a PC mod, so send yourself this page and open it on your PC later. Or send it to the friend you want to play with, you both need it anyway:
@@ -34,7 +34,7 @@ we both need it, on pc or steam deck (steam version). install it, then Start Mul
 
 | 1. Install | 2. Host | 3. Join |
 | --- | --- | --- |
-| [Download the zip](https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip), right-click it and choose **Extract All**, then double-click **Install**. Windows warns you because the installer isn't signed: click **More info**, then **Run anyway**. It copies your saves first.<br>**Steam Deck or Linux?** [Do this instead](#steam-deck-and-linux). | **Start Multiplayer > Host a game > My Steam friends**, then pick a save. Starting fresh? Pick an empty slot. Both beaten the game already? Set **Saves** to **Own files** and you each keep your own. | Your friend presses **Start Multiplayer > Join a Steam friend**, or types your join code. |
+| [Download the zip](https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip), right-click it and choose **Extract All**, then double-click **Install**. Windows warns you because the installer isn't signed: click **More info**, then **Run anyway**. It copies your saves first.<br>**Steam Deck, Linux or Mac?** [Steam Deck / Linux](#steam-deck-and-linux) · [Mac](#mac). | **Start Multiplayer > Host a game > My Steam friends**, then pick a save. Starting fresh? Pick an empty slot. Both beaten the game already? Set **Saves** to **Own files** and you each keep your own. | Your friend presses **Start Multiplayer > Join a Steam friend**, or types your join code. |
 
 Everyone who plays needs Easy HKMP. There's a message for your friend at the top of this page.
 
@@ -133,6 +133,25 @@ Run it again if you change the **Compatibility** setting of the game in Steam, b
 the game need different files. People on Windows, Linux and Steam Deck can all play together.
 
 **This part is new.** I tested the installer on Linux, but nobody has tried it on a real Steam Deck yet. If it doesn't work for you,
+[tell me](https://github.com/Connor-Kasper/EasyHKMP/issues) what it said.
+
+### Mac
+
+1. Open **Terminal** (press Command+Space, type Terminal and press Enter).
+2. Paste this line and press Enter:
+
+   ```
+   curl -fsSL https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/install-mac.sh | bash
+   ```
+3. When it says it's done, start Hollow Knight from Steam.
+
+You don't need `sudo` or launch options. It finds the Steam version of the game by itself and copies your saves to
+Documents first. You can read what it does in [`install-mac.sh`](installer/install-mac.sh).
+
+If macOS refuses to change files inside Hollow Knight, open **System Settings > Privacy & Security > App Management**,
+turn on **Terminal**, reopen Terminal and run the line again.
+
+**This part is new.** The installer is tested on a Mac, but nobody has told me yet how the game plays there. If something doesn't work,
 [tell me](https://github.com/Connor-Kasper/EasyHKMP/issues) what it said.
 
 ### Microsoft Store and Xbox app

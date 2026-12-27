@@ -167,7 +167,7 @@ internal class SkinPickerView : Component.Component {
     /// Show a name with the font of the menus, unless that does not have its letters.
     /// </summary>
     private static void SetName(Text text, string name) {
-        text.font = name.All(letter => letter == ' ' || UiFonts.MenuFont.HasCharacter(letter))
+        text.font = UiFonts.MenuFont != null && name.All(letter => letter == ' ' || UiFonts.MenuFont.HasCharacter(letter))
             ? UiFonts.MenuFont
             : UiFonts.UIFontRegular;
         text.text = name.Length > 60 ? name.Substring(0, 59) + "…" : name;

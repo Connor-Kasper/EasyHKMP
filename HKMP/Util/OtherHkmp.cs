@@ -160,7 +160,24 @@ internal static class OtherHkmp {
                 fontSize = Mathf.Max(16, Screen.height / 40), wordWrap = true, alignment = TextAnchor.MiddleCenter
             };
             var width = Screen.width * 0.6f;
-            GUI.Box(new Rect((Screen.width - width) / 2, Screen.height * 0.03f, width, Screen.height * 0.2f), Text, _style);
+            var height = Mathf.Max(Screen.height * 0.2f, _style.CalcHeight(new GUIContent(Text), width) + 20f);
+            GUI.Box(new Rect((Screen.width - width) / 2, Screen.height * 0.03f, width, height), Text, _style);
+        }
+    }
+
+    /// <summary>
+    /// Shows a message box on the title screen.
+    /// </summary>
+    /// <param name="text">The message to show.</param>
+    /// <returns>The created GameObject, or null if it could not be created.</returns>
+    public static GameObject ShowMessage(string text) {
+        try {
+            var gameObject = new GameObject("Easy HKMP message");
+            UnityEngine.Object.DontDestroyOnLoad(gameObject);
+            gameObject.AddComponent<Message>().Text = text;
+            return gameObject;
+        } catch (Exception) {
+            return null;
         }
     }
 
@@ -171,28 +188,28 @@ internal static class OtherHkmp {
     /// <param name="log">Writes to the ModLog.</param>
     /// <returns>The object with the message, or null if there is no other copy.</returns>
     public static GameObject CheckAtStart(Action<string> log) {
-        var ownDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-        var modsDir = Path.GetDirectoryName(ownDir);
-        List<string> others;
         try {
-            others = FindOtherCopies(modsDir, ownDir);
+            var ownDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+            var modsDir = Path.GetDirectoryName(ownDir);
+            if (string.IsNullOrEmpty(ownDir) || string.IsNullOrEmpty(modsDir)) {
+                return null;
+            }
+
+            var others = FindOtherCopies(modsDir, ownDir);
+            if (others.Count == 0) {
+                return null;
+            }
+
+            var names = string.Join(", ", others.Select(dir => "Mods/" + Path.GetFileName(dir)).ToArray());
+            log($"Another copy of HKMP is in {names}. With two, the Modding API starts neither of them");
+
+            return ShowMessage(
+                $"Easy HKMP can't start, because another copy of HKMP is in {names}.\n" +
+                "Close the game and run the installer of Easy HKMP again. It moves the other copy to Mods/Disabled."
+            );
         } catch (Exception e) {
             log($"Could not look for other copies of HKMP: {e.Message}");
             return null;
         }
-
-        if (others.Count == 0) {
-            return null;
-        }
-
-        var names = string.Join(", ", others.Select(dir => "Mods/" + Path.GetFileName(dir)).ToArray());
-        log($"Another copy of HKMP is in {names}. With two, the Modding API starts neither of them");
-
-        var gameObject = new GameObject("Easy HKMP message");
-        UnityEngine.Object.DontDestroyOnLoad(gameObject);
-        gameObject.AddComponent<Message>().Text =
-            $"Easy HKMP can't start, because another copy of HKMP is in {names}.\n" +
-            "Close the game and run the installer of Easy HKMP again. It moves the other copy to Mods/Disabled.";
-        return gameObject;
     }
 }

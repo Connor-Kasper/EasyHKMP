@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Hkmp.Logging;
 using Hkmp.Util;
 using Newtonsoft.Json;
 
@@ -67,13 +68,22 @@ internal class AuthKeyList {
     }
 
     /// <summary>
+    /// Whether this instance was deserialized with all required collections intact.
+    /// </summary>
+    protected virtual bool IsValid() => _approved != null;
+
+    /// <summary>
     /// Write this authentication key list to a file.
     /// </summary>
     protected void WriteToFile() {
-        FileUtil.WriteObjectToJsonFile(
-            this,
-            Path.Combine(FileUtil.GetCurrentPath(), FileName)
-        );
+        try {
+            FileUtil.WriteObjectToJsonFile(
+                this,
+                Path.Combine(FileUtil.GetCurrentPath(), FileName)
+            );
+        } catch (Exception e) {
+            Logger.Warn($"Could not write auth file \"{FileName}\": {e.Message}");
+        }
     }
 
     /// <summary>
@@ -99,14 +109,22 @@ internal class AuthKeyList {
     /// <typeparam name="T">The type of the auth key list.</typeparam>
     /// <returns>The loaded or fresh instance of the class.</returns>
     protected static T LoadFromFile<T>(Func<T> instantiator, string fileName) where T : AuthKeyList {
-        var filePath = Path.Combine(FileUtil.GetCurrentPath(), fileName);
-        if (File.Exists(filePath)) {
-            var loaded = FileUtil.LoadObjectFromJsonFile<T>(filePath);
+        try {
+            var filePath = Path.Combine(FileUtil.GetCurrentPath(), fileName);
+            if (File.Exists(filePath)) {
+                var loaded = FileUtil.LoadObjectFromJsonFile<T>(filePath);
 
-            if (loaded != null) {
-                loaded.FileName = fileName;
-                return loaded;
+                if (loaded != null && loaded.IsValid()) {
+                    loaded.FileName = fileName;
+                    return loaded;
+                }
+
+                // Kept, so that a list of bans or allowed players can still be repaired by hand
+                File.Copy(filePath, filePath + ".damaged", true);
+                Logger.Warn($"Auth file \"{fileName}\" is damaged, keeping it as \"{fileName}.damaged\" and creating a new one");
             }
+        } catch (Exception e) {
+            Logger.Warn($"Could not load auth file \"{fileName}\", creating a new one: {e.Message}");
         }
 
         var authKeyList = instantiator.Invoke();

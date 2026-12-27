@@ -37,6 +37,9 @@ internal class WhiteList : AuthKeyList {
         _preListed = new HashSet<string>();
     }
 
+    /// <inheritdoc />
+    protected override bool IsValid() => base.IsValid() && _preListed != null;
+
     /// <summary>
     /// Whether a given name is pre-listed.
     /// </summary>

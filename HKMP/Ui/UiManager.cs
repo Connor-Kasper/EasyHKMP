@@ -198,6 +198,11 @@ internal class UiManager : IUiManager {
     private bool _isOpeningMultiplayerMenu;
 
     /// <summary>
+    /// Whether the save slot menu is about to be shown.
+    /// </summary>
+    private bool _isOpeningSaveMenu;
+
+    /// <summary>
     /// The time in seconds that the main menu has to be shown before we open the multiplayer menu by ourselves. While the game
     /// switches between menus, it looks for a moment as if the previous one is still open.
     /// </summary>
@@ -244,6 +249,11 @@ internal class UiManager : IUiManager {
     /// save slot was selected (true) or the menu was exited through the back button (false). 
     /// </summary>
     private Action<bool> _saveSlotSelectedAction;
+
+    /// <summary>
+    /// Whether the player is choosing a save slot for hosting or joining.
+    /// </summary>
+    public bool IsSelectingSaveSlot => _saveSlotSelectedAction != null;
 
     #endregion
 
@@ -389,16 +399,27 @@ internal class UiManager : IUiManager {
         
         TryAddMultiplayerScreen();
 
-        _connectInterface.StartHostButtonPressed += (username, port, hostMode, routerPort) => {
-            SteamLobby.CancelJoin();
+        _connectInterface.HostRequested += () => {
+            _pendingSteamHost = null;
+            _pendingSteamError = null;
+        };
 
+        _connectInterface.StartHostButtonPressed += (username, port, hostMode, routerPort) => {
             OpenSaveSlotSelection(saveSelected => {
                 if (!saveSelected) {
                     routerPort?.Close();
                     return;
                 }
 
-                RequestServerStartHostEvent?.Invoke(port, hostMode, routerPort);
+                try {
+                    RequestServerStartHostEvent?.Invoke(port, hostMode, routerPort);
+                } catch (Exception e) {
+                    // The game loads the save already, so without this the player would think that friends can join
+                    Logger.Error($"Could not start hosting:\n{e}");
+                    InternalChatBox.AddMessage("Could not start hosting, so nobody can join. Quit to the menu and host again.");
+                    return;
+                }
+
                 RequestClientConnectEvent?.Invoke(LocalhostAddress, port, username, true);
             });
         };
@@ -502,6 +523,31 @@ internal class UiManager : IUiManager {
     }
 
     /// <summary>
+    /// Leave save slot selection, go back to the multiplayer menu and show why the connection ended.
+    /// </summary>
+    /// <param name="message">The reason to show in the multiplayer menu.</param>
+    public void ReturnToMultiplayerMenuFromSaveSelection(string message) {
+        EndSaveSlotSelection(false);
+        UM.StartCoroutine(ReturnToMultiplayerMenuRoutine(message));
+    }
+
+    private IEnumerator ReturnToMultiplayerMenuRoutine(string message) {
+        while (_isOpeningSaveMenu || _isOpeningMultiplayerMenu) {
+            yield return null;
+        }
+
+        if (SceneUtil.GetCurrentSceneName() != MainMenuScene) {
+            yield break;
+        }
+
+        if (!IsMultiplayerMenuOpen()) {
+            yield return UM.StartCoroutine(GoToMultiplayerMenu());
+        }
+
+        _connectInterface.ShowError(message);
+    }
+
+    /// <summary>
     /// Open the save slot selection screen (from the multiplayer connect menu) and execute the given callback when
     /// a save is selected.
     /// </summary>
@@ -567,6 +613,10 @@ internal class UiManager : IUiManager {
     /// or screen if they already exist.
     /// </summary>
     private void TryAddMultiplayerScreen() {
+        if (!UM || !UM.mainMenuButtons || !UM.mainMenuButtons.startButton) {
+            return;
+        }
+
         var btnParent = UM.mainMenuButtons.gameObject;
         if (!btnParent) {
             return;
@@ -593,10 +643,15 @@ internal class UiManager : IUiManager {
         startMultiBtn.transform.SetSiblingIndex(1);
 
         var autoLocalize = startMultiBtn.GetComponent<AutoLocalizeTextUI>();
-        autoLocalize.textKey = "StartMultiplayerBtn";
-        autoLocalize.RefreshTextFromLocalization();
+        if (autoLocalize) {
+            autoLocalize.textKey = "StartMultiplayerBtn";
+            autoLocalize.RefreshTextFromLocalization();
+        }
 
         var eventTrigger = startMultiBtn.GetComponent<EventTrigger>();
+        if (!eventTrigger) {
+            eventTrigger = startMultiBtn.AddComponent<EventTrigger>();
+        }
         eventTrigger.triggers.Clear();
         
         ChangeBtnTriggers(eventTrigger, () => UM.StartCoroutine(GoToMultiplayerMenu()));
@@ -686,6 +741,8 @@ internal class UiManager : IUiManager {
             yield return UM.StartCoroutine(UM.FadeOutCanvasGroup(UM.mainMenuScreen));
         } else if (UM.menuState == MainMenuState.SAVE_PROFILES) {
             yield return UM.StartCoroutine(UM.HideSaveProfileMenu());
+        } else if (UM.menuState != MainMenuState.DYNAMIC_MENU || UM.currentDynamicMenu != _connectMenu) {
+            yield return UM.StartCoroutine(UM.HideCurrentMenu());
         }
         
         IH.StartUIInput();
@@ -744,12 +801,17 @@ internal class UiManager : IUiManager {
             var isOpen = IsMultiplayerMenuOpen();
             readyTime = CanOpenMultiplayerMenu() ? readyTime + Time.unscaledDeltaTime : 0f;
 
-            if (_connectInterface.CanJoin && (isOpen || readyTime >= MenuReadyTime)) {
+            // Only another game replaces the one that we are connecting to, a message about a failed one waits
+            var canTake = _connectInterface.CanJoin && (_pendingSteamHost != null || !_connectInterface.IsConnecting);
+            if (canTake && (isOpen || readyTime >= MenuReadyTime)) {
                 var host = _pendingSteamHost;
                 var error = _pendingSteamError;
                 _pendingSteamHost = null;
                 _pendingSteamError = null;
                 readyTime = 0f;
+
+                // Replace a join that is already running
+                _connectInterface.CancelJoin();
 
                 if (!isOpen) {
                     // The player may have been choosing a save slot for hosting
@@ -821,14 +883,19 @@ internal class UiManager : IUiManager {
     /// Coroutine to go to the saves menu from the multiplayer menu. Used whenever the user selects to host a server.
     /// </summary>
     private IEnumerator GoToSaveMenu() {
-        _connectGroup.SetActive(false);
+        _isOpeningSaveMenu = true;
+        try {
+            _connectGroup.SetActive(false);
 
-        yield return UM.HideCurrentMenu();
+            yield return UM.HideCurrentMenu();
 
-        // The game does not know our menu, so it would hide it again, and take input before the save slots are completely shown.
-        // Choosing an empty slot in that time showed the modes of a new game on top of the save slots
-        UM.menuState = MainMenuState.SAVE_PROFILES;
-        yield return UM.GoToProfileMenu();
+            // The game does not know our menu, so it would hide it again, and take input before the save slots are completely shown.
+            // Choosing an empty slot in that time showed the modes of a new game on top of the save slots
+            UM.menuState = MainMenuState.SAVE_PROFILES;
+            yield return UM.GoToProfileMenu();
+        } finally {
+            _isOpeningSaveMenu = false;
+        }
 
         if (_saveSlotSelectedAction == null) {
             // The player went back already

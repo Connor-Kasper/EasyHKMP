@@ -58,7 +58,8 @@ internal static class SteamP2P {
             return true;
         } catch (Exception e) {
             // These mean that the files of Steam are not there. Others can have reasons that go away, like Steam not running
-            IsMissing |= e is DllNotFoundException or FileNotFoundException or TypeLoadException;
+            IsMissing |= e is DllNotFoundException or FileNotFoundException or FileLoadException
+                or TypeLoadException or BadImageFormatException;
             error = $"Steamworks unavailable ({e.GetType().Name}: {e.Message})";
             return false;
         }

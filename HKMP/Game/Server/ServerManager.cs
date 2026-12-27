@@ -475,7 +475,7 @@ internal abstract class ServerManager : IServerManager {
         // Stop existing server
         if (_netServer.IsStarted) {
             Logger.Info("Server was running, shutting it down before starting");
-            _netServer.Stop();
+            Stop();
         }
 
         _kickedPlayers.Clear();
@@ -498,8 +498,14 @@ internal abstract class ServerManager : IServerManager {
         // Nothing of an earlier session, also not what came in while it stopped
         _entityData.Clear();
 
-        // Start server again with given port
-        _netServer.Start(port);
+        try {
+            // Start server again with given port
+            _netServer.Start(port);
+        } catch {
+            DeregisterCommands();
+            DeregisterPacketHandlers();
+            throw;
+        }
     }
 
     /// <summary>

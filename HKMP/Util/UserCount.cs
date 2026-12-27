@@ -53,12 +53,17 @@ internal static class UserCount {
         }
 
         _countingPerson = true;
-        MonoBehaviourUtil.Instance.StartCoroutine(Download(PersonFile, isCounted => {
+        try {
+            MonoBehaviourUtil.Instance.StartCoroutine(Download(PersonFile, isCounted => {
+                _countingPerson = false;
+                if (isCounted) {
+                    _settings.Counted = true;
+                }
+            }));
+        } catch (Exception e) {
             _countingPerson = false;
-            if (isCounted) {
-                _settings.Counted = true;
-            }
-        }));
+            Logger.Warn($"Could not start counting this player: {e.Message}");
+        }
     }
 
     /// <summary>
@@ -72,12 +77,17 @@ internal static class UserCount {
         }
 
         _countingDay = true;
-        MonoBehaviourUtil.Instance.StartCoroutine(Download($"day-{day}.txt", isCounted => {
+        try {
+            MonoBehaviourUtil.Instance.StartCoroutine(Download($"day-{day}.txt", isCounted => {
+                _countingDay = false;
+                if (isCounted) {
+                    _settings.LastCountedDay = day;
+                }
+            }));
+        } catch (Exception e) {
             _countingDay = false;
-            if (isCounted) {
-                _settings.LastCountedDay = day;
-            }
-        }));
+            Logger.Warn($"Could not start counting today's play: {e.Message}");
+        }
     }
 
     /// <summary>

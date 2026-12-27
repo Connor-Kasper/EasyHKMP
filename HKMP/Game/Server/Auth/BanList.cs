@@ -24,6 +24,9 @@ internal class BanList : AuthKeyList {
         _ipAddresses = new HashSet<string>();
     }
 
+    /// <inheritdoc />
+    protected override bool IsValid() => base.IsValid() && _ipAddresses != null;
+
     /// <summary>
     /// Whether a given IP address is banned.
     /// </summary>

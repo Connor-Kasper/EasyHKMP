@@ -27,9 +27,9 @@ internal sealed class LobbyJoin {
     }
 
     /// <summary>
-    /// The lobbies that we stopped waiting for.
+    /// The numbers of joins that we stopped waiting for.
     /// </summary>
-    private readonly HashSet<ulong> _abandonedLobbies = [];
+    private readonly HashSet<int> _abandonedJoins = [];
 
     /// <summary>
     /// The lobby that we are joining, or 0 if none.
@@ -68,14 +68,18 @@ internal sealed class LobbyJoin {
     /// <summary>
     /// Handle an answer of Steam.
     /// </summary>
+    /// <param name="number">The number from <see cref="TryStart"/>.</param>
     /// <param name="lobby">The ID of the lobby.</param>
-    public Answer OnAnswer(ulong lobby) {
-        if (IsJoining && lobby == _lobby) {
+    /// <param name="isEntered">Whether we are in the lobby now.</param>
+    public Answer OnAnswer(int number, ulong lobby, bool isEntered) {
+        // If the player chose the same friend again, being in the lobby is enough, no matter for which of the two tries
+        if (IsJoining && (number == _number || isEntered && lobby == _lobby)) {
+            _abandonedJoins.Remove(number);
             _lobby = 0;
             return Answer.Use;
         }
 
-        return _abandonedLobbies.Remove(lobby) ? Answer.Leave : Answer.Ignore;
+        return _abandonedJoins.Remove(number) ? Answer.Leave : Answer.Ignore;
     }
 
     /// <summary>
@@ -97,7 +101,7 @@ internal sealed class LobbyJoin {
     /// </summary>
     public void Cancel() {
         if (IsJoining) {
-            _abandonedLobbies.Add(_lobby);
+            _abandonedJoins.Add(_number);
         }
 
         _lobby = 0;

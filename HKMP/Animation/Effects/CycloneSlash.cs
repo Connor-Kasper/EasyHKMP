@@ -3,6 +3,7 @@ using Hkmp.Game.Client.Skin;
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
+using Logger = Hkmp.Logging.Logger;
 
 namespace Hkmp.Animation.Effects;
 
@@ -17,8 +18,19 @@ internal class CycloneSlash : ParryableEffect {
     private readonly GameObject _tinkBlockEffect;
 
     public CycloneSlash() {
-        var cycloneTink = HkmpMod.PreloadedObjects["GG_Sly"]["Battle Scene/Sly Boss/Cyclone Tink"];
-        _tinkBlockEffect = cycloneTink.GetComponent<TinkEffect>().blockEffect;
+        GameObject cycloneTink = null;
+        if (HkmpMod.PreloadedObjects != null &&
+            HkmpMod.PreloadedObjects.TryGetValue("GG_Sly", out var slyObjects) &&
+            slyObjects != null) {
+            slyObjects.TryGetValue("Battle Scene/Sly Boss/Cyclone Tink", out cycloneTink);
+        }
+
+        var tinkEffect = cycloneTink != null ? cycloneTink.GetComponent<TinkEffect>() : null;
+        if (tinkEffect != null) {
+            _tinkBlockEffect = tinkEffect.blockEffect;
+        } else {
+            Logger.Warn("Preloaded object 'GG_Sly/Battle Scene/Sly Boss/Cyclone Tink' is missing; PvP cyclone tink effect will be disabled");
+        }
     }
     
     /// <inheritdoc/>
@@ -69,10 +81,12 @@ internal class CycloneSlash : ParryableEffect {
 
         var damage = ServerSettings.CycloneSlashDamage;
         if (ServerSettings.IsPvpEnabled) {
-            var tinkL = hitLComponent.AddComponent<TinkEffect>();
-            var tinkR = hitRComponent.AddComponent<TinkEffect>();
-            tinkL.blockEffect = _tinkBlockEffect;
-            tinkR.blockEffect = _tinkBlockEffect;
+            if (_tinkBlockEffect != null) {
+                var tinkL = hitLComponent.AddComponent<TinkEffect>();
+                var tinkR = hitRComponent.AddComponent<TinkEffect>();
+                tinkL.blockEffect = _tinkBlockEffect;
+                tinkR.blockEffect = _tinkBlockEffect;
+            }
             
             if (ShouldDoDamage && damage != 0) {
                 hitLComponent.AddComponent<DamageHero>().damageDealt = damage;

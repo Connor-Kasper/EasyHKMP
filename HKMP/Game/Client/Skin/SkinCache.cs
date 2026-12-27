@@ -18,9 +18,11 @@ internal static class SkinCache {
     private const long MaxTotalSize = 400 * 1024 * 1024;
 
     /// <summary>
-    /// The full path of the folder.
+    /// The full path of the folder, or null if the mod folder could not be determined.
     /// </summary>
-    private static readonly string FolderPath = Path.Combine(SkinLoader.ModFolderPath, "SkinCache");
+    private static readonly string FolderPath = SkinLoader.ModFolderPath == null
+        ? null
+        : Path.Combine(SkinLoader.ModFolderPath, "SkinCache");
 
     /// <summary>
     /// Object to lock asynchronous accesses to the files.
@@ -32,6 +34,10 @@ internal static class SkinCache {
     /// </summary>
     /// <returns>The files, or null if the skin is not here or damaged.</returns>
     public static SkinFiles Get(string hash) {
+        if (FolderPath == null) {
+            return null;
+        }
+
         var (knightPath, sprintPath, spellsHashPath) = GetPaths(hash);
 
         lock (Lock) {
@@ -65,6 +71,10 @@ internal static class SkinCache {
     /// </summary>
     /// <returns>The files, or null if they can't be stored.</returns>
     public static SkinFiles Store(SkinPackage package) {
+        if (FolderPath == null) {
+            return null;
+        }
+
         var (knightPath, sprintPath, spellsHashPath) = GetPaths(package.Hash);
 
         lock (Lock) {
@@ -99,6 +109,10 @@ internal static class SkinCache {
     /// </summary>
     /// <returns>The full paths of the files, or null if they can't be stored.</returns>
     public static string[] StoreSpells(string hash, SkinSpells spells) {
+        if (FolderPath == null) {
+            return null;
+        }
+
         var paths = GetSpellPaths(hash);
 
         lock (Lock) {

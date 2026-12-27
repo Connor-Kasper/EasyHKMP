@@ -25,7 +25,7 @@ internal class UdpClientDatagramTransport : ClientDatagramTransport {
     /// <summary>
     /// The socket with which to send and over which to receive data.
     /// </summary>
-    private Socket _socket;
+    private volatile Socket _socket;
 
     public UdpClientDatagramTransport(string address, int port) {
         _address = address;
@@ -63,6 +63,10 @@ internal class UdpClientDatagramTransport : ClientDatagramTransport {
             Logger.Debug("SocketException with error code interrupted");
             return TransportClosed;
         } catch (SocketException e) {
+            if (_socket == null) {
+                return TransportClosed;
+            }
+
             Logger.Error(
                 $"UDP Socket exception, ErrorCode: {e.ErrorCode}, Socket ErrorCode: {e.SocketErrorCode}, Exception:\n{e}");
             return 0;
@@ -77,14 +81,17 @@ internal class UdpClientDatagramTransport : ClientDatagramTransport {
         try {
             _socket?.Send(buf, off, len, SocketFlags.None);
         } catch (SocketException e) when (e.SocketErrorCode is SocketError.ConnectionRefused or SocketError.ConnectionReset) {
-            // On Linux this is the answer to an earlier packet that nobody received. The timeouts decide what to do then
+            // On Linux and macOS this is the answer to an earlier packet that nobody received. The timeouts decide what to do then
             Logger.Debug($"The other side does not listen: {e.SocketErrorCode}");
+        } catch (ObjectDisposedException) {
+            // Socket was closed concurrently, ignore
         }
     }
 
     /// <inheritdoc />
     public override void Shutdown() {
-        _socket?.Close();
+        var socket = _socket;
         _socket = null;
+        socket?.Close();
     }
 }

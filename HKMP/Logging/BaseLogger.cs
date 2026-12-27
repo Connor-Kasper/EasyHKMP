@@ -20,6 +20,9 @@ public abstract class BaseLogger : ILogger {
 
         do {
             var methodBase = new StackFrame(skipFrames, false).GetMethod();
+            if (methodBase == null) {
+                return "Unknown";
+            }
 
             declaringType = methodBase.DeclaringType;
             if (declaringType == null) {
