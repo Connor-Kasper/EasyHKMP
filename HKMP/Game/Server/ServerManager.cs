@@ -675,6 +675,12 @@ internal abstract class ServerManager : IServerManager {
 
         Logger.Info($"Received EnterScene data from ({id}, {playerData.Username}), new scene: {newSceneName}");
 
+        // Otherwise, the player would be in the wrong scene for everyone, and not be seen until they enter another one
+        if (playerData.IsOldVisit(playerEnterScene.Visit)) {
+            Logger.Info("  Player has entered another scene since then, ignoring");
+            return;
+        }
+
         // The leave scene data may arrive later, and is not sent for some scenes. If the player is still the scene host of
         // the old scene, the status would otherwise be mixed up with the new scene. That scene can also be the same one, entered again
         if (playerData.CurrentScene.Length > 0 &&

@@ -82,7 +82,19 @@ internal class ServerPlayerData : IServerPlayer {
     /// <summary>
     /// The number of the last visit of this player to a scene that we know of. Each player counts their own visits.
     /// </summary>
-    public ushort SceneVisit { get; set; }
+    public ushort SceneVisit {
+        get => _sceneVisit ?? 0;
+        set => _sceneVisit = value;
+    }
+
+    private ushort? _sceneVisit;
+
+    /// <summary>
+    /// Whether the player has entered another scene after the visit with the given number. What is lost on the way is sent
+    /// again and can arrive after newer data. The numbers start from 0 again at some point.
+    /// </summary>
+    /// <param name="visit">The number of the visit.</param>
+    public bool IsOldVisit(ushort visit) => _sceneVisit.HasValue && unchecked((short) (visit - _sceneVisit.Value)) < 0;
 
     /// <summary>
     /// Whether this player is the host of their current scene.

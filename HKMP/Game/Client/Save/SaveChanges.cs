@@ -1,4 +1,5 @@
 // Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using System.Collections;
 using System.Linq;
 using Hkmp.Util;
 using HutongGames.PlayMaker;
@@ -109,6 +110,27 @@ internal class SaveChanges {
             return;
         }
         
+        // The cage and the locks of the pantheon doors only look at the player data when the room is loaded
+        if (name == "bossDoorCageUnlocked") {
+            foreach (var cage in Object.FindObjectsOfType<BossDoorCage>()) {
+                if (cage.playerData == name && PlayerData.instance.GetBoolInternal(name)) {
+                    OpenPantheonCage(cage);
+                }
+            }
+
+            return;
+        }
+
+        if (name.StartsWith("bossDoorStateTier")) {
+            foreach (var door in Object.FindObjectsOfType<BossSequenceDoor>()) {
+                if (door.playerDataString == name) {
+                    UpdatePantheonDoor(door);
+                }
+            }
+
+            return;
+        }
+
         var currentScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
         
         if (name == "crossroadsMawlekWall" && currentScene == "Crossroads_33") {
@@ -477,6 +499,69 @@ internal class SaveChanges {
             var fsm = go.LocateMyFSM("Activate Lantern");
             
                         fsm.SetState("Impact");
+        }
+    }
+
+    /// <summary>
+    /// Open the cage in front of a pantheon door that another player opened. The cage can't do it by itself anymore, because it
+    /// does nothing if the player data says that it is open already.
+    /// </summary>
+    /// <param name="cage">The cage.</param>
+    private static void OpenPantheonCage(BossDoorCage cage) {
+        var animator = cage.GetComponent<Animator>();
+
+        // If the local player opened it at the same moment, it opens already
+        animator.Update(0f);
+        if (animator.GetCurrentAnimatorStateInfo(0).IsName("Unlock")) {
+            return;
+        }
+
+        Logger.Info("Opening the pantheon cage that another player opened");
+
+        // The events hold the local player in place and shake the screen, wherever they are in the room. The cage also has to
+        // open when it can't be seen
+        animator.fireEvents = false;
+        animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+        animator.Play("Unlock");
+    }
+
+    /// <summary>
+    /// Update a pantheon door in the current scene with the state from the player data. It has its own copy of it.
+    /// </summary>
+    /// <param name="door">The door.</param>
+    private static void UpdatePantheonDoor(BossSequenceDoor door) {
+        var completion = PlayerData.instance.GetVariable<BossSequenceDoor.Completion>(door.playerDataString);
+        var wasUnlocked = door.CurrentCompletion.unlocked;
+        ReflectionHelper.SetField(door, "completion", completion);
+
+        if (!completion.unlocked) {
+            return;
+        }
+
+        ReflectionHelper.CallMethod(door, "SetDisplayState", completion);
+
+        // If the door waits for the player to come close, it still breaks its lock then, like in the game of the other player
+        if (!wasUnlocked && !ReflectionHelper.GetField<BossSequenceDoor, bool>(door, "doUnlockSequence")) {
+            door.StartCoroutine(UnlockPantheonDoor(door));
+        }
+    }
+
+    /// <summary>
+    /// Show a pantheon door without its lock, once the local player doesn't look at the lock anymore. They would not get the
+    /// control back if it was gone before.
+    /// </summary>
+    /// <param name="door">The door.</param>
+    private static IEnumerator UnlockPantheonDoor(BossSequenceDoor door) {
+        while (HeroController.SilentInstance && HeroController.SilentInstance.controlReqlinquished) {
+            yield return null;
+        }
+
+        if (door.lockSet) {
+            door.lockSet.SetActive(false);
+        }
+
+        if (door.unlockedSet) {
+            door.unlockedSet.SetActive(true);
         }
     }
 

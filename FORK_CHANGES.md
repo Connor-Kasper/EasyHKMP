@@ -420,5 +420,12 @@ Changes made in December 2026:
 - Fixed: when the last data of a player arrived just after they left, the host made a new player out of it, and coming back
   did not work the first time.
 - Changed: leaving the multiplayer menu stops joining. Before, the game could start later while the player did something else.
+- Fixed: the cage in front of the fourth pantheon only opened for the player who opened it. The others had to leave the room and
+  come back. What the others open or complete also counts for the pantheon doors right away, without loading the room again, and
+  the lock that a player breaks counts for everyone, no matter who of them was in the room first.
+- Fixed: a player could stay invisible for the others after changing rooms on a bad connection. When the news about a room was
+  lost and sent again, it could arrive after the news about the next room, and the host then put the player in the wrong one.
+- Fixed: what was sent in the moment a player joined could be lost, such as the room they are in or that someone else joined.
+- Fixed: a player whose data arrived at the moment the host stopped could not join the next game of that host.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.

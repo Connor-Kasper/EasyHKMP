@@ -17,6 +17,8 @@ internal static class GuestProgress {
         "flamesCollected" => scene is "Room_spider_small" or "Grimm_Main_Tent",
         // The spirits that are freed with the Dream Nail. Each of them is saved too, so it can't be counted twice
         "gladeGhostsKilled" => scene is "Cliffs_05" or "Fungus1_24" or "Fungus3_23" or "Hive_05" or "RestingGrounds_08" or "Ruins_Bathhouse" or "Ruins_Elevator" or "Town",
+        // The locks of the pantheon doors break for the player who walks up to them. Pantheons are completed in other rooms
+        "bossDoorStateTier1" or "bossDoorStateTier2" or "bossDoorStateTier3" or "bossDoorStateTier4" or "bossDoorStateTier5" => scene is "GG_Atrium" or "GG_Atrium_Roof",
         _ => false
     };
 }

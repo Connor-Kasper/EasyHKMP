@@ -124,13 +124,14 @@ internal class PacketManager {
     /// <param name="packetId">The client packet ID for this data.</param>
     /// <param name="packetData">The packet data instance.</param>
     private void ExecuteClientUpdatePacketHandler(ClientUpdatePacketId packetId, IPacketData packetData) {
-        if (!_clientUpdatePacketHandlers.TryGetValue(packetId, out var handler)) {
-            Logger.Error($"There is no client update packet handler registered for ID: {packetId}");
-            return;
-        }
-
         // Invoke the packet handler for this ID on the Unity main thread
         ThreadUtil.RunActionOnMainThread(() => {
+            // Right after we connected, the main thread registers the handlers before it gets here, so only look now
+            if (!_clientUpdatePacketHandlers.TryGetValue(packetId, out var handler)) {
+                Logger.Error($"There is no client update packet handler registered for ID: {packetId}");
+                return;
+            }
+
             try {
                 handler.Invoke(packetData);
             } catch (Exception e) {
@@ -504,18 +505,15 @@ internal class PacketManager {
         var addonPacketIdMessage = $"for addon ID {addonId} and packet ID {packetId}";
         var noHandlerWarningMessage =
             $"There is no client addon update packet handler registered {addonPacketIdMessage}";
-        if (!_clientAddonUpdatePacketHandlers.TryGetValue(addonId, out var addonPacketHandlers)) {
-            Logger.Warn(noHandlerWarningMessage);
-            return;
-        }
-
-        if (!addonPacketHandlers.TryGetValue(packetId, out var handler)) {
-            Logger.Warn(noHandlerWarningMessage);
-            return;
-        }
 
         // Invoke the packet handler on the Unity main thread
         ThreadUtil.RunActionOnMainThread(() => {
+            if (!_clientAddonUpdatePacketHandlers.TryGetValue(addonId, out var addonPacketHandlers)
+                || !addonPacketHandlers.TryGetValue(packetId, out var handler)) {
+                Logger.Warn(noHandlerWarningMessage);
+                return;
+            }
+
             try {
                 handler.Invoke(packetData);
             } catch (Exception e) {

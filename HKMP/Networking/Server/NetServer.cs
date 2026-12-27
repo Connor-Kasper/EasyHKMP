@@ -118,6 +118,17 @@ internal class NetServer : INetServer {
     /// </summary>
     public string SteamAddress { get; private set; }
 
+    /// <summary>
+    /// Lock for making new clients. A client that is made while the server stops would be left over, and its player would not
+    /// get an answer from the next server.
+    /// </summary>
+    private readonly object _newClientLock = new();
+
+    /// <summary>
+    /// Whether new clients can be made, which is until the server starts to stop.
+    /// </summary>
+    private bool _acceptsClients;
+
     public NetServer(PacketManager packetManager) {
         _packetManager = packetManager;
 
@@ -148,6 +159,9 @@ internal class NetServer : INetServer {
         
         Logger.Info($"Starting NetServer on port {port}");
         IsStarted = true;
+        lock (_newClientLock) {
+            _acceptsClients = true;
+        }
         
         var channels = new List<IServerChannel> { new UdpServerChannel(port, LocalOnlyUdp) };
 
@@ -231,17 +245,19 @@ internal class NetServer : INetServer {
 
             // The last data of a client can still be waiting after it left. A new client for that would take the place of the
             // next connection of the same player, who then gets no answer
-            if (!_dtlsServer.TryUseClient(dtlsServerClient)) {
-                Logger.Debug($"Ignoring data of a closed connection from {peer}");
-                return;
+            lock (_newClientLock) {
+                if (!_acceptsClients || !_dtlsServer.TryUseClient(dtlsServerClient)) {
+                    Logger.Debug($"Ignoring data of a closed connection from {peer}");
+                    return;
+                }
+
+                Logger.Info(
+                    $"Received packet from unknown client with address: {peer}, creating new client");
+
+                // We didn't find a client with the given address, so we assume it is a new client
+                // that wants to connect
+                client = CreateNewClient(dtlsServerClient);
             }
-
-            Logger.Info(
-                $"Received packet from unknown client with address: {peer}, creating new client");
-
-            // We didn't find a client with the given address, so we assume it is a new client
-            // that wants to connect
-            client = CreateNewClient(dtlsServerClient);
         }
 
         var packets = PacketManager.HandleReceivedData(
@@ -390,12 +406,15 @@ internal class NetServer : INetServer {
         ConnectionRequestEvent?.Invoke(client, clientInfo, serverInfo);
 
         if (serverInfo.ConnectionResult == ServerConnectionResult.Accepted) {
-            Logger.Debug($"Connection request for client ID {clientId} was accepted, finishing connection sends, then registering client");
+            Logger.Debug($"Connection request for client ID {clientId} was accepted, registering client, then finishing connection sends");
+
+            // Not only when the sends are finished: we can learn later than the client that it has everything, and what it sent
+            // in the meantime, such as the scene that it entered, would be confirmed but lost
+            client.IsRegistered = true;
 
             client.ConnectionManager.FinishConnection(() => {
-                Logger.Debug("Connection has finished sending data, registering client");
+                Logger.Debug("Connection has finished sending data");
                 
-                client.IsRegistered = true;
                 client.ConnectionManager.StopAcceptingConnection();
             });
         } else {
@@ -430,6 +449,10 @@ internal class NetServer : INetServer {
     /// </summary>
     public void Stop() {
         Logger.Info("Stopping NetServer");
+
+        lock (_newClientLock) {
+            _acceptsClients = false;
+        }
         
         // Clean up existing clients
         foreach (var client in _clientsByPeer.Values) {

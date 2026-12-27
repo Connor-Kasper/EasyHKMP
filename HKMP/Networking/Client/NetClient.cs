@@ -96,6 +96,12 @@ internal class NetClient : INetClient {
     private byte[] _leftoverData;
 
     /// <summary>
+    /// Update packets that arrived while we were still connecting. The server does not send their data again, so they are
+    /// handled once we are connected.
+    /// </summary>
+    private readonly List<ClientUpdatePacket> _earlyPackets = [];
+
+    /// <summary>
     /// The current attempt to connect, or null if we are connected or not connecting.
     /// </summary>
     private volatile ConnectAttempt _attempt;
@@ -184,6 +190,9 @@ internal class NetClient : INetClient {
 
         ConnectionStatus = ClientConnectionStatus.Connecting;
         _leftoverData = null;
+        lock (_earlyPackets) {
+            _earlyPackets.Clear();
+        }
 
         var attempt = new ConnectAttempt(transport);
         _attempt = attempt;
@@ -341,8 +350,12 @@ internal class NetClient : INetClient {
 
             // Then, if we are already connected to a server, we let the packet manager handle the rest of the packet
             // data
-            if (ConnectionStatus == ClientConnectionStatus.Connected) {
-                _packetManager.HandleClientUpdatePacket(clientUpdatePacket);
+            lock (_earlyPackets) {
+                if (ConnectionStatus == ClientConnectionStatus.Connected) {
+                    _packetManager.HandleClientUpdatePacket(clientUpdatePacket);
+                } else if (packetData.Count > 0 || clientUpdatePacket.GetAddonPacketData().Count > 0) {
+                    _earlyPackets.Add(clientUpdatePacket);
+                }
             }
         }
     }
@@ -365,23 +378,33 @@ internal class NetClient : INetClient {
             UpdateManager.TimeoutEvent -= OnConnectTimedOut;
             UpdateManager.TimeoutEvent += OnUpdateTimedOut;
 
-            ConnectionStatus = ClientConnectionStatus.Connected;
+            // Data is received on another thread. The main thread has to handle the connection before any of it
+            lock (_earlyPackets) {
+                ConnectionStatus = ClientConnectionStatus.Connected;
 
-            // Invoke callback if it exists on the main thread of Unity
-            ThreadUtil.RunActionOnMainThread(() => {
-                if (_attempt != attempt) {
-                    return;
+                // Invoke callback if it exists on the main thread of Unity
+                ThreadUtil.RunActionOnMainThread(() => {
+                    if (_attempt != attempt) {
+                        return;
+                    }
+
+                    // The player can still cancel until now, because that happens on the main thread too
+                    if (attempt.IsCancelled) {
+                        LeaveAfterCancel(attempt);
+                        return;
+                    }
+
+                    _attempt = null;
+                    ConnectEvent?.Invoke(serverInfo);
+                });
+
+                foreach (var packet in _earlyPackets) {
+                    _packetManager.HandleClientUpdatePacket(packet);
                 }
 
-                // The player can still cancel until now, because that happens on the main thread too
-                if (attempt.IsCancelled) {
-                    LeaveAfterCancel(attempt);
-                    return;
-                }
+                _earlyPackets.Clear();
+            }
 
-                _attempt = null;
-                ConnectEvent?.Invoke(serverInfo);
-            });
             return;
         }
 
