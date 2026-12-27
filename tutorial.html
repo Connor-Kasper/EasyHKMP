@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How to install Easy HKMP - video tutorial</title>
+<meta name="description" content="Short videos that show how to copy your Hollow Knight saves and install Easy HKMP, the free co-op mod.">
+<link rel="canonical" href="https://connor-kasper.github.io/EasyHKMP/tutorial.html">
+<meta property="og:title" content="How to install Easy HKMP">
+<meta property="og:description" content="Copy your saves, install the mod, play Hollow Knight with your friends.">
+<meta property="og:image" content="https://connor-kasper.github.io/EasyHKMP/card.jpg">
+<meta name="theme-color" content="#061a1d">
+<style>
+:root{color-scheme:dark;--bg:#061a1d;--mid:#0a2c2c;--ink:#eef6f1;--soft:#b9d3ca;--gold:#ffc37a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 system-ui,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Constantia,"Palatino Linotype",Palatino,Georgia,serif;line-height:1.1;text-wrap:balance;margin:0}
+h1{font-size:clamp(36px,5.2vw,58px)}h2{font-size:clamp(28px,3.4vw,38px);margin-bottom:18px}h3{font-size:22px;margin-bottom:6px}
+p{margin:0 0 14px;max-width:66ch}a{color:var(--gold)}img,video{display:block;width:100%;height:auto}
+.hero{display:grid;grid-template-columns:1.1fr 1fr;align-items:center;gap:clamp(16px,3vw,48px)}
+.hero img{height:min(78vh,600px);object-fit:cover;-webkit-mask:linear-gradient(90deg,#000 94%,transparent);mask:linear-gradient(90deg,#000 94%,transparent)}
+.hero div{padding:32px max(5vw,20px) 32px 0}.hero p{font-size:19px;color:var(--soft);margin:16px 0 22px}
+.band{padding:clamp(36px,5vw,72px) max(5vw,20px)}.band>*{max-width:1120px;margin-inline:auto}.mid{background:var(--mid)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:12px 26px;border:2px solid var(--gold);border-radius:8px;background:var(--gold);color:#1c1204;font-weight:600;font-size:18px;line-height:1.2;font-family:inherit;text-decoration:none;cursor:pointer;margin:0 10px 12px 0}
+.btn.alt{background:none;color:var(--gold)}.btn:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #fff;outline-offset:3px}
+small{color:var(--soft);font-size:15px;display:block}
+ol{list-style:none;padding:0;margin:0 auto 30px;display:grid;grid-template-columns:repeat(3,1fr);gap:28px}li p{margin:0;color:var(--soft)}li b{color:var(--ink)}
+.has{display:grid;grid-template-columns:repeat(3,1fr);gap:26px 32px;margin-top:32px}.has p{margin:0;color:var(--soft)}
+details{border-top:1px solid #2a5552;padding:4px 0}summary{cursor:pointer;padding:12px 0;font-weight:600;font-size:18px}details p{color:var(--soft)}
+footer{font-size:15px;color:var(--soft)}
+@media(max-width:760px){.hero{grid-template-columns:1fr;gap:0}.hero img{height:min(42vh,340px);object-position:40% 60%;-webkit-mask:linear-gradient(#000 76%,transparent);mask:linear-gradient(#000 76%,transparent)}.hero div{padding:4px 20px 32px}ol,.has{grid-template-columns:1fr;gap:22px}.btn{width:100%;margin-right:0}}
+.phone{display:none}@media(hover:none) and (pointer:coarse){.phone{display:block}.pc{display:none}}
+.steps{display:block;list-style:decimal;padding-left:22px;max-width:66ch;color:var(--soft)}.steps li{margin-bottom:8px}.steps b,.note b{color:var(--ink)}
+.note{border-left:3px solid var(--gold);padding-left:16px;color:var(--soft)}code{background:#0004;padding:2px 6px;border-radius:4px;overflow-wrap:anywhere}
+video{border-radius:8px;margin-top:22px}main h1{margin-bottom:14px}
+</style>
+</head>
+<body>
+<main>
+<section class="band">
+  <h1>How to install Easy HKMP</h1>
+  <p>Two short videos by <b>wlknglgnd</b>. Thank you for making them!</p>
+  <p><a href="./">Back to the main page</a></p>
+</section>
+
+<section class="band mid">
+  <h2>1. Keep a copy of your saves</h2>
+  <p class="note">The installer copies your saves too, but <b>keep a separate copy of your own</b>, just in case.</p>
+  <ol class="steps">
+    <li>Close Hollow Knight.</li>
+    <li>Press <b>Windows + R</b>, paste <code>%USERPROFILE%\AppData\LocalLow\Team Cherry</code> and press Enter.</li>
+    <li>Copy the <b>Hollow Knight</b> folder to another place, like your desktop or a USB stick.</li>
+  </ol>
+  <video src="tutorial-saves.mp4" width="810" height="716" style="max-width:810px" controls muted playsinline preload="metadata"></video>
+  <small style="margin-top:10px">Video by wlknglgnd. No sound.</small>
+</section>
+
+<section class="band">
+  <h2>2. Install the mod</h2>
+  <ol class="steps">
+    <li><a href="https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip">Download Easy HKMP</a> and extract the zip.</li>
+    <li>Double-click <b>Install</b>. If Windows warns you, click <b>More info</b>, then <b>Run anyway</b>. The installer isn't signed.</li>
+    <li>Wait until it says <b>Done!</b>, start Hollow Knight and choose <b>Start Multiplayer</b>.</li>
+  </ol>
+  <video src="tutorial-install.mp4" width="1148" height="684" controls muted playsinline preload="metadata"></video>
+  <small style="margin-top:10px">Video by wlknglgnd. No sound.</small>
+  <p style="margin-top:26px">Your friend has to install it too. Something not working? <a href="https://discord.gg/zhhp4AtRnW">Ask on the Discord</a>.</p>
+</section>
+</main>
+
+<footer class="band mid">
+  <p>Easy HKMP is a modified version of <a href="https://github.com/Extremelyd1/HKMP">HKMP</a> by Extremelyd1 and contributors, who made multiplayer in Hollow Knight possible. The Steam connection builds on work by sysHashira. It is not an official HKMP release.</p>
+  <p>Hollow Knight is made by Team Cherry, who have nothing to do with this mod.</p>
+</footer>
+</body>
+</html>
