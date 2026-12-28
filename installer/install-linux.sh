@@ -9,7 +9,7 @@
 # On a Steam Deck, EasyHKMP-Linux.desktop does the same with a double-click. Firefox adds .download to its name, which has to
 # be removed first.
 # Run it again if you change the Compatibility setting of the game in Steam, because the two versions need other files.
-# If the game is in an unusual place, add its folder: ./install-linux.sh "/path/to/Hollow Knight"
+# If it does not find the game, it asks for the folder. You can also add it: ./install-linux.sh "/path/to/Hollow Knight"
 
 APP_ID=367520
 RELEASE_URL='https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip'
@@ -99,6 +99,87 @@ find_manifests() {
 
 # Prints the folder of the game that a manifest belongs to
 game_folder() { printf '%s\n' "${1%/*}/common/$(steam_value installdir "$1")"; }
+
+# Whether this is the folder of the game
+is_game() { [ -f "$1/hollow_knight_Data/Managed/Assembly-CSharp.dll" ]; }
+
+# Changes a path as somebody types it or pastes it into a real one. Dragging a folder into the terminal adds quotes or backslashes
+clean_path() { # TEXT
+    local path=$1
+    path=${path#"${path%%[![:space:]]*}"}
+    path=${path%"${path##*[![:space:]]}"}
+    case $path in
+        \'*\' | \"*\") path=${path#?} path=${path%?} ;;
+        *\\*) [ -e "$path" ] || path=$(printf '%s\n' "$path" | sed 's/\\\(.\)/\1/g') ;;
+    esac
+    case $path in
+        # A copied file. It has %20 instead of a space
+        file://*) path=${path#file://} && printf -v path '%b' "${path//%/\\x}" ;;
+        '~') path=$HOME ;;
+        '~/'*) path=$HOME/${path#??} ;;
+    esac
+    printf '%s\n' "$path"
+}
+
+# Prints the game folder for what the player chose: that folder, one above it, the game's program or a folder inside the game.
+# Prints several if there is more than one copy of the game in it
+resolve_folder() { # PATH
+    local folder up game
+    [ -e "$1" ] || return 0
+    folder=$(readlink -f -- "$1")
+    [ -d "$folder" ] || folder=${folder%/*}
+    up=$folder
+    while [ -n "$up" ]; do
+        if is_game "$up"; then
+            printf '%s\n' "$up"
+            return 0
+        fi
+        up=${up%/*}
+    done
+    # Also if it is a folder where Steam keeps games
+    for game in "$folder"/*/ "$folder"/common/*/ "$folder"/steamapps/common/*/; do
+        ! is_game "${game%/}" || printf '%s\n' "${game%/}"
+    done
+}
+
+# Lets the player type the folder of the game until it is the right one
+ask_folder() {
+    local answer path found
+    step 'I could not find Hollow Knight by myself'
+    if ! { : < /dev/tty; } 2> /dev/null; then
+        fail "Install Hollow Knight in Steam first. If you have it already, add its folder:
+  curl -fsSL $SCRIPT_URL | bash -s -- \"/path/to/Hollow Knight\""
+    fi
+    echo 'If you have the game, type or paste the path of its folder.'
+    echo 'To find it in Steam: right-click Hollow Knight, then Manage > Browse local files.'
+    echo "If you don't have it yet, install it in Steam first. If it is on an SD card, put the card in and run this again."
+    while :; do
+        printf '\nPath of the folder (or just press Enter to stop): ' > /dev/tty
+        answer=''
+        read -r answer < /dev/tty || [ -n "$answer" ] || answer=''
+        path=$(clean_path "$answer")
+        if [ -z "$path" ]; then
+            printf '\nStopped. Nothing was installed or changed.\n'
+            exit 1
+        fi
+        found=$(resolve_folder "$path")
+        case $found in
+            '')
+                hint "Hollow Knight is not in this folder: $path"
+                echo 'The right one has the folder hollow_knight_Data in it. Try again.' ;;
+            *$'\n'*) hint "There is more than one Hollow Knight in $path. Type the folder of the one you play." ;;
+            *)
+                GAME=$found
+                return 0 ;;
+        esac
+    done
+}
+
+# Finds the Steam manifest that belongs to the game folder, if there is one
+find_manifest_of_game() {
+    MANIFEST="${GAME%/common/*}/appmanifest_$APP_ID.acf"
+    [ -f "$MANIFEST" ] || MANIFEST=''
+}
 
 # Whether Steam is done with installing or updating the game
 steam_ready() { [ -z "$MANIFEST" ] || [ "$(steam_value StateFlags "$MANIFEST")" = 4 ]; }
@@ -239,7 +320,11 @@ backup_saves() {
     # The Windows version keeps its saves in the folder that Proton makes for it
     while IFS= read -r library; do
         folders+=("$library/steamapps/compatdata/$APP_ID/pfx/drive_c/users/steamuser/AppData/LocalLow/Team Cherry/Hollow Knight")
-    done < <(steam_libraries)
+    done < <({
+        steam_libraries
+        # The game can be in a Steam folder that was not found
+        [ -z "$MANIFEST" ] || readlink -f -- "${MANIFEST%/steamapps/*}"
+    } | awk '!seen[$0]++')
     for folder in "${folders[@]}"; do
         [ -d "$folder" ] || continue
         [ "$count" -gt 0 ] || step 'Backing up your saves'
@@ -252,7 +337,11 @@ backup_saves() {
             { rm -rf -- "${BACKUP:?}/$name" && cp -aH -- "$folder" "$BACKUP/$name"; } ||
             fail 'Could not copy your saves, so nothing was changed.'
     done
-    [ "$count" = 0 ] || echo "Saved in: $BACKUP"
+    if [ "$count" != 0 ]; then echo "Saved in: $BACKUP"
+    elif [ -z "$MANIFEST" ]; then
+        # The game is not in a folder of Steam, so its saves can be anywhere
+        hint "I didn't find any saves to copy. If you have some, copy them yourself before you play."
+    fi
 }
 
 install_api() { # RELEASE NAME HASH
@@ -351,7 +440,7 @@ finish() {
 }
 
 main() {
-    local here='' entry game folder release name linux_hash windows_hash platform waited=0 oldest documents
+    local here='' entry game folder release name linux_hash windows_hash platform waited=0 oldest documents from
     local -a manifests
     MANIFEST='' TEMP='' MANAGED='' GAME=${1:-}
 
@@ -371,14 +460,18 @@ main() {
     step 'Looking for Hollow Knight'
     if [ -z "$GAME" ]; then
         mapfile -t manifests < <(find_manifests)
-        [ ${#manifests[@]} -gt 0 ] ||
-            fail 'Could not find the Steam version of Hollow Knight. Install it in Steam first. If it is on an SD card, put the card in.'
-        choose_game "${manifests[@]}"
-        GAME=$(game_folder "$MANIFEST")
+        if [ ${#manifests[@]} -gt 0 ]; then
+            choose_game "${manifests[@]}"
+            GAME=$(game_folder "$MANIFEST")
+        fi
+        # Steam can also still list a game whose folder was moved or deleted
+        if [ -z "$GAME" ] || { steam_ready && ! is_game "$GAME"; }; then
+            ask_folder
+            find_manifest_of_game
+        fi
     else
         GAME=${GAME%/}
-        MANIFEST="${GAME%/common/*}/appmanifest_$APP_ID.acf"
-        [ -f "$MANIFEST" ] || MANIFEST=''
+        find_manifest_of_game
     fi
     echo "Found: $GAME"
     MANAGED="$GAME/hollow_knight_Data/Managed"
@@ -448,7 +541,9 @@ main() {
     move_other_hkmp "$MANAGED/Mods"
     register_with_lumafly
 
-    printf '\n%sDone! Start Hollow Knight from Steam and choose Start Multiplayer.%s\n' "$GREEN" "$PLAIN"
+    from=''
+    [ -z "$MANIFEST" ] || from=' from Steam'
+    printf '\n%sDone! Start Hollow Knight%s and choose Start Multiplayer.%s\n' "$GREEN" "$from" "$PLAIN"
 }
 
 # Everything is in functions, so that nothing happens if only a part of this file was downloaded

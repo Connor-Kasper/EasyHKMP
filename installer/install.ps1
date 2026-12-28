@@ -1,4 +1,5 @@
 # Installs Easy HKMP and the Hollow Knight Modding API (Windows, game from Steam or the Microsoft Store).
+# If it does not find the game, it asks for the folder.
 # It copies your saves to Documents first. Then it changes the game's Managed folder, and if you use Lumafly, the entry of
 # HKMP in its list.
 param(
@@ -92,6 +93,84 @@ function Find-StoreGames {
             }
         }
     }
+}
+
+# Returns the game folder for what the player chose: that folder, one above it, the game's exe or a folder inside the game.
+# Returns more than one if the folder has several copies of the game in it, and nothing if there is none
+function Resolve-GameFolder([string] $Path) {
+    # "Copy as path" in Windows puts quotes around it
+    $Path = $Path.Trim().Trim('"', "'").Trim()
+    if (-not $Path) { return }
+    try {
+        if ([IO.File]::Exists($Path)) { $Path = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path)) }
+        if (-not [IO.Directory]::Exists($Path)) { return }
+        $folder = [IO.DirectoryInfo] [IO.Path]::GetFullPath($Path)
+    } catch { return }
+
+    for ($up = $folder; $up; $up = $up.Parent) {
+        if (Find-DataFolder $up.FullName) { return $up.FullName.TrimEnd('\') }
+    }
+    # Also if it is a folder where Steam keeps games
+    $above = '', 'common', 'steamapps\common' | ForEach-Object { Join-Path $folder.FullName $_ }
+    foreach ($inside in Get-ChildItem -LiteralPath $above -Directory -ErrorAction SilentlyContinue) {
+        # The Xbox app puts the game in a folder called Content
+        foreach ($game in $inside.FullName, (Join-Path $inside.FullName 'Content')) {
+            if (Find-DataFolder $game) { $game }
+        }
+    }
+}
+
+# Opens a window of Windows to choose a folder. Returns nothing if the player closes it or if it can't open
+function Show-FolderWindow {
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        $dialog = New-Object Windows.Forms.FolderBrowserDialog
+        $dialog.Description = 'Choose the folder of Hollow Knight. It has hollow_knight.exe in it.'
+        $dialog.ShowNewFolderButton = $false
+        # Without this, the window can open behind the others
+        $owner = New-Object Windows.Forms.Form -Property @{ TopMost = $true }
+        try {
+            if ($dialog.ShowDialog($owner) -eq 'OK') { return $dialog.SelectedPath }
+        } finally {
+            $owner.Dispose()
+            $dialog.Dispose()
+        }
+    } catch { }
+}
+
+# Lets the player choose the game folder until it is the right one. Returns nothing if the player stops
+function Select-GameFolder {
+    Write-Host 'If you have the game, choose its folder in the window that opens now.'
+    Write-Host 'To find it in Steam: right-click Hollow Knight, then Manage > Browse local files.'
+    Write-Host "If you don't have it on this PC yet, install it with Steam or the Xbox app first."
+    while ($true) {
+        $path = Show-FolderWindow
+        if (-not $path) { $path = Read-Host "`nYou can also paste the path of the folder here. Or just press Enter to stop" }
+        if (-not "$path".Trim()) { return }
+
+        $found = @(Resolve-GameFolder $path)
+        if ($found.Count -eq 1) { return $found[0] }
+        if ($found) {
+            Write-Host "`nThere is more than one Hollow Knight in ${path}. Choose the folder of the one you play." -ForegroundColor Yellow
+        } else {
+            Write-Host "`nHollow Knight is not in this folder: $path" -ForegroundColor Yellow
+            Write-Host 'The right one has hollow_knight.exe and the folder hollow_knight_Data in it. Try again.'
+        }
+    }
+}
+
+# Returns the Steam manifest that belongs to a game folder, or nothing if the game is not in a folder of Steam
+function Find-ManifestOf([string] $Path) {
+    $common = Split-Path $Path
+    if (-not $common -or (Split-Path $common -Leaf) -ne 'common') { return }
+    $manifest = Join-Path (Split-Path $common) "appmanifest_$AppId.acf"
+    if ((Test-Path -LiteralPath $manifest) -and (Get-InstallFolder $manifest) -eq $Path) { return $manifest }
+}
+
+# Returns the game folder that a Steam manifest belongs to
+function Get-InstallFolder([string] $Manifest) {
+    $folder = [regex]::Match((Get-Content -LiteralPath $Manifest -Raw -Encoding UTF8), '"installdir"\s+"([^"]+)"').Groups[1].Value
+    return Join-Path (Split-Path $Manifest) "common\$folder"
 }
 
 # Whether Steam is done with installing or updating the game
@@ -202,15 +281,11 @@ function Install-Everything {
 
     Write-Step 'Looking for Hollow Knight'
     $isStore = $false
+    $isChosen = $false
     if (-not $GamePath) {
         $manifest = Find-Manifest
         $storeGames = @(Find-StoreGames)
-        if (-not $manifest -and -not $storeGames) {
-            throw ("Could not find Hollow Knight on this PC. The mod works with the Steam version.`n" +
-                'If you have it from the Microsoft Store, install the game with the Xbox app first.')
-        }
-
-        $isStore = -not $manifest
+        $isStore = -not $manifest -and $storeGames
         if ($manifest -and $storeGames) {
             Write-Host 'You have Hollow Knight from Steam and from the Microsoft Store.'
             do { $answer = Read-Host 'Type 1 for Steam or 2 for the Microsoft Store and press Enter' } until ($answer -in '1', '2')
@@ -220,9 +295,21 @@ function Install-Everything {
         if ($isStore) {
             $manifest = $null
             $script:GamePath = $storeGames[0]
-        } else {
-            $folder = [regex]::Match((Get-Content -LiteralPath $manifest -Raw -Encoding UTF8), '"installdir"\s+"([^"]+)"').Groups[1].Value
-            $script:GamePath = Join-Path (Split-Path $manifest) "common\$folder"
+        } elseif ($manifest) {
+            $script:GamePath = Get-InstallFolder $manifest
+        }
+
+        # Steam can also still list a game whose folder was moved or deleted
+        if (-not $GamePath -or ($manifest -and (Test-SteamReady $manifest) -and -not (Find-DataFolder $GamePath))) {
+            Write-Step 'I could not find Hollow Knight by myself'
+            $script:GamePath = Select-GameFolder
+            if (-not $GamePath) {
+                Write-Host "`nStopped. Nothing was installed or changed."
+                exit 1
+            }
+            $isChosen = $true
+            $manifest = Find-ManifestOf $GamePath
+            $isStore = (Split-Path $GamePath -Leaf) -eq 'Content'
         }
     }
     Write-Host "Found: $GamePath"
@@ -364,8 +451,8 @@ function Install-Everything {
     Move-OtherHkmp (Join-Path $managed 'Mods')
     Register-WithLumafly $managed $backup
 
-    $from = if ($isStore) { 'the Xbox app' } else { 'Steam' }
-    Write-Host "`nDone! Start Hollow Knight from $from and choose Start Multiplayer." -ForegroundColor Green
+    $from = if ($isStore) { ' from the Xbox app' } elseif ($manifest -or -not $isChosen) { ' from Steam' }
+    Write-Host "`nDone! Start Hollow Knight$from and choose Start Multiplayer." -ForegroundColor Green
 }
 
 try {

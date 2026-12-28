@@ -435,5 +435,11 @@ Changes made in December 2026:
   playing, such as a skin or a list of banned players, no longer stops it from starting.
 - Fixed: the installer for Windows stopped when Steam listed a folder on a drive that is gone, and when Windows did not let it copy
   the saves to Documents. They go to the user's own folder then.
+- Fixed: a player who stood under a block on a vine when another player cut the vine got stuck in the ground. The block now
+  falls through a player under it, and when it has landed, that player is put on top of it.
+- Changed: when the installer does not find the game, it asks for its folder instead of stopping: with a window on Windows, and
+  in the terminal on Linux and Mac.
+- New: EasyHKMP-manual.zip, for people who want to copy the files by hand. It has the mod for both versions of the game and the
+  steps. The Modding API is not in it, the steps say where to get it.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.

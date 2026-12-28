@@ -6,6 +6,8 @@ INSTALL ON WINDOWS
    If Windows shows a blue warning, click "More info", then "Run anyway".
 3. Follow the window. It backs up your saves and installs everything.
    You don't need Lumafly.
+If it can't find the game, it asks for the folder. In Steam, right-click Hollow Knight and choose
+Manage > Browse local files to see where it is.
 
 INSTALL ON STEAM DECK AND LINUX
 1. On a Steam Deck, hold the power button and choose "Switch to Desktop".

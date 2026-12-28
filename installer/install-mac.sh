@@ -5,7 +5,7 @@
 #
 # Use it from the extracted EasyHKMP.zip, or without downloading anything first:
 #   curl -fsSL https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/install-mac.sh | bash
-# If the game is in an unusual place, add its folder: bash install-mac.sh "/path/to/Hollow Knight"
+# If it does not find the game, it asks for the folder. You can also add it: bash install-mac.sh "/path/to/Hollow Knight"
 
 APP_ID=367520
 RELEASE_URL='https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip'
@@ -165,6 +165,99 @@ find_manifests() {
 
 # Prints the folder of the game that a manifest belongs to
 game_folder() { printf '%s\n' "${1%/*}/common/$(steam_value installdir "$1")"; }
+
+# Whether this is the app of the game
+is_game() {
+    case ${1##*/} in
+        hollow_knight.app | 'Hollow Knight.app') [ -f "$1/Contents/Resources/Data/Managed/Assembly-CSharp.dll" ] ;;
+        *) return 1 ;;
+    esac
+}
+
+# Changes a path as somebody types it or pastes it into a real one. Dragging a folder into the terminal adds quotes or backslashes
+clean_path() { # TEXT
+    local path=$1
+    path=${path#"${path%%[![:space:]]*}"}
+    path=${path%"${path##*[![:space:]]}"}
+    case $path in
+        \'*\' | \"*\") path=${path#?} path=${path%?} ;;
+        *\\*) [ -e "$path" ] || path=$(printf '%s\n' "$path" | sed 's/\\\(.\)/\1/g') ;;
+    esac
+    case $path in
+        # A copied file. It has %20 instead of a space
+        file://*) path=${path#file://} && printf -v path '%b' "${path//%/\\x}" ;;
+        '~') path=$HOME ;;
+        '~/'*) path=$HOME/${path#??} ;;
+    esac
+    printf '%s\n' "$path"
+}
+
+# Prints the app of the game for what the player chose: that app, the folder it is in, one above it or a folder inside the app.
+# Prints several if there is more than one copy of the game in it
+resolve_folder() { # PATH
+    local folder up app
+    folder=$(resolve_dir "$1") || folder=$(resolve_dir "$(dirname -- "$1")") || return 0
+    [ -e "$1" ] || return 0
+    up=$folder
+    while [ -n "$up" ]; do
+        if is_game "$up"; then
+            printf '%s\n' "$up"
+            return 0
+        fi
+        up=${up%/*}
+    done
+    # Also if it is a folder where Steam keeps games
+    for app in "$folder"/*.app "$folder"/*/*.app "$folder"/common/*/*.app "$folder"/steamapps/common/*/*.app; do
+        ! is_game "$app" || printf '%s\n' "$app"
+    done
+}
+
+# Lets the player type the folder of the game until it is the right one
+ask_folder() {
+    local answer path found
+    step 'I could not find Hollow Knight by myself'
+    if ! { : < /dev/tty; } 2> /dev/null; then
+        fail "Install Hollow Knight in Steam first. If you have it already, add its folder:
+  curl -fsSL $SCRIPT_URL | bash -s -- \"/path/to/Hollow Knight\""
+    fi
+    echo 'If you have the game, type or paste the path of its folder.'
+    echo 'To find it in Steam: right-click Hollow Knight, then Manage > Browse local files.'
+    echo "If you don't have it yet, install it in Steam first."
+    echo 'You can also drag the folder from Finder into this window.'
+    while :; do
+        printf '\nPath of the folder (or just press Enter to stop): ' > /dev/tty
+        answer=''
+        read -r answer < /dev/tty || [ -n "$answer" ] || answer=''
+        path=$(clean_path "$answer")
+        if [ -z "$path" ]; then
+            printf '\nStopped. Nothing was installed or changed.\n'
+            exit 1
+        fi
+        found=$(resolve_folder "$path")
+        case $found in
+            '')
+                hint "Hollow Knight is not in this folder: $path"
+                echo 'The right one has hollow_knight.app in it. Try again.' ;;
+            *$'\n'*) hint "There is more than one Hollow Knight in $path. Type the folder of the one you play." ;;
+            *)
+                GAME=$found
+                return 0 ;;
+        esac
+    done
+}
+
+# Sets APP, GAME (the folder it is in) and the Steam manifest that belongs to it, if there is one
+use_game() { # FOLDER OR APP
+    GAME=${1%/} APP=''
+    case $GAME in
+        *.app)
+            APP=$GAME
+            GAME=${GAME%/*}
+            ;;
+    esac
+    MANIFEST="${GAME%/common/*}/appmanifest_$APP_ID.acf"
+    [ -f "$MANIFEST" ] || MANIFEST=''
+}
 
 # Whether Steam is done with installing or updating the game
 steam_ready() { [ -z "$MANIFEST" ] || [ "$(steam_value StateFlags "$MANIFEST")" = 4 ]; }
@@ -440,7 +533,7 @@ finish() {
 }
 
 main() {
-    local here='' entry game folder release name mac_hash waited=0 oldest tmp manifest
+    local here='' entry game folder release name mac_hash waited=0 oldest tmp manifest from
     local -a manifests
     manifests=()
     MANIFEST='' TEMP='' MANAGED='' APP='' GAME=${1:-}
@@ -462,20 +555,17 @@ main() {
         while IFS= read -r manifest; do
             [ -z "$manifest" ] || manifests[${#manifests[@]}]=$manifest
         done < <(find_manifests)
-        [ ${#manifests[@]} -gt 0 ] ||
-            fail 'Could not find the Steam version of Hollow Knight. Install it in Steam first.'
-        choose_game "${manifests[@]}"
-        GAME=$(game_folder "$MANIFEST")
+        if [ ${#manifests[@]} -gt 0 ]; then
+            choose_game "${manifests[@]}"
+            GAME=$(game_folder "$MANIFEST")
+        fi
+        # Steam can also still list a game whose folder was moved or deleted
+        if [ -z "$GAME" ] || { steam_ready && ! is_game "$GAME/hollow_knight.app"; }; then
+            ask_folder
+            use_game "$GAME"
+        fi
     else
-        GAME=${GAME%/}
-        case $GAME in
-            *.app)
-                APP=$GAME
-                GAME=${GAME%/*}
-                ;;
-        esac
-        MANIFEST="${GAME%/common/*}/appmanifest_$APP_ID.acf"
-        [ -f "$MANIFEST" ] || MANIFEST=''
+        use_game "$GAME"
     fi
     [ -n "$APP" ] || APP="$GAME/hollow_knight.app"
     echo "Found: $APP"
@@ -543,7 +633,9 @@ main() {
     move_other_hkmp "$MANAGED/Mods"
     register_with_lumafly
 
-    printf '\n%sDone. Start Hollow Knight from Steam and choose Start Multiplayer.%s\n' "$GREEN" "$PLAIN"
+    from=''
+    [ -z "$MANIFEST" ] || from=' from Steam'
+    printf '\n%sDone. Start Hollow Knight%s and choose Start Multiplayer.%s\n' "$GREEN" "$from" "$PLAIN"
 }
 
 # Everything is in functions, so that nothing happens if only a part of this file was downloaded

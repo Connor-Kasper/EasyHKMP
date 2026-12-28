@@ -32,6 +32,7 @@ internal class RoomManager {
     private readonly ScuttlerSync _scuttlerSync;
     private readonly ShadeSync _shadeSync;
     private readonly BattleGates _battleGates = new();
+    private readonly VineBlocks _vineBlocks = new();
     private readonly HelperHits _helperHits;
 
     /// <summary>
@@ -127,6 +128,7 @@ internal class RoomManager {
         _helperHits.DeregisterHooks();
         _shadeSync.Stop();
         _battleGates.Stop();
+        _vineBlocks.Stop();
         _grimmkinSync.Clear();
         GeoSync.DeregisterHooks();
         ItemSync.DeregisterHooks();
@@ -136,6 +138,7 @@ internal class RoomManager {
         _scuttlerSync.Clear();
         _shadeSync.OnLeaveRoom();
         _battleGates.Clear();
+        _vineBlocks.Clear();
         _grimmkinSync.Clear();
         GeoSync.OnLeaveRoom();
         _roomObjects.ForgetOtherRooms(newScene);
@@ -147,12 +150,14 @@ internal class RoomManager {
 
         // Bosses and their arenas can be in a separate scene
         _battleGates.Clear();
+        _vineBlocks.Clear();
     }
 
     private void OnUpdate() {
         _scuttlerSync.Update();
         _shadeSync.Update();
         _battleGates.Update();
+        _vineBlocks.Update();
         _grimmkinSync.Update();
         GeoSync.Update();
     }

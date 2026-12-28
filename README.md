@@ -113,6 +113,9 @@ have. It has no button to allow a single file.
 
 **Updates:** when there is a new version, an **Update** button appears under Start Multiplayer. Press it, then start the game again.
 
+**It can't find your game?** Then it asks for the folder. In Steam, right-click Hollow Knight and choose **Manage > Browse local files** to
+see where it is. If the installer doesn't work for you at all, use the [manual install](#manual-install).
+
 ### Steam Deck and Linux
 
 1. On a Steam Deck, hold the power button and choose **Switch to Desktop**.
@@ -169,6 +172,20 @@ firewall, press Allow. Your IP address is in the code, so only give it to friend
 
 **This part is new**, and nobody has tried it on the real Microsoft Store version yet. If it doesn't work for you,
 [tell me](https://github.com/Connor-Kasper/EasyHKMP/issues) what it said.
+
+### Manual install
+
+For when the installer doesn't work, or if you'd rather copy the files yourself.
+
+1. Close the game and copy your saves first. On Windows they are in `%USERPROFILE%\AppData\LocalLow\Team Cherry\Hollow Knight`.
+2. In Steam, right-click Hollow Knight and choose **Manage > Browse local files**, then open `hollow_knight_Data`, then `Managed`.
+3. Get the Modding API from [its own page](https://github.com/hk-modding/api/releases): **1.5.12620-78** for the newest Hollow Knight (1.5.12620),
+   or **1.5.78.11833-77** for 1.5.78.11833. Extract it, copy all the files into `Managed` and say yes to replacing files.
+4. Download **[EasyHKMP-manual.zip](https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP-manual.zip)**, extract it, and open the
+   folder with your version of the game. Copy the `HKMP` folder from there into `Managed/Mods`. If there is no `Mods` folder yet, make one.
+5. Start the game. It worked if there is a **Start Multiplayer** button in the main menu.
+
+To remove it, delete `Managed/Mods/HKMP`. The README in the zip has the same steps with more detail, also for Mac, Linux and Steam Deck.
 
 ## Questions
 
@@ -274,5 +291,5 @@ release, so please report problems here and not to them. Hollow Knight is made b
 - [Commands, server settings, skin folders and building](docs/HKMP.md)
 - License: LGPL-2.1, like HKMP, see [LICENSE](LICENSE)
 
-To make the zip with the builds for both versions of the game, run
+To make both zips with the builds for both versions of the game, run
 `python installer/package.py REFERENCES_1.5.78 REFERENCES_1.5.12620`, each a folder with the assemblies of that version.

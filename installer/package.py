@@ -1,4 +1,4 @@
-"""Builds the mod for both versions of the game and makes EasyHKMP.zip.
+"""Builds the mod for both versions of the game and makes EasyHKMP.zip and EasyHKMP-manual.zip, for copying the files by hand.
 
 python installer/package.py REFERENCES_1.5.78 REFERENCES_1.5.12620, each a folder with the files of the game's Managed folder
 """
@@ -22,6 +22,9 @@ files = {
     "install-mac.sh": root / "installer" / "install-mac.sh",
     "EasyHKMP-Linux.desktop": root / "installer" / "EasyHKMP-Linux.desktop",
 }
+# What the folders are called in the zip for copying by hand
+manual_folders = {"HKMP": "Hollow Knight 1.5.78.11833", "HKMP-1.5.12620": "Hollow Knight 1.5.12620"}
+manual = {"README.txt": root / "installer" / "README-manual.txt"}
 # Those are also uploaded next to the zip. Linux and Mac need LF line ends and the permission to run them
 linux = {name: path for name, path in files.items() if path.suffix in (".sh", ".desktop")}
 for path in linux.values():
@@ -43,15 +46,18 @@ for folder, (version, references) in builds.items():
     if result.returncode != 0:
         sys.exit(f"Not packaged: the build for {version} failed.")
 
-    files |= {
-        f"files/{folder}/HKMP.dll": build / "HKMP.dll",
-        f"files/{folder}/BouncyCastle.Cryptography.dll": build / "BouncyCastle.Cryptography.dll",
-        f"files/{folder}/LICENSE.txt": root / "LICENSE",
-        f"files/{folder}/FORK_CHANGES.md": root / "FORK_CHANGES.md",
-        f"files/{folder}/BouncyCastle-LICENSE.md": root / "installer" / "BouncyCastle-LICENSE.md",
+    # Never more than these: the Modding API and the files of the game are not ours to pass on
+    mod = {
+        "HKMP.dll": build / "HKMP.dll",
+        "BouncyCastle.Cryptography.dll": build / "BouncyCastle.Cryptography.dll",
+        "LICENSE.txt": root / "LICENSE",
+        "FORK_CHANGES.md": root / "FORK_CHANGES.md",
+        "BouncyCastle-LICENSE.md": root / "installer" / "BouncyCastle-LICENSE.md",
     }
+    files |= {f"files/{folder}/{name}": path for name, path in mod.items()}
+    manual |= {f"{manual_folders[folder]}/Mods/HKMP/{name}": path for name, path in mod.items()}
 
-for path in files.values():
+for path in (files | manual).values():
     if not path.exists():
         sys.exit(f"Not packaged: {path} is missing.")
 with zipfile.ZipFile(root / "installer" / "EasyHKMP.zip", "w", zipfile.ZIP_DEFLATED) as package:
@@ -65,3 +71,6 @@ with zipfile.ZipFile(root / "installer" / "EasyHKMP.zip", "w", zipfile.ZIP_DEFLA
         script.external_attr = 0o100755 << 16
         script.compress_type = zipfile.ZIP_DEFLATED
         package.writestr(script, path.read_bytes())
+with zipfile.ZipFile(root / "installer" / "EasyHKMP-manual.zip", "w", zipfile.ZIP_DEFLATED) as package:
+    for name, path in manual.items():
+        package.write(path, name)
