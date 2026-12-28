@@ -40,6 +40,11 @@ internal class UdpClientDatagramTransport : ClientDatagramTransport {
         _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
 
         try {
+            if (IPAddress.TryParse(_address, out var address) && IPAddress.IsLoopback(address)) {
+                // Mono opens it for the whole network otherwise, although nobody but this computer is meant
+                _socket.Bind(new IPEndPoint(address, 0));
+            }
+
             _socket.Connect(_address, _port);
         } catch (SocketException e) {
             Logger.Error($"Socket exception when connecting UDP socket:\n{e}");

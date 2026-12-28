@@ -55,6 +55,12 @@ Pantheons work together too. If somebody is behind, the mod brings everyone to t
 
 Would you rather beat every boss yourself? Choose **Everyone has their own** enemies, and you still explore side by side.
 
+## On one screen
+
+Two controllers, one PC, one game: press **Start Multiplayer > Local co-op** and pick a save. The camera keeps both of you in the picture.
+It is new, and only for Windows and Hollow Knight 1.5.12620 for now. It needs about 2.5 GB of free memory, and player 2 can't open the
+inventory, change charms, shop or talk to anyone yet.
+
 ## Built-in skins
 
 Twelve characters and six cloak colors are built in, drawn across the knight's animations.

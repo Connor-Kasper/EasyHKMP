@@ -4,6 +4,7 @@ using System.Collections;
 using System.Reflection;
 using GlobalEnums;
 using Hkmp.Api.Client;
+using Hkmp.Game.LocalCoop;
 using Hkmp.Networking.Client;
 using Modding;
 using UnityEngine;
@@ -91,7 +92,8 @@ internal class PauseManager : IPauseManager {
         orig(self);
 
         // If we evaluated that the coroutine was started, we can now reset the timescale back to 1 again
-        if (setTimeScale) {
+        // In local co-op both copies of the game are paused
+        if (setTimeScale && CoopHost.Current == null) {
             SetTimeScale(1f);
         }
     }
@@ -196,7 +198,8 @@ internal class PauseManager : IPauseManager {
         orig(self);
 
         // If we evaluated that the coroutine was started, we can now reset the timescale back to 1 again
-        if (setTimeScale) {
+        // In local co-op both copies of the game are paused
+        if (setTimeScale && CoopHost.Current == null) {
             SetTimeScale(1f);
         }
     }

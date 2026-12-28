@@ -17,6 +17,11 @@ internal class ModSettings {
     public string AuthKey { get; set; }
 
     /// <summary>
+    /// The key of player 2 in local co-op, with which their character is stored in the world.
+    /// </summary>
+    public string PlayerTwoKey { get; set; }
+
+    /// <summary>
     /// The keybinds for HKMP.
     /// </summary>
     [JsonConverter(typeof(PlayerActionSetConverter))]

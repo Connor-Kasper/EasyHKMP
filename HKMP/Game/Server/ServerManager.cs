@@ -1981,7 +1981,7 @@ internal abstract class ServerManager : IServerManager {
 
             if (serverInfo.ShareSaves) {
                 var isNew = serverInfo.CurrentSave.NewForPlayer;
-                if (isNew && InternalServerSettings.StartNextToHost) {
+                if (isNew && (InternalServerSettings.StartNextToHost || IsLocalCoop)) {
                     // Players who join a friend can be with them, instead of at the start of the game on their own
                     var host = _playerData.Values.FirstOrDefault(player => player.AuthKey == _hostKey);
                     // Where the host last stood still in this room, not where they are now: in the air or dashing over
@@ -2255,7 +2255,8 @@ internal abstract class ServerManager : IServerManager {
     /// <param name="id">The ID of the player.</param>
     /// <param name="health">The <see cref="PlayerHealth"/> packet data.</param>
     private void OnPlayerHealth(ushort id, PlayerHealth health) {
-        if (!InternalServerSettings.ShowHealth || !_playerData.TryGetValue(id, out var playerData) ||
+        if (!InternalServerSettings.ShowHealth && !IsLocalCoop ||
+            !_playerData.TryGetValue(id, out var playerData) ||
             playerData.Health != null && health.Number <= playerData.Health.Number) {
             return;
         }
@@ -2368,6 +2369,11 @@ internal abstract class ServerManager : IServerManager {
         InternalServerSettings.SetAllProperties(serverSettingsUpdate.ServerSettings);
         OnUpdateServerSettings();
     }
+
+    /// <summary>
+    /// Whether the players are at the same computer.
+    /// </summary>
+    protected virtual bool IsLocalCoop => false;
 
     /// <summary>
     /// Callback method for when a player setting update is received from a player. This can include changes to their

@@ -227,6 +227,11 @@ internal class ConnectInterface {
     public event Action<string, int, HostMode, RouterPort> StartHostButtonPressed;
 
     /// <summary>
+    /// Starts the hidden copy of the game for local co-op, and returns why that is not possible or null.
+    /// </summary>
+    public Func<string> StartLocalCoop { get; set; }
+
+    /// <summary>
     /// Event that is executed when a page opens, with the component to choose first.
     /// </summary>
     public event Action<IFocusable> PageOpened;
@@ -450,6 +455,13 @@ internal class ConnectInterface {
         }
 
         y = CreatePageButton(y, "Join with a code", _codePage);
+
+#if GAME_12620
+        // Not tried with the older version of the game yet
+        CreateButtonComponent(_homePage, y, InnerWidth, "Local co-op (two controllers, one screen)", HostLocalCoop);
+        y -= ButtonComponent.DefaultHeight + Spacing;
+#endif
+
         y = CreatePageButton(y, "Use an IP address (advanced)", _directPage);
         _firstItems[_homePage] = _pageButtons[_hostPage];
         y += Spacing;
@@ -787,6 +799,33 @@ internal class ConnectInterface {
     #endregion
 
     #region Hosting
+
+    /// <summary>
+    /// Play with two people on this computer.
+    /// </summary>
+    private void HostLocalCoop() {
+        CancelRouterRequest();
+
+        if (!CanStart(out var username)) {
+            return;
+        }
+
+        SteamLobby.CancelJoin();
+        HostRequested?.Invoke();
+
+        if (!TryGetFreePort(IPAddress.Loopback, 0, out var port)) {
+            SetFeedbackText(ErrorColor, "Could not start local co-op. Restart the game and try again.");
+            return;
+        }
+
+        var error = StartLocalCoop?.Invoke();
+        if (error != null) {
+            SetFeedbackText(ErrorColor, error);
+            return;
+        }
+
+        StartHostButtonPressed?.Invoke(username, port, HostMode.LocalCoop, null);
+    }
 
     private void HostOverSteam(HostMode hostMode) {
         CancelRouterRequest();

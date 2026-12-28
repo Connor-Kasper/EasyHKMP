@@ -6,6 +6,7 @@ using System.Net;
 using Hkmp.Api.Server;
 using Hkmp.Game.Client.Save;
 using Hkmp.Game.Command.Server;
+using Hkmp.Game.LocalCoop;
 using Hkmp.Game.Server.Save;
 using Hkmp.Game.Settings;
 using Hkmp.Networking;
@@ -94,6 +95,14 @@ internal class ModServerManager : ServerManager {
     }
 
     /// <inheritdoc />
+    protected override bool IsLocalCoop => _hostMode == HostMode.LocalCoop;
+
+    /// <summary>
+    /// Whether items were shared before local co-op turned that on, or null outside of it.
+    /// </summary>
+    private bool? _hadSharedItems;
+
+    /// <inheritdoc />
     public override void Initialize() {
         base.Initialize();
         
@@ -102,7 +111,11 @@ internal class ModServerManager : ServerManager {
 
         // Register handlers for UI events
         _uiManager.RequestServerStartHostEvent += (port, hostMode, routerPort) =>
-            OnRequestServerStartHost(port, hostMode, routerPort, _modSettings.SaveMode);
+            OnRequestServerStartHost(
+                port, hostMode, routerPort,
+                // Player 2 has no files of their own
+                hostMode == HostMode.LocalCoop ? SaveMode.SharedWorld : _modSettings.SaveMode
+            );
         _uiManager.RequestKickEvent += KickPlayer;
         _uiManager.RequestPermissionEvent += SetPermission;
         _uiManager.GetOtherPlayers = GetOtherPlayers;
@@ -135,7 +148,7 @@ internal class ModServerManager : ServerManager {
         // Stop first, because a running server still needs the old values to clean up
         Stop();
 
-        var useSteam = hostMode != HostMode.Direct;
+        var useSteam = hostMode is not (HostMode.Direct or HostMode.LocalCoop);
 
         try {
             _isSharedWorld = saveMode.HasSharedWorld();
@@ -166,10 +179,16 @@ internal class ModServerManager : ServerManager {
             _wrongPins.Clear();
             _routerPort = routerPort;
             _netServer.EnableSteamP2P = useSteam;
-            _netServer.LocalOnlyUdp = hostMode is HostMode.SteamFriends or HostMode.CodeOnly;
+            _netServer.LocalOnlyUdp = hostMode is HostMode.SteamFriends or HostMode.CodeOnly or HostMode.LocalCoop;
 
             ShareSaves = _isSharedWorld;
             OwnBosses = saveMode.HasOwnBosses();
+
+            if (IsLocalCoop) {
+                // Only player 1 sees shops, talks to people and gets to see new things, so what they find is for both
+                _hadSharedItems = InternalServerSettings.AreItemsShared;
+                InternalServerSettings.AreItemsShared = true;
+            }
 
             Start(port, saveMode.HasSharedEnemies());
         } catch {
@@ -194,6 +213,13 @@ internal class ModServerManager : ServerManager {
     /// Callback method for when the server stops.
     /// </summary>
     private void OnHostingStopped() {
+        if (_hadSharedItems != null) {
+            InternalServerSettings.AreItemsShared = _hadSharedItems.Value;
+            _hadSharedItems = null;
+        }
+
+        CoopHost.Current?.Stop();
+
         _sessionPin = 0;
         _routerPort?.Close();
         _routerPort = null;

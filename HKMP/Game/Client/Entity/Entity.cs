@@ -110,6 +110,16 @@ internal class Entity {
     /// The last position of the entity.
     /// </summary>
     private Vector3 _lastPosition;
+
+    /// <summary>
+    /// How many seconds an entity that we simulate has to stand still until the others are told that it stopped.
+    /// </summary>
+    private const float StopDelay = 0.1f;
+
+    /// <summary>
+    /// When the others are told that this entity stopped, or 0 if they know.
+    /// </summary>
+    private float _stopTime;
     /// <summary>
     /// The last scale of the entity.
     /// </summary>
@@ -897,6 +907,17 @@ internal class Entity {
         var newPosition = _hasParent ? transform.localPosition : transform.position;
         if (newPosition != _lastPosition) {
             _lastPosition = newPosition;
+            _stopTime = Time.fixedTime + StopDelay;
+
+            _netClient.UpdateManager.UpdateEntityPosition(
+                Id,
+                Scene,
+                new Vector2(newPosition.x, newPosition.y)
+            );
+        } else if (_stopTime > 0f && Time.fixedTime > _stopTime) {
+            // Once more, so the others know that it stopped. See PositionInterpolation.Velocity. This is the time of the
+            // physics, because everything stands still for a moment while we leave the room or when the game freezes for a hit
+            _stopTime = 0f;
 
             _netClient.UpdateManager.UpdateEntityPosition(
                 Id,
@@ -1651,9 +1672,15 @@ internal class Entity {
         // the host object. In Hornet 1 this is necessary because another state sets this property normally in the
         // fight. See the "Wake" or "Refight Ready" state of the "Control" FSM on Hornet 1.
         // For the Mantis Lord and City Elevator entity, this should never be disabled, since they are always kinematic.
+        // It stays for others as long as it was for the previous player. The Hive Knight waits above the arena without a
+        // collider, so he would fall through the floor before the fight starts.
         var rigidBody = Object.Host.GetComponent<Rigidbody2D>();
         if (rigidBody != null && Type != EntityType.MantisLord && Type != EntityType.CityElevator) {
-            if (!IsMatoWaiting()) {
+            if (_components.TryGetValue(EntityComponentType.Transform, out var transform) &&
+                ((TransformComponent) transform).IsKinematic) {
+                Logger.Debug("  Rigidbody stays kinematic, like it was for the previous player");
+                rigidBody.isKinematic = true;
+            } else if (!IsMatoWaiting()) {
                 Logger.Debug("  Resetting isKinematic of Rigidbody to ensure physics work for host object");
                 rigidBody.isKinematic = false;
             }
@@ -1705,7 +1732,50 @@ internal class Entity {
             component.RestoreAfterTakeOver();
         }
 
+        SetUpWeapons();
+
         _isReadyToRestore = true;
+    }
+
+    /// <summary>
+    /// Finishes what the weapons that a boss throws do once when they become active: they leave the object of the boss and turn
+    /// themselves off. If the boss turned them off before that, it only happened after the first throw. The needle of Hornet
+    /// was gone right away then, and she waited for it forever.
+    /// </summary>
+    private void SetUpWeapons() {
+        if (!Object.Host.activeInHierarchy) {
+            return;
+        }
+
+        foreach (var fsm in Object.Host.GetComponentsInChildren<PlayMakerFSM>(true)) {
+            var weapon = fsm.transform.parent;
+            if (fsm.FsmName != "Setup and Follow" || !weapon || weapon == Object.Host.transform ||
+                fsm.GetState("Setup") == null || fsm.GetState("Deparent") == null) {
+                continue;
+            }
+
+            Logger.Debug($"  Setting up weapon: {weapon.name}");
+
+            weapon.gameObject.SetActive(true);
+            if (!fsm.Fsm.Started) {
+                fsm.Fsm.Start();
+            }
+
+            if (fsm.ActiveStateName is null or "" or "Pause") {
+                fsm.SetState("Setup");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Hornet waits until her needle comes back, but the needle that the previous player saw isn't there for us.
+    /// </summary>
+    private IEnumerator CatchNeedle(PlayMakerFSM fsm) {
+        yield return new WaitForSeconds(0.5f);
+
+        if (fsm && !_isControlled && fsm.ActiveStateName == "Thrown") {
+            fsm.SendEvent("NEEDLE RETURN");
+        }
     }
 
     /// <summary>
@@ -1829,6 +1899,12 @@ internal class Entity {
 
         if (Type == EntityType.HollowKnight) {
             RestoreHornetHold();
+        }
+
+        if (Type == EntityType.Hornet) {
+            foreach (var fsm in _fsms.Host.Where(fsm => fsm.ActiveStateName is "Throw" or "Thrown")) {
+                MonoBehaviourUtil.Instance.StartCoroutine(CatchNeedle(fsm));
+            }
         }
 
         if (Type == EntityType.HollowKnight && !_isEnteringDream) {

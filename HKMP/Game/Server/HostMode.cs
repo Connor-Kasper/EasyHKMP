@@ -24,5 +24,10 @@ internal enum HostMode {
     /// Anyone with the join code can join, with or without Steam, because the router of the host passes on a port. Steam
     /// friends of the host can join as well, if the host has Steam.
     /// </summary>
-    Internet
+    Internet,
+
+    /// <summary>
+    /// Only the hidden copy of the game on this computer joins, for two players with one screen.
+    /// </summary>
+    LocalCoop
 }

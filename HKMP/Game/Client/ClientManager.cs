@@ -188,6 +188,14 @@ internal class ClientManager : IClientManager {
     /// </summary>
     private readonly HostWorldManager _hostWorldManager = new();
 
+    /// <inheritdoc cref="_hostWorldManager" />
+    public HostWorldManager HostWorldManager => _hostWorldManager;
+
+    /// <summary>
+    /// Whether our copy of the game moves the enemies in this room.
+    /// </summary>
+    public bool IsSceneHost => _entityManager.IsSceneHostDetermined && _entityManager.IsSceneHost;
+
     /// <summary>
     /// Whether we have already determined whether we are scene host or not for the entity system.
     /// </summary>
@@ -1433,6 +1441,31 @@ internal class ClientManager : IClientManager {
     /// Show the skins of the other players again after the player changed whose they want to see.
     /// </summary>
     public void UpdateShownSkins() => _playerManager.UpdateShownSkins();
+
+    /// <summary>
+    /// Move the player with the given name in this room to a position right away.
+    /// </summary>
+    public void MovePlayer(string username, float x, float y) {
+        foreach (var data in _playerData.Values) {
+            if (data.Username == username && data.IsInLocalScene && data.PlayerContainer) {
+                var transform = data.PlayerContainer.transform;
+                transform.position = new Vector3(x, y, transform.position.z);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Get the object of the player with the given name in this room, or null.
+    /// </summary>
+    public GameObject GetPlayerObject(string username) {
+        foreach (var data in _playerData.Values) {
+            if (data.Username == username) {
+                return data.IsInLocalScene ? _playerManager.GetPlayerObject(data.Id) : null;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// Callback method for when the Unity scene changes.

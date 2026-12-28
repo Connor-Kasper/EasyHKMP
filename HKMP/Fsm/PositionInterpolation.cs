@@ -28,6 +28,11 @@ internal class PositionInterpolation : MonoBehaviour {
     private const float StillTime = 0.15f;
 
     /// <summary>
+    /// How many seconds after the last position the object can still be taken over with its velocity.
+    /// </summary>
+    private const float MaxVelocityAge = 5f;
+
+    /// <summary>
     /// The received positions with the time at which they arrived.
     /// </summary>
     private readonly List<(float Time, Vector3 Position)> _positions = [];
@@ -44,21 +49,17 @@ internal class PositionInterpolation : MonoBehaviour {
     public Vector3 Target => _positions.Count > 0 ? _positions[_positions.Count - 1].Position : transform.localPosition;
 
     /// <summary>
-    /// How fast the object moves, from the latest positions that were received.
+    /// How fast the object moved when the latest position arrived, and when that was.
     /// </summary>
-    public Vector3 Velocity {
-        get {
-            if (_positions.Count < 2) {
-                return Vector3.zero;
-            }
+    private Vector3 _velocity;
+    private float _velocityTime;
 
-            var first = _positions[0];
-            var last = _positions[_positions.Count - 1];
-            return Time.unscaledTime - last.Time > StillTime || last.Time <= first.Time
-                ? Vector3.zero
-                : (last.Position - first.Position) / (last.Time - first.Time);
-        }
-    }
+    /// <summary>
+    /// How fast the object moves, from the latest positions that were received. The last position arrives a second time when
+    /// the object stops. If that didn't happen, it was still moving when the player who simulated it left, even if that is a
+    /// moment ago.
+    /// </summary>
+    public Vector3 Velocity => Time.unscaledTime - _velocityTime > MaxVelocityAge ? Vector3.zero : _velocity;
 
     public void OnDisable() {
         if (_positions.Count > 0) {
@@ -66,6 +67,7 @@ internal class PositionInterpolation : MonoBehaviour {
         }
 
         _positions.Clear();
+        _velocity = Vector3.zero;
     }
 
     /// <summary>
@@ -75,8 +77,15 @@ internal class PositionInterpolation : MonoBehaviour {
     public void SetNewPosition(Vector3 newPosition) {
         var now = Time.unscaledTime;
 
+        // The same position again means that the object stopped there
+        if (_positions.Count > 0 && (Vector2) newPosition == (Vector2) Target) {
+            _velocity = Vector3.zero;
+            return;
+        }
+
         if (!isActiveAndEnabled || ((Vector2) (newPosition - Target)).sqrMagnitude > TeleportDistance * TeleportDistance) {
             _positions.Clear();
+            _velocity = Vector3.zero;
             transform.localPosition = newPosition;
 
             if (isActiveAndEnabled) {
@@ -106,6 +115,12 @@ internal class PositionInterpolation : MonoBehaviour {
         }
 
         _positions.Add((now, newPosition));
+
+        var first = _positions[0];
+        if (now > first.Time) {
+            _velocity = (newPosition - first.Position) / (now - first.Time);
+            _velocityTime = now;
+        }
     }
 
     public void Update() {

@@ -24,12 +24,25 @@ internal class HealthList {
     private const float Width = 560f;
     private const float Height = 76f;
 
+    /// <summary>
+    /// Where the health of player 2 is in local co-op.
+    /// </summary>
+    private const float PlayerTwoRight = 1886f;
+    private const float PlayerTwoTop = 985f;
+
     private readonly Row[] _rows = new Row[MaxRows];
+
+    /// <summary>
+    /// The health and soul of player 2 in local co-op, in the other upper corner of the screen.
+    /// </summary>
+    private readonly Row _playerTwo;
 
     public HealthList(ComponentGroup group) {
         for (var i = 0; i < MaxRows; i++) {
             _rows[i] = new Row(group, new Vector2(Left + Width / 2f, Top - i * Height));
         }
+
+        _playerTwo = new Row(group, new Vector2(PlayerTwoRight - Width / 2f, PlayerTwoTop), true);
     }
 
     /// <summary>
@@ -52,10 +65,31 @@ internal class HealthList {
     /// <summary>
     /// One player.
     /// </summary>
+    /// <summary>
+    /// Show the health and soul of player 2 in local co-op.
+    /// </summary>
+    public void SetPlayerTwo(PlayerHealth health, MaskLook look, int soul, int reserveSoul) {
+        var opacity = health != null ? HudVisibility.GetOpacity() : 0f;
+        if (opacity > 0.01f) {
+            _playerTwo.Show("Player 2", health, look, true, opacity);
+            _playerTwo.ShowSoul(soul, reserveSoul, opacity);
+        } else {
+            _playerTwo.Hide();
+        }
+    }
+
     private class Row : Component.Component {
         private const int MaxMasks = 18;
         private const float MaskSize = 52f;
         private const float MaskDistance = 32f;
+
+        /// <summary>
+        /// The soul that a spell costs, and the size of the bar for it.
+        /// </summary>
+        private const float SoulPart = 33f;
+        private const float SoulWidth = 58f;
+        private const float SoulHeight = 9f;
+        private const float SoulSpacing = 5f;
 
         /// <summary>
         /// The empty space at the sides of the pictures.
@@ -64,14 +98,28 @@ internal class HealthList {
 
         private readonly Text _name;
         private readonly List<Image> _masks = [];
+        /// <summary>
+        /// The empty and full parts of the soul, where one part is enough for a spell or to heal once.
+        /// </summary>
+        private readonly List<(Image Empty, Image Full)> _soul = [];
+
+        /// <summary>
+        /// Whether everything is at the right side of the row instead of the left one.
+        /// </summary>
+        private readonly bool _isRight;
+
         private PlayerHealth _health;
         private MaskLook _look;
 
-        public Row(ComponentGroup group, Vector2 position) : base(group, position, new Vector2(Width, Height)) {
+        public Row(ComponentGroup group, Vector2 position, bool isRight = false) : base(
+            group, position, new Vector2(Width, Height)
+        ) {
+            _isRight = isRight;
+
             _name = Add<Text>(new Vector2(0f, 37f), new Vector2(Width, 34f));
             _name.font = UiFonts.UIFontRegular;
             _name.fontSize = 27;
-            _name.alignment = TextAnchor.MiddleLeft;
+            _name.alignment = isRight ? TextAnchor.MiddleRight : TextAnchor.MiddleLeft;
             _name.horizontalOverflow = HorizontalWrapMode.Overflow;
             _name.verticalOverflow = VerticalWrapMode.Overflow;
 
@@ -115,6 +163,12 @@ internal class HealthList {
                     _masks[i].enabled = i < pictures.Count;
                     if (i < pictures.Count) {
                         _masks[i].sprite = pictures[i];
+                        if (_isRight) {
+                            // The full ones start in the corner, like those of player 1
+                            _masks[i].rectTransform.anchoredPosition = new Vector2(
+                                Width + MaskMargin - MaskSize - i * MaskDistance, -MaskMargin
+                            );
+                        }
                     }
                 }
             }
@@ -124,6 +178,36 @@ internal class HealthList {
             }
 
             SetActive(true);
+        }
+
+        /// <summary>
+        /// Show the soul below the masks.
+        /// </summary>
+        public void ShowSoul(int soul, int reserveSoul, float opacity) {
+            var total = soul + reserveSoul;
+            var numParts = Mathf.Max(3, Mathf.CeilToInt(total / SoulPart));
+            while (_soul.Count < numParts) {
+                _soul.Add((AddSoul(_soul.Count), AddSoul(_soul.Count)));
+            }
+
+            for (var i = 0; i < _soul.Count; i++) {
+                var (empty, full) = _soul[i];
+                empty.enabled = full.enabled = i < numParts;
+
+                var part = Mathf.Clamp01((total - i * SoulPart) / SoulPart);
+                full.rectTransform.sizeDelta = new Vector2(SoulWidth * part, SoulHeight);
+                empty.color = new Color(0f, 0f, 0f, 0.55f * opacity);
+                full.color = new Color(1f, 1f, 1f, (part >= 1f ? 1f : 0.6f) * opacity);
+            }
+        }
+
+        private Image AddSoul(int number) {
+            var image = Add<Image>(
+                new Vector2(Width - number * (SoulWidth + SoulSpacing), -MaskMargin - SoulHeight - 4f),
+                new Vector2(SoulWidth, SoulHeight)
+            );
+            image.rectTransform.pivot = new Vector2(1f, 0f);
+            return image;
         }
 
         public void Hide() => SetActive(false);

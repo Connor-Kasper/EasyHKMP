@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
+using Hkmp.Game.LocalCoop;
 using Hkmp.Game.Server.Save;
 using Hkmp.Game.Settings;
 using Hkmp.Logging;
@@ -46,6 +47,10 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
         // The Modding API creates the mod twice when another copy of HKMP is loaded, and then starts neither
         if (!_checkedOtherCopies) {
             _checkedOtherCopies = true;
+
+            // Before anything else, because it makes sure that the hidden copy of local co-op can't change a save
+            SecondCopy.Check();
+
             _otherCopyMessage = OtherHkmp.CheckAtStart(Log);
         }
     }
@@ -87,7 +92,9 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
         Object.DontDestroyOnLoad(gameObject);
         gameObject.AddComponent<MonoBehaviourUtil>();
 
-        Updater.RemoveOldFiles();
+        if (!SecondCopy.IsOn) {
+            Updater.RemoveOldFiles();
+        }
 
         if (_otherCopyMessage != null) {
             Object.Destroy(_otherCopyMessage);
@@ -97,7 +104,7 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
         try {
             var modDir = Path.GetDirectoryName(typeof(HkmpMod).Assembly.Location);
             var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            if (!string.IsNullOrEmpty(modDir) && !string.IsNullOrEmpty(appData)) {
+            if (!string.IsNullOrEmpty(modDir) && !string.IsNullOrEmpty(appData) && !SecondCopy.IsOn) {
                 var lumaflyDir = Path.Combine(appData, "HKModInstaller");
                 if (SystemInfo.operatingSystemFamily == OperatingSystemFamily.MacOSX) {
                     // On a Mac the game means ~/.config with this, but newer versions of Lumafly use this folder
@@ -137,6 +144,9 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void InitializeCore() {
+        // Without a file with settings they were not changed yet
+        SecondCopy.ChangeSettings(_modSettings);
+
         _gameManager = new Game.GameManager(_modSettings);
 
         _modMenu = new ModMenu(
@@ -146,6 +156,10 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
             _gameManager.NetClient
         );
         _modMenu.Initialize();
+
+        if (SecondCopy.IsOn) {
+            return;
+        }
 
         ModHooks.SavegameLoadHook += SaveBackup.Make;
 
@@ -228,6 +242,7 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
         _modSettings.Keybinds ??= new Keybinds();
         _modSettings.DisabledAddons ??= [];
         _modSettings.SkinPresets ??= [];
+        SecondCopy.ChangeSettings(_modSettings);
     }
 
     /// <inheritdoc />

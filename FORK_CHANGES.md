@@ -441,5 +441,10 @@ Changes made in December 2026:
   in the terminal on Linux and Mac.
 - New: EasyHKMP-manual.zip, for people who want to copy the files by hand. It has the mod for both versions of the game and the
   steps. The Modding API is not in it, the steps say where to get it.
+- Fixed: bosses that wait above their arena, such as the Hive Knight, fell through the floor when the player who simulated them
+  left and another player took over. Bosses also keep their speed then, and Hornet gets her needle back instead of waiting for it.
+- New: local co-op for 1.5.12620 on Windows. Two people play on one computer and one screen with two controllers, or keyboard and
+  controller. The hero of player 2 runs in a second, hidden copy of the game that the mod starts and ends. That copy never saves
+  and does not use Steam, and only talks to the first one on the same computer. The camera shows both players.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.

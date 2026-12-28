@@ -48,6 +48,11 @@ internal class HostWorldManager {
     private bool _inHostWorld;
 
     /// <summary>
+    /// Where to start the next time instead of the last location, or null.
+    /// </summary>
+    public PlayerLocation FixedLocation { get; set; }
+
+    /// <summary>
     /// The location to continue from while the game is being loaded, otherwise null.
     /// </summary>
     private PlayerLocation _spawnLocation;
@@ -81,6 +86,8 @@ internal class HostWorldManager {
     public void Enter(PlayerLocation location) {
         _inHostWorld = true;
         _spawnLocation = null;
+        location = FixedLocation ?? location;
+        FixedLocation = null;
 
         if (location == null || string.IsNullOrEmpty(location.Scene)) {
             return;

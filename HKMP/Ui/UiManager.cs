@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using GlobalEnums;
 using Hkmp.Api.Client;
 using Hkmp.Game.Server;
+using Hkmp.Game.LocalCoop;
 using Hkmp.Game.Settings;
 using Hkmp.Networking;
 using Hkmp.Networking.Client;
@@ -55,6 +56,11 @@ internal class UiManager : IUiManager {
     /// The address to connect to the local device.
     /// </summary>
     private const string LocalhostAddress = "127.0.0.1";
+
+    /// <summary>
+    /// Starts the hidden copy of the game for local co-op, and returns why that is not possible or null.
+    /// </summary>
+    public Func<string> StartLocalCoop { get; set; }
 
     /// <summary>
     /// The name of the scene of the main menu.
@@ -408,6 +414,7 @@ internal class UiManager : IUiManager {
             OpenSaveSlotSelection(saveSelected => {
                 if (!saveSelected) {
                     routerPort?.Close();
+                    CoopHost.Current?.Stop();
                     return;
                 }
 
@@ -417,13 +424,16 @@ internal class UiManager : IUiManager {
                     // The game loads the save already, so without this the player would think that friends can join
                     Logger.Error($"Could not start hosting:\n{e}");
                     InternalChatBox.AddMessage("Could not start hosting, so nobody can join. Quit to the menu and host again.");
+                    CoopHost.Current?.Stop();
                     return;
                 }
 
                 RequestClientConnectEvent?.Invoke(LocalhostAddress, port, username, true);
+                CoopHost.Current?.OnHosting(port);
             });
         };
 
+        _connectInterface.StartLocalCoop = () => StartLocalCoop?.Invoke();
         _connectInterface.ConnectButtonPressed += (address, port, username) => {
             RequestClientConnectEvent?.Invoke(address, port, username, false);
         };
@@ -478,6 +488,14 @@ internal class UiManager : IUiManager {
         };
     }
     
+    /// <summary>
+    /// Join the game that this computer hosts for local co-op.
+    /// </summary>
+    /// <param name="port">The port of the server.</param>
+    /// <param name="username">The name of the player.</param>
+    public void JoinLocalGame(int port, string username) =>
+        RequestClientConnectEvent?.Invoke(LocalhostAddress, port, username, false);
+
     /// <summary>
     /// Enter the game with the current PlayerData from the multiplayer menu. This assumes that the PlayerData
     /// instance is populated with values already.
@@ -947,6 +965,11 @@ internal class UiManager : IUiManager {
     /// <param name="hasSteam">Whether friends can be invited through Steam.</param>
     /// <param name="isInternet">Whether the code has the IP address of the host in it.</param>
     public void OnHostingStarted(string joinCode, bool hasSteam, bool isInternet) {
+        if (CoopHost.Current != null) {
+            // There is nobody to invite, allow or kick with local co-op
+            return;
+        }
+
         _hostInterface.OnHostingStarted(joinCode, hasSteam);
 
         if (isInternet) {

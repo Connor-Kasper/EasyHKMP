@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Hkmp.Game.Client.Skin;
 using Hkmp.Game.Client.Skin.Design;
+using Hkmp.Game.LocalCoop;
 using Hkmp.Game.Settings;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;
@@ -109,6 +110,7 @@ internal class FriendHealth {
         _rows.Clear();
         _others.Clear();
         UiManager.HealthList?.SetRows([]);
+        UiManager.HealthList?.SetPlayerTwo(null, null, 0, 0);
     }
 
     /// <summary>
@@ -137,7 +139,9 @@ internal class FriendHealth {
     }
 
     private void OnUpdate() {
-        if (!_serverSettings.ShowHealth) {
+        // With two players at one screen, both always need to see their health
+        var coop = CoopHost.Current;
+        if (!_serverSettings.ShowHealth && coop == null && !SecondCopy.IsOn) {
             if (_own != null) {
                 Hide();
                 _own = null;
@@ -154,7 +158,11 @@ internal class FriendHealth {
 
         _nextShowTime = Time.unscaledTime + ShowInterval;
 
-        var display = _modSettings.HealthDisplay;
+        if (SecondCopy.IsOn) {
+            return;
+        }
+
+        var display = coop != null ? HealthDisplay.Off : _modSettings.HealthDisplay;
         UpdateRows(display is HealthDisplay.AboveHeads or HealthDisplay.Both);
 
         UiManager.HealthList.SetRows(display is not (HealthDisplay.List or HealthDisplay.Both)
@@ -164,6 +172,15 @@ internal class FriendHealth {
                 .OrderBy(player => player.Id)
                 .Select(player => (player.Username, _others[player.Id], GetLook(player.Id), player.IsInLocalScene))
                 .ToList()
+        );
+
+        var playerTwo = coop == null
+            ? null
+            : _playerData.Values.FirstOrDefault(player => player.Username == SecondCopy.Username);
+        var isKnown = playerTwo != null && _others.ContainsKey(playerTwo.Id);
+        UiManager.HealthList.SetPlayerTwo(
+            isKnown ? _others[playerTwo.Id] : null, isKnown ? GetLook(playerTwo.Id) : null,
+            coop?.Guest.Soul ?? 0, coop?.Guest.ReserveSoul ?? 0
         );
     }
 

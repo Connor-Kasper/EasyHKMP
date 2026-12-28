@@ -1,5 +1,6 @@
 ﻿// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using Hkmp.Game.Client;
+using Hkmp.Game.LocalCoop;
 using Hkmp.Game.Server;
 using Hkmp.Game.Settings;
 using Hkmp.Networking.Client;
@@ -73,5 +74,11 @@ internal class GameManager {
             modSettings
         );
         ClientManager.Initialize(ServerManager);
+
+        if (SecondCopy.IsOn) {
+            new CoopGuest(uiManager, NetClient, ClientManager).Initialize();
+        } else {
+            uiManager.StartLocalCoop = () => CoopHost.Start(modSettings, ClientManager);
+        }
     }
 }
