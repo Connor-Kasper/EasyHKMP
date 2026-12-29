@@ -27,7 +27,8 @@ internal enum HostMode {
     Internet,
 
     /// <summary>
-    /// Only the hidden copy of the game on this computer joins, for two players with one screen.
+    /// Only the hidden copy of the game on this computer joins, for two players with one screen. With the other ways, friends
+    /// can join these two players online.
     /// </summary>
     LocalCoop
 }

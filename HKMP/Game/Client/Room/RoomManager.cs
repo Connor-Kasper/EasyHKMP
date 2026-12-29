@@ -44,6 +44,7 @@ internal class RoomManager {
     /// Keeps the kill counter of the Eternal Ordeal the same for everyone.
     /// </summary>
     private readonly OrdealSync _ordealSync;
+    private readonly TramRide _tramRide = new();
 
     /// <summary>
     /// Handles the rule Shared Geo.
@@ -115,6 +116,7 @@ internal class RoomManager {
         _shadeSync.Start();
 
         // The host can already be in a room
+        _tramRide.OnEnterRoom(UnitySceneManager.GetActiveScene().name);
         for (var i = 0; i < UnitySceneManager.sceneCount; i++) {
             _roomObjects.FindObjects(UnitySceneManager.GetSceneAt(i));
         }
@@ -137,6 +139,7 @@ internal class RoomManager {
         _vineBlocks.Stop();
         _grimmkinSync.Clear();
         _ordealSync.Clear();
+        _tramRide.Clear();
         GeoSync.DeregisterHooks();
         ItemSync.DeregisterHooks();
     }
@@ -148,6 +151,7 @@ internal class RoomManager {
         _vineBlocks.Clear();
         _grimmkinSync.Clear();
         _ordealSync.Clear();
+        _tramRide.OnEnterRoom(newScene.name);
         GeoSync.OnLeaveRoom();
         _roomObjects.ForgetOtherRooms(newScene);
         _roomObjects.FindObjects(newScene);
@@ -168,6 +172,7 @@ internal class RoomManager {
         _vineBlocks.Update();
         _grimmkinSync.Update();
         _ordealSync.Update();
+        _tramRide.Update();
         GeoSync.Update();
     }
 

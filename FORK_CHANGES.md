@@ -476,5 +476,12 @@ Changes made in December 2026:
 - Local co-op needs 1.4 GB of free memory instead of 2.5 GB. The hidden copy of player 2 gives the memory back that it does
   not use, such as the pictures and sounds that it never shows or plays.
 - Added: local co-op on Linux, Steam Deck and Mac. Not tried on real computers with these systems yet.
+- Fixed: when a friend started the tram, or called it from a station, everyone else inside got a black screen as soon as they
+  left. Everyone inside rides along now, no matter who starts it, and the door at a station is open for those who come out.
+- New: "More Boss Health" can also be 100% for every extra player, not only 50%. In the chat of a server that is
+  `/set doublebosshealth on`.
+- New: friends can join online while two people play local co-op. "Local co-op" now asks who else can join: nobody, Steam
+  friends, people with an invite, or people without Steam. The pause menu then doesn't stop the game. Everyone plays in the
+  world of player 1, and items are shared with everyone.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.

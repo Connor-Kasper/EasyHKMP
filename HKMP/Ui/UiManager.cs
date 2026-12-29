@@ -967,8 +967,8 @@ internal class UiManager : IUiManager {
     /// <param name="hasSteam">Whether friends can be invited through Steam.</param>
     /// <param name="isInternet">Whether the code has the IP address of the host in it.</param>
     public void OnHostingStarted(string joinCode, bool hasSteam, bool isInternet) {
-        if (CoopHost.Current != null) {
-            // There is nobody to invite, allow or kick with local co-op
+        if (CoopHost.Current != null && joinCode == null) {
+            // There is nobody to invite, allow or kick with local co-op that is not online
             return;
         }
 

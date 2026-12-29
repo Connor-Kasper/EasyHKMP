@@ -19,6 +19,9 @@ internal static class GuestProgress {
         "gladeGhostsKilled" => scene is "Cliffs_05" or "Fungus1_24" or "Fungus3_23" or "Hive_05" or "RestingGrounds_08" or "Ruins_Bathhouse" or "Ruins_Elevator" or "Town",
         // The locks of the pantheon doors break for the player who walks up to them. Pantheons are completed in other rooms
         "bossDoorStateTier1" or "bossDoorStateTier2" or "bossDoorStateTier3" or "bossDoorStateTier4" or "bossDoorStateTier5" => scene is "GG_Atrium" or "GG_Atrium_Roof",
+        // Anyone can start a tram from inside, or call it from its stations
+        "tramLowerPosition" => scene is "Room_Tram" or "Abyss_03" or "Abyss_03_b" or "Abyss_03_c",
+        "tramRestingGroundsPosition" => scene is "Room_Tram_RG" or "Crossroads_46" or "Crossroads_46b",
         _ => false
     };
 }

@@ -14,6 +14,7 @@ using Hkmp.Eventing.ServerEvents;
 using Hkmp.Game.Client.Entity.Component;
 using Hkmp.Game.Client.Save;
 using Hkmp.Game.Command.Server;
+using Hkmp.Game.LocalCoop;
 using Hkmp.Game.Server.Auth;
 using Hkmp.Game.Server.Save;
 using Hkmp.Game.Settings;
@@ -1914,6 +1915,17 @@ internal abstract class ServerManager : IServerManager {
             }
         }
 
+        // The second player at the computer of the host is known by their name there
+        if (IsLocalCoop && !IsPlayerTwo(clientInfo.AuthKey) &&
+            clientInfo.Username.Equals(SecondCopy.Username, StringComparison.OrdinalIgnoreCase)) {
+            Logger.Debug("  Client has the username of player 2, rejected connection");
+
+            serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
+            serverInfo.ConnectionRejectedMessage =
+                $"The host already plays with someone called {SecondCopy.Username}. Choose another name.";
+            return;
+        }
+
         // Check whether the username is not already in use
         foreach (var existingPlayerData in _playerData.Values) {
             if (existingPlayerData.Username.ToLower().Equals(clientInfo.Username.ToLower())) {
@@ -2001,7 +2013,7 @@ internal abstract class ServerManager : IServerManager {
 
             if (serverInfo.ShareSaves) {
                 var isNew = serverInfo.CurrentSave.NewForPlayer;
-                if (isNew && (InternalServerSettings.StartNextToHost || IsLocalCoop)) {
+                if (isNew && (InternalServerSettings.StartNextToHost || IsPlayerTwo(clientInfo.AuthKey))) {
                     // Players who join a friend can be with them, instead of at the start of the game on their own
                     var host = _playerData.Values.FirstOrDefault(player => player.AuthKey == _hostKey);
                     // Where the host last stood still in this room, not where they are now: in the air or dashing over
@@ -2391,9 +2403,14 @@ internal abstract class ServerManager : IServerManager {
     }
 
     /// <summary>
-    /// Whether the players are at the same computer.
+    /// Whether two of the players are at the computer of the host.
     /// </summary>
     protected virtual bool IsLocalCoop => false;
+
+    /// <summary>
+    /// Whether the player with the given key is the second one at the computer of the host.
+    /// </summary>
+    protected virtual bool IsPlayerTwo(string authKey) => false;
 
     /// <summary>
     /// Callback method for when a player setting update is received from a player. This can include changes to their

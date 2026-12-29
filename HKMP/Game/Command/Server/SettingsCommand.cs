@@ -144,6 +144,13 @@ internal class SettingsCommand : IServerCommand {
 
         settingProperty.SetValue(ServerSettings, newValueObject, null);
 
+        // The second one is only an amount of the first one, so they go on and off together
+        if (propName == nameof(ServerSettings.HasDoubleBossHealth) && ServerSettings.HasDoubleBossHealth) {
+            ServerSettings.HasBossHealth = true;
+        } else if (propName == nameof(ServerSettings.HasBossHealth) && !ServerSettings.HasBossHealth) {
+            ServerSettings.HasDoubleBossHealth = false;
+        }
+
         commandSender.SendMessage($"{GetName(settingProperty)} is now {Format(newValueObject)}");
 
         _serverManager.OnUpdateServerSettings();

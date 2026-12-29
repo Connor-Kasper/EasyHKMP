@@ -128,6 +128,11 @@ internal class ConnectInterface {
     private readonly ComponentGroup _codePage;
     private readonly ComponentGroup _directPage;
 
+    /// <summary>
+    /// The page for two players at this computer.
+    /// </summary>
+    private readonly ComponentGroup _localPage;
+
     private IInputComponent _usernameInput;
     private IInputComponent _codeInput;
     private IInputComponent _addressInput;
@@ -253,12 +258,14 @@ internal class ConnectInterface {
         _friendsPage = new ComponentGroup(false, connectGroup);
         _codePage = new ComponentGroup(false, connectGroup);
         _directPage = new ComponentGroup(false, connectGroup);
+        _localPage = new ComponentGroup(false, connectGroup);
 
         CreateHomePage();
         CreateHostPage();
         CreateFriendsPage();
         CreateCodePage();
         CreateDirectPage();
+        CreateLocalPage();
 
         _feedbackGroup = new ComponentGroup(false, connectGroup);
         _feedbackLine = PanelStyle.CreateLine(_feedbackGroup, new Vector2(CenterX, 0f), InnerWidth);
@@ -391,7 +398,7 @@ internal class ConnectInterface {
 
         var previousPage = _currentPage;
 
-        foreach (var otherPage in new[] { _homePage, _hostPage, _friendsPage, _codePage, _directPage }) {
+        foreach (var otherPage in new[] { _homePage, _hostPage, _friendsPage, _codePage, _directPage, _localPage }) {
             if (otherPage != page) {
                 otherPage.SetActive(false);
             }
@@ -460,8 +467,7 @@ internal class ConnectInterface {
 #if GAME_12620
         // Not tried with the older version of the game yet
         if (CoopHost.IsSupported && !SecondCopy.IsOn) {
-            CreateButtonComponent(_homePage, y, InnerWidth, "Local co-op (two controllers, one screen)", HostLocalCoop);
-            y -= ButtonComponent.DefaultHeight + Spacing;
+            y = CreatePageButton(y, "Local co-op (two players, one screen)", _localPage);
         }
 #endif
 
@@ -544,6 +550,31 @@ internal class ConnectInterface {
         }
 
         EndPage(_hostPage, y);
+    }
+
+    private void CreateLocalPage() {
+        var y = CreateHeader(_localPage, "Local co-op");
+
+        CreateText(
+            _localPage, y, "Two of you on this screen, with two controllers\nor keyboard and controller, in the world of player 1."
+        ).SetColor(PanelStyle.ExplanationColor);
+        y = CreateLine(_localPage, y - TextHeight * 2f);
+
+        CreateText(_localPage, y, "Who else can join, from their own computer?");
+        y -= TextHeight + Spacing;
+
+        y = CreateStartButton(_localPage, y, "Nobody, just us two", HostLocalCoop, out var button);
+        _firstItems[_localPage] = button;
+
+        if (_hasSteam) {
+            y = CreateStartButton(_localPage, y, "My Steam friends", () => HostOverSteam(HostMode.SteamFriends), out _);
+            y = CreateStartButton(_localPage, y, "Only people I invite", () => HostOverSteam(HostMode.CodeOnly), out _);
+            y = CreateStartButton(_localPage, y, "People without Steam too", HostOverInternet, out _);
+        } else {
+            y = CreateStartButton(_localPage, y, "Anyone with my code", HostOverInternet, out _);
+        }
+
+        EndPage(_localPage, y);
     }
 
     /// <summary>
@@ -821,13 +852,29 @@ internal class ConnectInterface {
             return;
         }
 
-        var error = StartLocalCoop?.Invoke();
-        if (error != null) {
-            SetFeedbackText(ErrorColor, error);
-            return;
+        if (StartPlayerTwo()) {
+            StartHostButtonPressed?.Invoke(username, port, HostMode.LocalCoop, null);
+        }
+    }
+
+    /// <summary>
+    /// Start the game of player 2, if two people play at this computer. This is done as soon as the button is pressed, because
+    /// it depends on whether that was with a controller.
+    /// </summary>
+    /// <returns>Whether hosting can go on.</returns>
+    private bool StartPlayerTwo() {
+        if (_currentPage != _localPage) {
+            CoopHost.Current?.Stop();
+            return true;
         }
 
-        StartHostButtonPressed?.Invoke(username, port, HostMode.LocalCoop, null);
+        var error = StartLocalCoop?.Invoke();
+        if (error == null) {
+            return true;
+        }
+
+        SetFeedbackText(ErrorColor, error);
+        return false;
     }
 
     private void HostOverSteam(HostMode hostMode) {
@@ -852,7 +899,9 @@ internal class ConnectInterface {
             return;
         }
 
-        StartHostButtonPressed?.Invoke(username, port, hostMode, null);
+        if (StartPlayerTwo()) {
+            StartHostButtonPressed?.Invoke(username, port, hostMode, null);
+        }
     }
 
     /// <summary>
@@ -873,6 +922,10 @@ internal class ConnectInterface {
             return;
         }
 
+        if (!StartPlayerTwo()) {
+            return;
+        }
+
         _busy = true;
         _routerRequest = new object();
         SetFeedbackText(Color.white, "Asking your router to let your friends in...", false);
@@ -889,6 +942,7 @@ internal class ConnectInterface {
 
         _routerRequest = null;
         _busy = false;
+        CoopHost.Current?.Stop();
         _feedbackGroup.SetActive(false);
         UpdateLayout();
     }
@@ -910,7 +964,11 @@ internal class ConnectInterface {
             _busy = false;
         }
 
-        if (isCancelled || !_hostPage.IsActive()) {
+        if (isCancelled || !_hostPage.IsActive() && !_localPage.IsActive()) {
+            if (!isCancelled) {
+                CoopHost.Current?.Stop();
+            }
+
             if (task.Exception == null) {
                 task.Result.Port?.Close();
             }
@@ -922,6 +980,7 @@ internal class ConnectInterface {
             ? (null, "Could not start hosting. Restart the game and try again.")
             : task.Result;
         if (error != null) {
+            CoopHost.Current?.Stop();
             SetFeedbackText(ErrorColor, error);
             yield break;
         }

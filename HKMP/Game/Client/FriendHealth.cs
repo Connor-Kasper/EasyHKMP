@@ -162,13 +162,13 @@ internal class FriendHealth {
             return;
         }
 
-        var display = coop != null ? HealthDisplay.Off : _modSettings.HealthDisplay;
+        var display = _serverSettings.ShowHealth ? _modSettings.HealthDisplay : HealthDisplay.Off;
         UpdateRows(display is HealthDisplay.AboveHeads or HealthDisplay.Both);
 
         UiManager.HealthList.SetRows(display is not (HealthDisplay.List or HealthDisplay.Both)
             ? []
             : _playerData.Values
-                .Where(player => _others.ContainsKey(player.Id))
+                .Where(player => _others.ContainsKey(player.Id) && !IsPlayerTwo(player))
                 .OrderBy(player => player.Id)
                 .Select(player => (player.Username, _others[player.Id], GetLook(player.Id), player.IsInLocalScene))
                 .ToList()
@@ -176,7 +176,7 @@ internal class FriendHealth {
 
         var playerTwo = coop == null
             ? null
-            : _playerData.Values.FirstOrDefault(player => player.Username == SecondCopy.Username);
+            : _playerData.Values.FirstOrDefault(IsPlayerTwo);
         var isKnown = playerTwo != null && _others.ContainsKey(playerTwo.Id);
         UiManager.HealthList.SetPlayerTwo(
             isKnown ? _others[playerTwo.Id] : null, isKnown ? GetLook(playerTwo.Id) : null,
@@ -255,7 +255,13 @@ internal class FriendHealth {
         _playerData.TryGetValue(id, out var player) ? BuiltInSkins.GetMaskLook(player.SkinHash) : null;
 
     private bool IsVisible(ushort id) =>
-        _playerData.TryGetValue(id, out var player) && player.IsInLocalScene && player.PlayerContainer;
+        _playerData.TryGetValue(id, out var player) && player.IsInLocalScene && player.PlayerContainer && !IsPlayerTwo(player);
+
+    /// <summary>
+    /// Whether a player is the second one at this computer, whose health is in the corner like that of player 1.
+    /// </summary>
+    private static bool IsPlayerTwo(ClientPlayerData player) =>
+        CoopHost.Current != null && player.Username == SecondCopy.Username;
 
     /// <summary>
     /// The pictures for the given health: full masks, empty masks and lifeblood, like the game shows them.

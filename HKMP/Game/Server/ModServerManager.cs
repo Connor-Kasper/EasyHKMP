@@ -95,7 +95,15 @@ internal class ModServerManager : ServerManager {
     }
 
     /// <inheritdoc />
-    protected override bool IsLocalCoop => _hostMode == HostMode.LocalCoop;
+    protected override bool IsLocalCoop => _isLocalCoop;
+
+    /// <inheritdoc />
+    protected override bool IsPlayerTwo(string authKey) => _isLocalCoop && authKey == _modSettings.PlayerTwoKey;
+
+    /// <summary>
+    /// Whether two players play at this computer. Friends can still join them online, depending on the way of hosting.
+    /// </summary>
+    private bool _isLocalCoop;
 
     /// <summary>
     /// Whether items were shared before local co-op turned that on, or null outside of it.
@@ -114,7 +122,7 @@ internal class ModServerManager : ServerManager {
             OnRequestServerStartHost(
                 port, hostMode, routerPort,
                 // Player 2 has no files of their own
-                hostMode == HostMode.LocalCoop ? SaveMode.SharedWorld : _modSettings.SaveMode
+                CoopHost.Current != null ? SaveMode.SharedWorld : _modSettings.SaveMode
             );
         _uiManager.RequestKickEvent += KickPlayer;
         _uiManager.RequestPermissionEvent += SetPermission;
@@ -175,6 +183,7 @@ internal class ModServerManager : ServerManager {
             }
 
             _hostMode = hostMode;
+            _isLocalCoop = CoopHost.Current != null;
             _sessionPin = useSteam ? JoinCode.CreatePin() : 0;
             _wrongPins.Clear();
             _routerPort = routerPort;
@@ -219,6 +228,7 @@ internal class ModServerManager : ServerManager {
         }
 
         CoopHost.Current?.Stop();
+        _isLocalCoop = false;
 
         _sessionPin = 0;
         _routerPort?.Close();
@@ -228,10 +238,10 @@ internal class ModServerManager : ServerManager {
     }
 
     /// <summary>
-    /// Get the ID, name and permission of all connected players except the host.
+    /// Get the ID, name and permission of all connected players except the host, and player 2 at the same computer.
     /// </summary>
     private List<(ushort Id, string Name, bool IsAllowed)> GetOtherPlayers() => Players
-        .Where(player => player.AuthKey != _modSettings.AuthKey)
+        .Where(player => player.AuthKey != _modSettings.AuthKey && !IsPlayerTwo(player.AuthKey))
         .Select(player => (player.Id, player.Username, player.IsAuthorized))
         .ToList();
 

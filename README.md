@@ -58,6 +58,7 @@ Would you rather beat every boss yourself? Choose **Everyone has their own** ene
 ## On one screen
 
 Two controllers, one PC, one game: press **Start Multiplayer > Local co-op** and pick a save. The camera keeps both of you in the picture.
+Friends can join you two online at the same time. The menu asks who else can join before you pick the save.
 It is new, and only for Hollow Knight 1.5.12620 for now. It needs about 1.4 GB of free memory. It should also work on Linux, Steam Deck
 and Mac, but nobody has tried it there yet, so please tell me if it does. Player 2 can't open the
 inventory, change charms, shop or talk to anyone yet.
@@ -90,7 +91,7 @@ Hold **G**, point at an emote and let go. Your knight acts it out.
 | **One world for everyone** | Everyone plays in the host's save. It remembers each friend's charms, items and place for next time. Friends' own saves are not changed. |
 | **Everyone's own save** | Everyone keeps their own progress, in the same Hallownest. |
 | **Shared or own enemies** | Beat bosses as a team, or let everyone do it themselves. |
-| **More boss health** | Every extra friend in the room gives bosses 50% more health. Off unless the host turns it on. |
+| **More boss health** | Every extra friend in the room gives bosses 50% or 100% more health. Off unless the host turns it on. |
 | **Shared items, Geo and Essence** | What one finds, everyone has. Or not. |
 | **Co-op or PvP** | Turn on damage between players, with teams. |
 
@@ -223,8 +224,8 @@ In the host's world, progress is saved when the host rests at a bench or quits t
 <summary><b>How many can play?</b></summary>
 
 Two or three works best, but more can join. If bosses die too fast, the host can turn on **More Boss Health** under
-Options > Mods > HKMP Options > Game Rules. Bosses then have 1.5x health with two players, 2x with three, 2.5x with four and
-so on. It's mostly tested with two.
+Options > Mods > HKMP Options > Game Rules. With **+50%**, bosses have 1.5x health with two players, 2x with three and so on.
+With **+100%** it's 2x with two and 3x with three. It's mostly tested with two.
 </details>
 
 <details>

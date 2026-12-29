@@ -17,11 +17,6 @@ namespace Hkmp.Game.Client.Entity;
 /// </summary>
 internal class BossHealth {
     /// <summary>
-    /// How much of its normal health a boss gets for every player after the first.
-    /// </summary>
-    private const float HealthPerPlayer = 0.5f;
-
-    /// <summary>
     /// The bosses, with their other phases and the parts that have their own health. Nothing that they summon.
     /// </summary>
     private static readonly HashSet<EntityType> Bosses = [
@@ -55,9 +50,10 @@ internal class BossHealth {
     ];
 
     /// <summary>
-    /// Whether the host turned this on.
+    /// Function to get how much of its normal health a boss gets for every player after the first. The host chooses it, and
+    /// it is 0 if they did not turn this on.
     /// </summary>
-    public Func<bool> IsOn { get; set; } = () => false;
+    public Func<float> GetHealthPerPlayer { get; set; } = () => 0f;
 
     /// <summary>
     /// Function to get the type of the enemy that has the given object, or null if we do not simulate it.
@@ -150,7 +146,8 @@ internal class BossHealth {
     /// Divide the damage for a boss by how much more health it should have.
     /// </summary>
     private int Divide(int damage, HealthManager healthManager) {
-        if (damage <= 0 || !healthManager || !IsOn.Invoke() ||
+        var healthPerPlayer = GetHealthPerPlayer.Invoke();
+        if (damage <= 0 || !healthManager || healthPerPlayer <= 0f ||
             _getSimulatedType.Invoke(healthManager.gameObject) is not { } type || !Bosses.Contains(type)) {
             return damage;
         }
@@ -158,7 +155,7 @@ internal class BossHealth {
         _remainders.TryGetValue(healthManager, out var remainder);
 
         // A little more, because adding up thirds or so may end just below the next whole number
-        var total = remainder + damage / (1f + HealthPerPlayer * (_countPlayers.Invoke() - 1));
+        var total = remainder + damage / (1f + healthPerPlayer * (_countPlayers.Invoke() - 1));
         var loss = Mathf.FloorToInt(total + 0.001f);
         _remainders[healthManager] = Mathf.Max(0f, total - loss);
         return loss;

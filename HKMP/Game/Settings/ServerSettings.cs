@@ -68,11 +68,24 @@ public class ServerSettings : IServerSettings, IEquatable<ServerSettings> {
     public bool AllowParries { get; set; } = true;
 
     /// <summary>
-    /// Whether bosses have 50% more health for every player in the room after the first. Only for bosses that are shared.
+    /// Whether bosses have more health for every player in the room after the first: 50% more, or 100% more with
+    /// <see cref="HasDoubleBossHealth"/>. Only for bosses that are shared.
     /// </summary>
     [SettingAlias("bosshealth")]
-    [ModMenuSetting("More Boss Health", "Bosses get 50% more health for each extra player in the room. Needs Enemies: Shared")]
+    [ModMenuSetting("More Boss Health", "Bosses get more health for each extra player in the room. Needs Enemies: Shared")]
     public bool HasBossHealth { get; set; }
+
+    /// <summary>
+    /// Whether <see cref="HasBossHealth"/> gives bosses 100% more health for every extra player instead of 50%. It is not
+    /// one setting with three values, so the choice of hosts from before this existed stays.
+    /// </summary>
+    [SettingAlias("doublebosshealth")]
+    public bool HasDoubleBossHealth { get; set; }
+
+    /// <summary>
+    /// Get how much of its normal health a boss gets for every player after the first.
+    /// </summary>
+    public float GetBossHealthPerPlayer() => !HasBossHealth ? 0f : HasDoubleBossHealth ? 1f : 0.5f;
 
     /// <summary>
     /// Whether all players use the same Geo. Only possible in the world of the host.

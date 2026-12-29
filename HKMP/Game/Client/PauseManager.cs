@@ -92,8 +92,8 @@ internal class PauseManager : IPauseManager {
         orig(self);
 
         // If we evaluated that the coroutine was started, we can now reset the timescale back to 1 again
-        // In local co-op both copies of the game are paused
-        if (setTimeScale && CoopHost.Current == null) {
+        // In local co-op both copies of the game are paused, if nobody else plays with them
+        if (setTimeScale && CoopHost.Current is not { IsAlone: true }) {
             SetTimeScale(1f);
         }
     }
@@ -198,8 +198,8 @@ internal class PauseManager : IPauseManager {
         orig(self);
 
         // If we evaluated that the coroutine was started, we can now reset the timescale back to 1 again
-        // In local co-op both copies of the game are paused
-        if (setTimeScale && CoopHost.Current == null) {
+        // In local co-op both copies of the game are paused, if nobody else plays with them
+        if (setTimeScale && CoopHost.Current is not { IsAlone: true }) {
             SetTimeScale(1f);
         }
     }

@@ -1,3 +1,4 @@
+using Hkmp.Game.Client.Room;
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using Logger = Hkmp.Logging.Logger;
@@ -162,5 +163,7 @@ internal class FsmPatcher {
             var iTweenAction = self.GetFirstAction<iTweenMoveTo>("Ascend");
             iTweenAction.delay.Value = 2f;
         }
+
+        TramRide.PatchStation(self);
     }
 }

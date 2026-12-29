@@ -315,7 +315,7 @@ internal class ClientManager : IClientManager {
             .Where(player => player.IsInLocalScene)
             .Select(player => player.PlayerObject)
         );
-        _entityManager.BossHealth.IsOn = () => _serverSettings.HasBossHealth;
+        _entityManager.BossHealth.GetHealthPerPlayer = () => _serverSettings.GetBossHealthPerPlayer();
         
         _saveManager = new SaveManager(netClient, _entityManager);
 
@@ -1462,6 +1462,11 @@ internal class ClientManager : IClientManager {
             }
         }
     }
+
+    /// <summary>
+    /// Whether anyone plays with us except the player with the given name.
+    /// </summary>
+    public bool HasPlayersExcept(string username) => _playerData.Values.Any(data => data.Username != username);
 
     /// <summary>
     /// Get the object of the player with the given name in this room, or null.

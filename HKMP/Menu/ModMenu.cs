@@ -60,6 +60,11 @@ internal class ModMenu {
     private static readonly string[] DeathNames = ["Geo in Shade", "No Geo Lost"];
 
     /// <summary>
+    /// How much more health bosses get for each extra player, which is two settings in one option.
+    /// </summary>
+    private static readonly string[] BossHealthNames = ["Off", "+50%", "+100%"];
+
+    /// <summary>
     /// How many kinds of items are shared, for the entry that opens the page of Shared Items.
     /// </summary>
     private static readonly string[] ItemsNames = ["Off", "Some", "All"];
@@ -535,7 +540,8 @@ internal class ModMenu {
         var damageProps = serverSettingsProps.Where(IsDamageAmount).ToArray();
         var itemProps = serverSettingsProps.Where(prop => SharedItemTable.Kinds.ContainsKey(prop.Name)).ToArray();
         var ruleProps = serverSettingsProps
-            .Where(prop => !IsDamageAmount(prop) && !itemProps.Contains(prop))
+            .Where(prop => !IsDamageAmount(prop) && !itemProps.Contains(prop) &&
+                           prop.Name != nameof(ServerSettings.HasDoubleBossHealth))
             .OrderBy(prop => RuleOrder.Contains(prop.Name) ? Array.IndexOf(RuleOrder, prop.Name) : RuleOrder.Length)
             .ToArray();
 
@@ -743,6 +749,12 @@ internal class ModMenu {
     }
 
     /// <summary>
+    /// Get how much more health bosses get, as the index in <see cref="BossHealthNames"/>.
+    /// </summary>
+    private static int GetBossHealthIndex(ServerSettings settings) =>
+        !settings.HasBossHealth ? 0 : settings.HasDoubleBossHealth ? 2 : 1;
+
+    /// <summary>
     /// Whether Geo, items and Essence can be shared, which needs the world of the host.
     /// </summary>
     private bool CanShareGeo => _netClient.IsConnected ? _isServerWorldShared : _modSettings.SaveMode.HasSharedWorld();
@@ -786,7 +798,11 @@ internal class ModMenu {
         if (_ruleOptions.TryGetValue(nameof(ServerSettings.HasBossHealth), out var bossOption) && bossOption) {
             var enemyMode = _netClient.IsConnected ? _serverEnemyMode : _modSettings.SaveMode.GetEnemyMode();
             SetDescription(bossOption, enemyMode == EnemyMode.Shared
-                ? "Bosses get 50% more health for each extra player in the room"
+                ? GetBossHealthIndex(_localServerSettings) switch {
+                    1 => "Bosses get 50% more health for each extra player in the room",
+                    2 => "Bosses get 100% more health for each extra player in the room",
+                    _ => "Bosses get more health for each extra player in the room"
+                }
                 : "Only works with Enemies: Shared"
             );
         }
@@ -1145,6 +1161,20 @@ internal class ModMenu {
                         loader = () => GetItemsIndex();
                         serverSettingsChangedAction = (newSettings, _) =>
                             _localServerSettings.AreItemsShared = newSettings.AreItemsShared;
+                    } else if (name == nameof(ServerSettings.HasBossHealth)) {
+                        options = BossHealthNames;
+                        saver = i => {
+                            _localServerSettings.HasBossHealth = i > 0;
+                            _localServerSettings.HasDoubleBossHealth = i == 2;
+                            HandleUpdateServerSettings();
+                            UpdateGeoOptions();
+                        };
+                        loader = () => GetBossHealthIndex(_localServerSettings);
+                        serverSettingsChangedAction = (newSettings, horizontalOptionToChange) => {
+                            _localServerSettings.HasBossHealth = newSettings.HasBossHealth;
+                            _localServerSettings.HasDoubleBossHealth = newSettings.HasDoubleBossHealth;
+                            horizontalOptionToChange.SetOptionTo(GetBossHealthIndex(newSettings));
+                        };
                     } else if (type == typeof(bool)) {
                         options = name == nameof(ServerSettings.KeepGeoOnDeath) ? DeathNames : ["Off", "On"];
 

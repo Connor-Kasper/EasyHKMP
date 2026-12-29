@@ -128,6 +128,16 @@ internal class CoopHost {
     public bool IsTogether => Guest.Stage == GuestStage.Playing && Guest.IsInScene && _message.IsInScene &&
                               Guest.Scene == _message.Scene;
 
+    /// <summary>
+    /// Whether the two players at this computer are alone. If friends play with them online, the game can't be paused.
+    /// </summary>
+    public bool IsAlone => !_clientManager.HasPlayersExcept(SecondCopy.Username);
+
+    /// <summary>
+    /// The last value of <see cref="IsAlone"/>.
+    /// </summary>
+    private bool _wasAlone = true;
+
     private CoopHost(
         ModSettings modSettings,
         ClientManager clientManager,
@@ -637,7 +647,18 @@ internal class CoopHost {
         var gm = global::GameManager.instance;
         var hero = HeroController.SilentInstance;
 
-        _message.IsPaused = gm && gm.gameState == GameState.PAUSED;
+        var isPaused = gm && gm.gameState == GameState.PAUSED;
+        var isAlone = IsAlone;
+        if (isPaused && isAlone && !_wasAlone) {
+            // The last friend left while the pause menu was open
+            TimeController.GenericTimeScale = 0f;
+        } else if (isPaused && !isAlone && TimeController.GenericTimeScale == 0f) {
+            // A friend came while the pause menu was open, or player 2 opened it
+            TimeController.GenericTimeScale = 1f;
+        }
+
+        _wasAlone = isAlone;
+        _message.IsPaused = isPaused && isAlone;
 
         var data = PlayerData.instance;
         for (var i = 0; data != null && i < _message.Strength.Length; i++) {
