@@ -76,12 +76,18 @@ internal class ParentFsmComponent : EntityComponent {
     public ParentFsmComponent(
         NetClient netClient,
         ushort entityId,
+        EntityType type,
         HostClientPair<GameObject> gameObject
     ) : base(netClient, entityId, gameObject) {
         for (var parent = gameObject.Host.transform.parent; parent != null; parent = parent.parent) {
             // An entity has its own FSMs followed
             if (EntityRegistry.TryGetEntry(parent.gameObject, out _)) {
                 break;
+            }
+
+            if (type is (EntityType.CameraLockArea or EntityType.DreamPlatform or EntityType.CrystalPeakPlatform) &&
+                !IsPartOfFight(parent)) {
+                continue;
             }
 
             foreach (var fsm in parent.GetComponents<PlayMakerFSM>()) {
@@ -111,6 +117,17 @@ internal class ParentFsmComponent : EntityComponent {
             MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
         }
     }
+
+    /// <summary>
+    /// Whether an object that holds a camera area or a platform belongs to a fight. Others can be about a single player,
+    /// such as someone to talk to, a throne to sit on, or the start of the dream with the Dream Nail: a player who entered
+    /// that dream while another was further ahead skipped its start, so their camera never followed them.
+    /// </summary>
+    private static bool IsPartOfFight(Transform transform) =>
+        OwnBosses.IsFightName(transform.name) ||
+        // Groups of camera areas that a boss turns on, such as "Cam Lock Control" and "CameraLockArea B2 Holder"
+        transform.name.Contains("Cam") ||
+        transform.GetComponentInChildren<HealthManager>(true);
 
     /// <summary>
     /// Count the states that the FSMs enter, send them if we simulate the entity, or catch up with the player who does.

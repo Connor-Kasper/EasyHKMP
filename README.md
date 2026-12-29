@@ -58,7 +58,8 @@ Would you rather beat every boss yourself? Choose **Everyone has their own** ene
 ## On one screen
 
 Two controllers, one PC, one game: press **Start Multiplayer > Local co-op** and pick a save. The camera keeps both of you in the picture.
-It is new, and only for Windows and Hollow Knight 1.5.12620 for now. It needs about 2.5 GB of free memory, and player 2 can't open the
+It is new, and only for Hollow Knight 1.5.12620 for now. It needs about 1.4 GB of free memory. It should also work on Linux, Steam Deck
+and Mac, but nobody has tried it there yet, so please tell me if it does. Player 2 can't open the
 inventory, change charms, shop or talk to anyone yet.
 
 ## Built-in skins
@@ -95,6 +96,9 @@ Hold **G**, point at an emote and let go. Your knight acts it out.
 
 You also see your friends' health and their shades, and there is a chat (**T**).
 In the pause menu, the host can invite, kick, or let friends change the rules.
+
+Stuck behind a gate or in a wall? Pick **I'm Stuck** in the pause menu and you're back at your last bench, with all your geo.
+If the pause menu doesn't open, type `/stuck` in the chat.
 
 <p align="center">
   <img src="docs/images/skin-picker.png" alt="The skin picker" width="49%">

@@ -23,6 +23,7 @@ The chat input can be opened with a key-bind (`T` by default), which feature the
 - `connect <address> <port> <username>`: Connect to a server at the given address and port with the given username.
 - `host <start|stop> [port]`: Start a server on the given port or stop an existing server.
 - `list`: List the names of the currently connected players.
+- `stuck` (or `bench`): Go back to your last bench if you are stuck, like "I'm Stuck" in the pause menu.
 - `set <setting name> [value]`: Read or write a setting with the given name and given value. For a list of possible
   settings, see the section below.
 - `announce <message>`: Broadcast a chat message to all connected players.

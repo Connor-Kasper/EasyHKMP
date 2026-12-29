@@ -218,11 +218,6 @@ internal class HostWorldManager {
         Logger.Warn($"Fell out of {gm.sceneName} at {hc.transform.position}, continuing from the last bench");
         _isRescuing = true;
 
-        if (hc.transform.parent) {
-            hc.transform.SetParent(null);
-            Object.DontDestroyOnLoad(hc.gameObject);
-        }
-
-        gm.ReadyForRespawn(false);
+        BenchReturn.Go();
     }
 }

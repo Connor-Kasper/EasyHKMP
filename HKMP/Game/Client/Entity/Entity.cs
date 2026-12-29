@@ -646,7 +646,7 @@ internal class Entity {
         addedComponentsString += " Transform";
 
         // The FSMs of objects that hold the entity, such as the entrance of the God Tamer, go at the same time for everyone
-        var parentFsm = new ParentFsmComponent(_netClient, Id, Object);
+        var parentFsm = new ParentFsmComponent(_netClient, Id, Type, Object);
         if (parentFsm.HasFsms) {
             _components[EntityComponentType.ParentFsm] = parentFsm;
             addedComponentsString += " ParentFsm";
@@ -1687,6 +1687,12 @@ internal class Entity {
         var interpolation = Object.Client.GetComponent<PositionInterpolation>();
         var velocity = interpolation != null ? interpolation.Velocity : Vector3.zero;
 
+        // The angle changes at once, but the position follows a bit later. An enemy that climbs around a corner would be
+        // turned to a wall that it did not reach yet
+        if (interpolation != null && Object.Host.GetComponent<Climber>()) {
+            Object.Client.transform.localPosition = interpolation.Target;
+        }
+
         var clientActive = Object.Client.activeSelf;
 
         // Camera areas can be in a group that is only activated later in the fight
@@ -2020,6 +2026,7 @@ internal class Entity {
             return;
         }
 
+        AlignClimber(walker as Climber);
         MonoBehaviourUtil.Instance.StartCoroutine(Restart());
         return;
 
@@ -2032,11 +2039,55 @@ internal class Entity {
                 yield break;
             }
 
+            // It can have started to turn at a corner in the meantime
             walker.StopAllCoroutines();
+            AlignClimber(walker as Climber);
             walker.GetType()
                 .GetMethod("Start", BindingFlags.Instance | BindingFlags.NonPublic)?
                 .Invoke(walker, null);
         }
+    }
+
+    /// <summary>
+    /// Turn an enemy that climbs around walls, such as a Tiktik, to the wall that it is on. It turns by 90 degrees at each
+    /// corner, starting from the angle that it has. If we took it over in the middle of such a turn, it kept a crooked angle
+    /// for good, came off the wall and circled on the spot.
+    /// </summary>
+    private static void AlignClimber(Climber climber) {
+        if (!climber) {
+            return;
+        }
+
+        var transform = climber.transform;
+        var angle = transform.eulerAngles.z;
+        var nearest = Mathf.Round(angle / 90f) * 90f;
+
+        // In a turn there are two walls it can be on, and the wall it comes from can end right here
+        var next = angle > nearest ? 90f : -90f;
+        foreach (var turn in new[] { 0f, next, -next, 180f }) {
+            var rotation = Quaternion.Euler(0f, 0f, nearest + turn);
+            var up = rotation * Vector3.up;
+
+            // Exactly at a corner there is only a wall on one side of it
+            foreach (var side in new[] { 0f, 0.1f, -0.1f, 0.3f, -0.3f }) {
+                var hit = Physics2D.Raycast(
+                    transform.position + up * 0.5f + rotation * Vector3.right * side,
+                    -up,
+                    0.8f,
+                    1 << 8
+                );
+                // Without a distance the ray started inside a wall
+                if (!hit.collider || hit.distance < 0.05f) {
+                    continue;
+                }
+
+                transform.rotation = rotation;
+                transform.position = new Vector3(hit.point.x, hit.point.y, transform.position.z);
+                return;
+            }
+        }
+
+        transform.rotation = Quaternion.Euler(0f, 0f, nearest);
     }
 
     /// <summary>

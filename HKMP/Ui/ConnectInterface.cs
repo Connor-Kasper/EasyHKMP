@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.Tasks;
+using Hkmp.Game.LocalCoop;
 using Hkmp.Game.Server;
 using Hkmp.Game.Settings;
 using Hkmp.Networking;
@@ -458,8 +459,10 @@ internal class ConnectInterface {
 
 #if GAME_12620
         // Not tried with the older version of the game yet
-        CreateButtonComponent(_homePage, y, InnerWidth, "Local co-op (two controllers, one screen)", HostLocalCoop);
-        y -= ButtonComponent.DefaultHeight + Spacing;
+        if (CoopHost.IsSupported && !SecondCopy.IsOn) {
+            CreateButtonComponent(_homePage, y, InnerWidth, "Local co-op (two controllers, one screen)", HostLocalCoop);
+            y -= ButtonComponent.DefaultHeight + Spacing;
+        }
 #endif
 
         y = CreatePageButton(y, "Use an IP address (advanced)", _directPage);

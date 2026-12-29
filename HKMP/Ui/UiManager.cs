@@ -322,6 +322,8 @@ internal class UiManager : IUiManager {
         _hostInterface.KickEvent += id => RequestKickEvent?.Invoke(id);
         _hostInterface.PermissionEvent += (id, isAllowed) => RequestPermissionEvent?.Invoke(id, isAllowed);
 
+        _ = new StuckButton(() => _netClient.IsConnected);
+
         var inGameGroup = new ComponentGroup(parent: uiGroup);
 
         InGameGroup = inGameGroup;

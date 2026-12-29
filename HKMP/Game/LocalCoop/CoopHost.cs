@@ -65,6 +65,16 @@ internal class CoopHost {
     /// </summary>
     public static CoopHost Current { get; private set; }
 
+    /// <summary>
+    /// Whether local co-op works on this computer.
+    /// </summary>
+    public static bool IsSupported {
+        get {
+            Computer.Init();
+            return Computer.Kind != CoopSystem.Unknown;
+        }
+    }
+
     private readonly ModSettings _modSettings;
     private readonly ClientManager _clientManager;
     private readonly PlayerTwoFolder _folder;
@@ -105,6 +115,7 @@ internal class CoopHost {
 
     private bool _hasEntered;
     private bool _wasPadMissing;
+    private bool _hasAnswered;
 
     /// <summary>
     /// The last thing that the hidden copy said.
@@ -129,8 +140,62 @@ internal class CoopHost {
         _pad = pad;
         _firstPad = firstPad;
         _isStartedWithPad = isStartedWithPad;
-        _folder = new PlayerTwoFolder(Process.GetCurrentProcess().MainModule!.FileName, Application.companyName);
+        _folder = new PlayerTwoFolder(GetProgramPath(), Application.companyName);
         _camera = new SharedCamera(this);
+    }
+
+    /// <summary>
+    /// Get the path of the running program of the game.
+    /// </summary>
+    private static string GetProgramPath() {
+        if (Computer.Kind is CoopSystem.Windows or CoopSystem.Proton) {
+            return Process.GetCurrentProcess().MainModule!.FileName;
+        }
+
+        try {
+            var fileName = Process.GetCurrentProcess().MainModule?.FileName;
+            if (!string.IsNullOrEmpty(fileName) && File.Exists(fileName)) {
+                return fileName;
+            }
+        } catch (Exception e) {
+            Logger.Warn($"Could not read the program path: {e.Message}");
+        }
+
+        var dataPath = Path.GetFullPath(Application.dataPath).TrimEnd('/', '\\');
+        if (Computer.Kind == CoopSystem.Linux) {
+            var gameDir = Path.GetDirectoryName(dataPath);
+            var dataName = Path.GetFileName(dataPath);
+            if (!string.IsNullOrEmpty(gameDir) && dataName.EndsWith("_Data", StringComparison.Ordinal)) {
+                var candidate = Path.Combine(gameDir, dataName.Substring(0, dataName.Length - "_Data".Length) + ".x86_64");
+                if (File.Exists(candidate)) {
+                    return candidate;
+                }
+            }
+        } else if (Computer.Kind == CoopSystem.Mac) {
+            // On Mac, Application.dataPath is inside the .app bundle's Contents folder
+            var current = dataPath;
+            while (!string.IsNullOrEmpty(current)) {
+                var macOs = Path.Combine(current, "MacOS");
+                if (Path.GetFileName(current).Equals("Contents", StringComparison.OrdinalIgnoreCase) &&
+                    Directory.Exists(macOs)) {
+                    var files = Directory.GetFiles(macOs);
+                    if (files.Length == 1) {
+                        return files[0];
+                    }
+
+                    break;
+                }
+
+                var parent = Path.GetDirectoryName(current);
+                if (parent == current) {
+                    break;
+                }
+
+                current = parent;
+            }
+        }
+
+        throw new InvalidOperationException("could not find the program of the game");
     }
 
     /// <summary>
@@ -141,8 +206,8 @@ internal class CoopHost {
     public static string Start(ModSettings modSettings, ClientManager clientManager) {
         Current?.Stop();
 
-        if (Application.platform != RuntimePlatform.WindowsPlayer || Computer.IsWine) {
-            return "Local co-op only works on Windows for now.";
+        if (!IsSupported) {
+            return "Local co-op does not work on this computer.";
         }
 
         var pad = FindPad(out var firstPad, out var numPads);
@@ -260,10 +325,17 @@ internal class CoopHost {
             var watch = Stopwatch.StartNew();
             _folder.Make();
             var log = Path.Combine(SecondCopy.CopySettings(ownFolder, ownCompany, _folder.Company), "Player.log");
+            var extraVariables = _folder.GetVariables();
+            if (extraVariables != null) {
+                foreach (var variable in extraVariables) {
+                    variables[variable.Key] = variable.Value;
+                }
+            }
+
             Logger.Info($"Made the folder for player 2 in {watch.ElapsedMilliseconds} ms");
 
             // Without a window there is nothing that could be in front of the game, or in the task bar
-            return new HiddenProcess(_folder.Program, $"-batchmode -nographics -logFile \"{log}\"", variables);
+            return HiddenProcess.Start(_folder.Program, ["-batchmode", "-nographics", "-logFile", log], variables);
         });
     }
 
@@ -276,6 +348,7 @@ internal class CoopHost {
 
             while (_link.TryReceive(out var guest)) {
                 _lastMessageTime = Time.unscaledTime;
+                _hasAnswered = true;
                 OnMessage(guest);
             }
 
@@ -300,7 +373,7 @@ internal class CoopHost {
             if (start.IsFaulted) {
                 Logger.Error($"Could not start the game of player 2:\n{start.Exception?.GetBaseException()}");
                 End(start.Exception?.GetBaseException() is IOException or UnauthorizedAccessException
-                    ? "Player 2 could not start: the game has to be on a normal Windows drive (NTFS) that it can write to."
+                    ? GetDriveError()
                     : "Player 2 could not start. Restart the game and try again.");
                 return;
             }
@@ -315,9 +388,16 @@ internal class CoopHost {
             return;
         }
 
-        Logger.Warn($"The game of player 2 {(_process.IsRunning ? "says nothing anymore" : "ended")}");
+        var wasRunning = _process.IsRunning;
+        Logger.Warn($"The game of player 2 {(wasRunning ? "says nothing anymore" : "ended")}");
         _process.Dispose();
         _process = null;
+
+        if (!wasRunning && !_hasAnswered) {
+            // SecondCopy.Check() ends the second copy right away if its saves would not be separate from player 1's
+            End("Local co-op does not work on this computer. Nothing was written to your saves.");
+            return;
+        }
 
         if (_numRestarts++ < MaxRestarts) {
             UiManager.InternalChatBox.AddMessage("Player 2 dropped out and is coming back...");
@@ -326,6 +406,17 @@ internal class CoopHost {
             End("Player 2 dropped out. Quit to the menu and start local co-op again.");
         }
     }
+
+    private static string GetDriveError() => Computer.Kind switch {
+        CoopSystem.Windows =>
+            "Player 2 could not start: the game has to be on a normal Windows drive (NTFS) that it can write to.",
+        CoopSystem.Proton or CoopSystem.Linux =>
+            "Player 2 could not start: the game has to be on a normal Linux drive (like ext4 or btrfs, not FAT32 or exFAT) that it can write to.",
+        CoopSystem.Mac =>
+            "Player 2 could not start: the game has to be on a normal Mac drive (APFS) that it can write to.",
+        _ =>
+            "Player 2 could not start: the game has to be on a drive that it can write to."
+    };
 
     private void End(string message) {
         Stop();
@@ -390,9 +481,13 @@ internal class CoopHost {
             return pads.FirstOrDefault();
         }
 
-        // Too little can have happened yet to be sure which ones are the same
+        // Too little can have happened yet to be sure which ones are the same. Prefer controllers that were already used, and
+        // among unused ones those connected later, so on a docked Steam Deck its unused built-in controls are not taken first
         var first = firstPad;
-        var others = InputManager.Devices.Where(pad => pads.Contains(pad) && pad != first).ToList();
+        var others = Enumerable.Reverse(InputManager.Devices)
+            .Where(pad => pads.Contains(pad) && pad != first)
+            .OrderByDescending(pad => pad.LastInputTick)
+            .ToList();
         return others.FirstOrDefault(pad => !PadTwins.CouldBeSame(pad, first)) ?? others[0];
     }
 
@@ -436,7 +531,10 @@ internal class CoopHost {
 
         if (_firstPad != null && PadTwins.AreSame(_pad, _firstPad)) {
             // Player 2 got what player 1 plays with
-            var other = InputManager.Devices.FirstOrDefault(pad => PadTwins.IsPad(pad) && !PadTwins.AreSame(pad, _firstPad));
+            var other = Enumerable.Reverse(InputManager.Devices)
+                .Where(pad => PadTwins.IsPad(pad) && !PadTwins.AreSame(pad, _firstPad))
+                .OrderByDescending(pad => pad.LastInputTick)
+                .FirstOrDefault();
             if (other != null || _isStartedWithPad) {
                 Logger.Info("Player 2 has the controller of player 1");
                 _playerOnePad = _firstPad;
@@ -470,9 +568,10 @@ internal class CoopHost {
     private InputDevice FindOtherPad() {
         var hasPlayerOne = _playerOnePad == null || _playerOnePad.IsAttached || InputHandler.Instance &&
             InputHandler.Instance.lastActiveController == BindingSourceType.KeyBindingSource;
-        return hasPlayerOne ? InputManager.Devices.FirstOrDefault(
-            pad => PadTwins.IsPad(pad) && !PadTwins.AreSame(pad, _playerOnePad) && !PadTwins.AreSame(pad, _firstPad)
-        ) : null;
+        return hasPlayerOne ? Enumerable.Reverse(InputManager.Devices)
+            .Where(pad => PadTwins.IsPad(pad) && !PadTwins.AreSame(pad, _playerOnePad) && !PadTwins.AreSame(pad, _firstPad))
+            .OrderByDescending(pad => pad.LastInputTick)
+            .FirstOrDefault() : null;
     }
 
     private void ReadPad() {

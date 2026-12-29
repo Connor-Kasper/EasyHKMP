@@ -36,6 +36,11 @@ internal static class OwnBosses {
     ];
 
     /// <summary>
+    /// Whether an object with this name controls a fight.
+    /// </summary>
+    public static bool IsFightName(string name) => FightNames.Any(name.StartsWith);
+
+    /// <summary>
     /// The types of bosses, and of things that only exist in fights against them.
     /// </summary>
     private static readonly HashSet<EntityType> OwnTypes = [
@@ -233,7 +238,7 @@ internal static class OwnBosses {
                 return isOwn;
             }
 
-            isOwn = FightNames.Any(transform.name.StartsWith) ||
+            isOwn = IsFightName(transform.name) ||
                     EntityRegistry.TryGetEntry(transform.gameObject, out var entry) && OwnTypes.Contains(entry.Type) ||
                     Check(transform.parent);
 

@@ -463,5 +463,18 @@ Changes made in December 2026:
 - Fixed: in local co-op, one controller could move both players if it was there twice, because Steam Input, DS4Windows and
   similar programs add a controller of their own that repeats the real one. Two controllers on which the same things are
   pressed at the same time now count as one.
+- Fixed: in the dream with the Dream Nail, a player who came in while another was further ahead could not go on: their camera
+  stayed on the first screen and the first platforms never appeared. Conversations, thrones and doors with a camera area of
+  their own are no longer passed on to other players either.
+- Fixed: enemies that climb around walls, such as Tiktiks and Crystal Crawlers, could come off the wall and circle on the
+  spot for good when the player who ran the room left it while they turned at a corner.
+- Fixed: if another mod had an error whenever the player moved, their position was not sent anymore. The others saw them
+  standing still at the start while everything they did played there.
+- Added: "I'm Stuck" in the pause menu brings you back to your last bench without losing geo or leaving a shade, for when a
+  gate stays shut or you end up inside a wall. In a fight of Godhome it leaves the fight. `/stuck` in the chat does the same if
+  the pause menu does not open.
+- Local co-op needs 1.4 GB of free memory instead of 2.5 GB. The hidden copy of player 2 gives the memory back that it does
+  not use, such as the pictures and sounds that it never shows or plays.
+- Added: local co-op on Linux, Steam Deck and Mac. Not tried on real computers with these systems yet.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.

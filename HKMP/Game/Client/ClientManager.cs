@@ -519,6 +519,7 @@ internal class ClientManager : IClientManager {
     /// </summary>
     private void RegisterCommands() {
         _commandManager.RegisterCommand(new AddonCommand(_addonManager, _netClient));
+        _commandManager.RegisterCommand(new StuckCommand());
     }
 
     /// <summary>
@@ -1518,9 +1519,19 @@ internal class ClientManager : IClientManager {
     /// <param name="orig">The original method.</param>
     /// <param name="self">The HeroController instance.</param>
     private void OnPlayerUpdate(On.HeroController.orig_Update orig, HeroController self) {
-        // Make sure the original method executes
-        orig(self);
+        // An error of another mod in here must not keep the position from being sent. The animations would still arrive, so
+        // the others would see this player standing still at the start while they do everything
+        try {
+            orig(self);
+        } finally {
+            SendPosition();
+        }
+    }
 
+    /// <summary>
+    /// Send the position and the scale of the local player if they changed.
+    /// </summary>
+    private void SendPosition() {
         // Ignore player position updates on non-gameplay scenes
         var currentSceneName = SceneUtil.GetCurrentSceneName();
         if (SceneUtil.IsNonGameplayScene(currentSceneName)) {
@@ -1529,6 +1540,10 @@ internal class ClientManager : IClientManager {
 
         // If we are not connected, there is nothing to send to
         if (!_netClient.IsConnected) {
+            return;
+        }
+
+        if (!HeroController.instance) {
             return;
         }
 
