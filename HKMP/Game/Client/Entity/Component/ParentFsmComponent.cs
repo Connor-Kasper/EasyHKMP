@@ -7,6 +7,7 @@ using Hkmp.Util;
 using HutongGames.PlayMaker;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
+using Logger = Hkmp.Logging.Logger;
 
 namespace Hkmp.Game.Client.Entity.Component;
 
@@ -18,7 +19,19 @@ namespace Hkmp.Game.Client.Entity.Component;
 /// The player who simulates the entity sends the state of these FSMs and how often each state was entered. The others
 /// go to that state if their FSM did not get there by itself yet, so the actions of each state are done once. What the
 /// states in between would have left behind is done too.
+/// These FSMs often count how many enemies of the fight are left. A player who enters later has not seen the earlier ones
+/// die, so the number is sent as well.
 internal class ParentFsmComponent : EntityComponent {
+    /// <summary>
+    /// The variable that counts the enemies that are left. The game lowers it when one of them dies.
+    /// </summary>
+    private const string EnemiesVariable = "Battle Enemies";
+
+    /// <summary>
+    /// The number that is sent for an FSM that does not count enemies.
+    /// </summary>
+    private const short NoEnemies = short.MinValue;
+
     /// <summary>
     /// The FSMs that a component follows, so that entities in the same object don't follow them twice.
     /// </summary>
@@ -40,6 +53,20 @@ internal class ParentFsmComponent : EntityComponent {
     /// </summary>
     private readonly int[] _hostStates;
     private readonly byte[] _hostCounts;
+
+    /// <summary>
+    /// For each FSM: the number of enemies that are left, or null if it does not count them, and that number at the last
+    /// check.
+    /// </summary>
+    private readonly FsmInt[] _enemies;
+    private readonly int[] _lastEnemies;
+
+    /// <summary>
+    /// For each FSM: the number of enemies that were left for the player who simulates the entity, and the one that they had
+    /// when we entered the room if we did not take that over yet.
+    /// </summary>
+    private readonly int?[] _hostEnemies;
+    private readonly int?[] _earlierEnemies;
 
     /// <summary>
     /// Whether the entity is held by objects with FSMs to follow.
@@ -68,7 +95,13 @@ internal class ParentFsmComponent : EntityComponent {
         _counts = new byte[_fsms.Count][];
         _hostStates = new int[_fsms.Count];
         _hostCounts = new byte[_fsms.Count];
+        _enemies = new FsmInt[_fsms.Count];
+        _lastEnemies = new int[_fsms.Count];
+        _hostEnemies = new int?[_fsms.Count];
+        _earlierEnemies = new int?[_fsms.Count];
         for (var i = 0; i < _fsms.Count; i++) {
+            _enemies[i] = _fsms[i].FsmVariables.FindFsmInt(EnemiesVariable);
+            _lastEnemies[i] = _enemies[i]?.Value ?? 0;
             _lastStates[i] = _fsms[i].ActiveStateName;
             _counts[i] = new byte[_fsms[i].FsmStates.Length];
             _hostStates[i] = -1;
@@ -94,6 +127,11 @@ internal class ParentFsmComponent : EntityComponent {
                 CatchUp(i);
             }
 
+            if (_enemies[i] != null && _enemies[i].Value != _lastEnemies[i]) {
+                _lastEnemies[i] = _enemies[i].Value;
+                changed = true;
+            }
+
             var stateName = fsm.ActiveStateName;
             if (stateName == _lastStates[i]) {
                 continue;
@@ -114,6 +152,7 @@ internal class ParentFsmComponent : EntityComponent {
                 var stateIndex = _fsms[i] == null ? -1 : IndexOf(_fsms[i], _lastStates[i]);
                 data.Packet.Write((byte) (stateIndex < 0 ? byte.MaxValue : stateIndex));
                 data.Packet.Write(stateIndex < 0 ? (byte) 0 : _counts[i][stateIndex]);
+                data.Packet.Write(_enemies[i] == null ? NoEnemies : (short) _enemies[i].Value);
             }
 
             SendData(data);
@@ -131,6 +170,12 @@ internal class ParentFsmComponent : EntityComponent {
             return;
         }
 
+        // From here on we see every enemy die, and the game counts them for us like for the others. Before that, the number has
+        // to be right when the state is entered, which can end at once if no enemies are left
+        var enemies = _earlierEnemies[i];
+        _earlierEnemies[i] = null;
+        SetEnemies(i, enemies);
+
         // The counts can go past 255 in a long fight
         var count = _counts[i][stateIndex];
         if ((sbyte) (_hostCounts[i] - count) <= 0) {
@@ -143,7 +188,21 @@ internal class ParentFsmComponent : EntityComponent {
         if (fsm.ActiveStateName != stateName) {
             ApplySkippedStates(GetSkippedStates(fsm, stateName));
             fsm.SetState(stateName);
+
+            // The state can set the number for a new group of enemies, of which some are dead already
+            if (fsm.ActiveStateName == stateName) {
+                SetEnemies(i, enemies);
+            }
         }
+    }
+
+    private void SetEnemies(int i, int? value) {
+        if (value == null || _enemies[i] == null || _enemies[i].Value == value) {
+            return;
+        }
+
+        Logger.Info($"'{_fsms[i].name}' has {value} enemies left for the others, and {_enemies[i].Value} for us");
+        _enemies[i].Value = value.Value;
     }
 
     /// <summary>
@@ -286,6 +345,19 @@ internal class ParentFsmComponent : EntityComponent {
     public override void InitializeHost() {
     }
 
+    /// <summary>
+    /// Go on with the fight after the player who simulated the entity left.
+    /// </summary>
+    public void TakeOver() {
+        for (var i = 0; i < _fsms.Count; i++) {
+            // Unless our FSM is already further
+            if (_fsms[i] != null && _hostStates[i] >= 0 &&
+                _fsms[i].ActiveStateName == _fsms[i].FsmStates[_hostStates[i]].Name) {
+                SetEnemies(i, _hostEnemies[i]);
+            }
+        }
+    }
+
     /// <inheritdoc />
     public override void Update(EntityNetworkData data, bool alreadyInSceneUpdate) {
         if (data.Packet.Length < 1) {
@@ -296,12 +368,17 @@ internal class ParentFsmComponent : EntityComponent {
         for (var i = 0; i < count; i++) {
             var stateIndex = data.Packet.ReadByte();
             var stateCount = data.Packet.ReadByte();
+            var enemies = data.Packet.ReadShort();
             if (i >= _fsms.Count || _fsms[i] == null || stateIndex >= _fsms[i].FsmStates.Length) {
                 continue;
             }
 
             _hostStates[i] = stateIndex;
             _hostCounts[i] = stateCount;
+            _hostEnemies[i] = enemies == NoEnemies ? null : enemies;
+            if (alreadyInSceneUpdate) {
+                _earlierEnemies[i] = _hostEnemies[i];
+            }
         }
     }
 

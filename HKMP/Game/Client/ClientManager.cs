@@ -103,6 +103,11 @@ internal class ClientManager : IClientManager {
     private readonly PantheonSync _pantheonSync;
 
     /// <summary>
+    /// Brings our player back after dying in Godhome outside of a fight.
+    /// </summary>
+    private readonly GodhomeDeath _godhomeDeath;
+
+    /// <summary>
     /// Shows the health of the other players.
     /// </summary>
     private readonly FriendHealth _friendHealth;
@@ -330,6 +335,7 @@ internal class ClientManager : IClientManager {
         _roomManager.IsWorldShared = () => _shareSaves;
         _roomManager.AreBossesShared = () => _fullSynchronisation && !OwnBosses.IsOn;
 
+        _godhomeDeath = new GodhomeDeath();
         _pantheonSync = new PantheonSync(
             netClient,
             () => _fullSynchronisation && !OwnBosses.IsOn,
@@ -440,6 +446,7 @@ internal class ClientManager : IClientManager {
         _emoteManager.RegisterHooks();
         _gamePatcher.RegisterHooks();
         _fsmPatcher.RegisterHooks();
+        _godhomeDeath.RegisterHooks();
 
         if (_fullSynchronisation) {
             _entityManager.RegisterHooks();
@@ -480,6 +487,7 @@ internal class ClientManager : IClientManager {
         _emoteManager.DeregisterHooks();
         _gamePatcher.DeregisterHooks();
         _fsmPatcher.DeregisterHooks();
+        _godhomeDeath.DeregisterHooks();
 
         if (_fullSynchronisation) {
             _entityManager.DeregisterHooks();

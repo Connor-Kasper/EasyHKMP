@@ -125,23 +125,23 @@ see where it is. If the installer doesn't work for you at all, use the [manual i
 ### Steam Deck and Linux
 
 1. On a Steam Deck, hold the power button and choose **Switch to Desktop**.
-2. Open the terminal (on a Steam Deck it's called **Konsole**), paste this line and press Enter:
-
-   ```
-   curl -fsSL https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/install-linux.sh | bash
-   ```
+2. Download **[EasyHKMP-Linux.desktop](https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP-Linux.desktop)**
+   and double-click it. If Firefox saved it with `.download` at the end of its name, rename it and remove that part first.
 3. When it says it's done, go back to Gaming Mode and start the game.
+
+You can also open the terminal (on a Steam Deck it's called **Konsole**), paste this line and press Enter. It does the same:
+
+```
+curl -fsSL https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/install-linux.sh | bash
+```
 
 You don't need a password or launch options. It finds the game by itself, also on an SD card, and it copies your saves to
 Documents first. You can read what it does in [`install-linux.sh`](installer/install-linux.sh).
 
-No terminal? Download **[EasyHKMP-Linux.desktop](https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP-Linux.desktop)**
-and double-click it. If Firefox saved it with `.download` at the end of its name, rename it and remove that part first.
-
 Run it again if you change the **Compatibility** setting of the game in Steam, because the Windows and the Linux version of
 the game need different files. People on Windows, Linux and Steam Deck can all play together.
 
-**This part is new.** I tested the installer on Linux, but nobody has tried it on a real Steam Deck yet. If it doesn't work for you,
+**This part is new.** Somebody has installed it on a real Steam Deck and the game starts with it. If it doesn't work for you,
 [tell me](https://github.com/Connor-Kasper/EasyHKMP/issues) what it said.
 
 ### Mac

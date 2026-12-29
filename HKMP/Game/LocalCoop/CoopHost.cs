@@ -1,5 +1,6 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
 using System;
+using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
 using System.IO;
@@ -79,6 +80,18 @@ internal class CoopHost {
     /// The controller that player 1 used last, or null if they only used the keyboard.
     /// </summary>
     private InputDevice _playerOnePad;
+
+    /// <summary>
+    /// The controller that player 1 keeps, because it was used last when local co-op was started, or null if they had none.
+    /// Whether they started with it: if not, they can have the keyboard.
+    /// </summary>
+    private InputDevice _firstPad;
+    private readonly bool _isStartedWithPad;
+
+    /// <summary>
+    /// The controllers that are the same as the one of player 2, so player 1 must not get what they do.
+    /// </summary>
+    private readonly List<InputDevice> _twins = [];
     private int _numRestarts;
     private float _lastMessageTime;
     private float _nextCallTime;
@@ -104,10 +117,18 @@ internal class CoopHost {
     public bool IsTogether => Guest.Stage == GuestStage.Playing && Guest.IsInScene && _message.IsInScene &&
                               Guest.Scene == _message.Scene;
 
-    private CoopHost(ModSettings modSettings, ClientManager clientManager, InputDevice pad) {
+    private CoopHost(
+        ModSettings modSettings,
+        ClientManager clientManager,
+        InputDevice pad,
+        InputDevice firstPad,
+        bool isStartedWithPad
+    ) {
         _modSettings = modSettings;
         _clientManager = clientManager;
         _pad = pad;
+        _firstPad = firstPad;
+        _isStartedWithPad = isStartedWithPad;
         _folder = new PlayerTwoFolder(Process.GetCurrentProcess().MainModule!.FileName, Application.companyName);
         _camera = new SharedCamera(this);
     }
@@ -124,16 +145,19 @@ internal class CoopHost {
             return "Local co-op only works on Windows for now.";
         }
 
-        var pad = FindPad();
+        var pad = FindPad(out var firstPad, out var numPads);
         if (pad == null) {
             return "No controller found for player 2. Connect it and try again.";
         }
 
-        if (InputManager.Devices.Count(IsPad) == 1 && InputHandler.Instance &&
-            InputHandler.Instance.lastActiveController == BindingSourceType.DeviceBindingSource) {
+        // The game does not count the mouse as input, so after a click it still names what was used before
+        var isClicked = Input.GetMouseButton(0) || Input.GetMouseButtonDown(0) || Input.GetMouseButtonUp(0);
+        var isStartedWithPad = !isClicked && InputHandler.Instance &&
+                               InputHandler.Instance.lastActiveController == BindingSourceType.DeviceBindingSource;
+        if (numPads == 1 && isStartedWithPad) {
             // Player 1 would have nothing to choose a save with
             return "Only one controller found. Connect a second one and try again.\n" +
-                   "To play with keyboard and controller, choose this with the keyboard.";
+                   "To play with keyboard and controller, choose this with the keyboard or mouse.";
         }
 
         var problem = Computer.GetProblem(Application.dataPath, Application.persistentDataPath);
@@ -146,7 +170,7 @@ internal class CoopHost {
         }
 
         try {
-            Current = new CoopHost(modSettings, clientManager, pad);
+            Current = new CoopHost(modSettings, clientManager, pad, firstPad, isStartedWithPad);
             Current.Open();
         } catch (Exception e) {
             Logger.Error($"Could not start local co-op:\n{e}");
@@ -350,18 +374,27 @@ internal class CoopHost {
     /// Find the controller for player 2. Player 1 keeps the one that was used last, or plays with the keyboard if there is
     /// only one.
     /// </summary>
-    private static InputDevice FindPad() {
-        var pads = InputManager.Devices.Where(IsPad).ToList();
+    /// <param name="firstPad">The controller that player 1 keeps, or null.</param>
+    /// <param name="numPads">The number of controllers, without those that are another one a second time.</param>
+    private static InputDevice FindPad(out InputDevice firstPad, out int numPads) {
+        var pads = new List<InputDevice>();
+        foreach (var pad in InputManager.Devices.Where(PadTwins.IsPad).OrderByDescending(pad => pad.LastInputTick)) {
+            if (!pads.Any(other => PadTwins.AreSame(pad, other))) {
+                pads.Add(pad);
+            }
+        }
+
+        numPads = pads.Count;
+        firstPad = pads.Count < 2 ? null : pads[0];
         if (pads.Count < 2) {
             return pads.FirstOrDefault();
         }
 
-        var first = pads.OrderByDescending(pad => pad.LastInputTick).First();
-        return pads.First(pad => pad != first);
+        // Too little can have happened yet to be sure which ones are the same
+        var first = firstPad;
+        var others = InputManager.Devices.Where(pad => pads.Contains(pad) && pad != first).ToList();
+        return others.FirstOrDefault(pad => !PadTwins.CouldBeSame(pad, first)) ?? others[0];
     }
-
-    private static bool IsPad(InputDevice device) =>
-        device.IsAttached && !device.IsUnknown && device.DeviceClass == InputDeviceClass.Controller;
 
     /// <summary>
     /// Take a controller for player 2. The game ignores passive controllers when it looks for the one that is used.
@@ -371,18 +404,62 @@ internal class CoopHost {
             _pad.Passive = false;
         }
 
+        _twins.ForEach(twin => twin.Passive = false);
+        _twins.Clear();
+
         _pad = pad;
         if (pad == null) {
             return;
         }
 
-        pad.Passive = true;
         Logger.Info($"Controller of player 2: {pad.Name}");
+        TakeFromPlayerOne(pad);
+    }
+
+    private static void TakeFromPlayerOne(InputDevice pad) {
+        pad.Passive = true;
 
         if (InputManager.ActiveDevice == pad) {
             // It stays the active one until another one is used, which never happens if player 1 has the keyboard
             typeof(InputManager).GetProperty(nameof(InputManager.ActiveDevice))!
                 .GetSetMethod(true).Invoke(null, [InputDevice.Null]);
+        }
+    }
+
+    /// <summary>
+    /// See to it that no controller moves both players, now that more is known about which ones are the same.
+    /// </summary>
+    private void CheckTwins() {
+        if (_pad == null) {
+            return;
+        }
+
+        if (_firstPad != null && PadTwins.AreSame(_pad, _firstPad)) {
+            // Player 2 got what player 1 plays with
+            var other = InputManager.Devices.FirstOrDefault(pad => PadTwins.IsPad(pad) && !PadTwins.AreSame(pad, _firstPad));
+            if (other != null || _isStartedWithPad) {
+                Logger.Info("Player 2 has the controller of player 1");
+                _playerOnePad = _firstPad;
+                SetPad(other);
+                return;
+            }
+
+            // There is only one, so player 1 has the keyboard
+            _firstPad = null;
+        }
+
+        foreach (var pad in InputManager.Devices) {
+            var isTwin = pad != _pad && PadTwins.IsPad(pad) && PadTwins.AreSame(pad, _pad);
+            if (isTwin && !_twins.Contains(pad)) {
+                _twins.Add(pad);
+                TakeFromPlayerOne(pad);
+            } else if (!isTwin && _twins.Remove(pad)) {
+                pad.Passive = false;
+            }
+        }
+
+        if (_twins.Contains(_playerOnePad)) {
+            _playerOnePad = _firstPad;
         }
     }
 
@@ -393,12 +470,16 @@ internal class CoopHost {
     private InputDevice FindOtherPad() {
         var hasPlayerOne = _playerOnePad == null || _playerOnePad.IsAttached || InputHandler.Instance &&
             InputHandler.Instance.lastActiveController == BindingSourceType.KeyBindingSource;
-        return hasPlayerOne ? InputManager.Devices.FirstOrDefault(pad => IsPad(pad) && pad != _playerOnePad) : null;
+        return hasPlayerOne ? InputManager.Devices.FirstOrDefault(
+            pad => PadTwins.IsPad(pad) && !PadTwins.AreSame(pad, _playerOnePad) && !PadTwins.AreSame(pad, _firstPad)
+        ) : null;
     }
 
     private void ReadPad() {
+        CheckTwins();
+
         var active = InputManager.ActiveDevice;
-        if (active != _pad && IsPad(active)) {
+        if (active != _pad && PadTwins.IsPad(active)) {
             _playerOnePad = active;
         }
 

@@ -446,5 +446,22 @@ Changes made in December 2026:
 - New: local co-op for 1.5.12620 on Windows. Two people play on one computer and one screen with two controllers, or keyboard and
   controller. The hero of player 2 runs in a second, hidden copy of the game that the mod starts and ends. That copy never saves
   and does not use Steam, and only talks to the first one on the same computer. The camera shows both players.
+- Fixed: a player who died in Godhome outside of a boss fight, for example by the hands of another player in the Hall of Gods,
+  was brought to the place of their last dream instead of their bench. They keep their geo, like in the White Palace.
+- Fixed: the kill count of the Eternal Ordeal was different for players who entered later or came back. Everyone now sees the
+  count of the player who simulates the Zotes, and the Zotes keep coming when that player dies or leaves.
+- Fixed: players who joined did not see the map icons of others until those moved or put on their Wayward Compass again.
+- Fixed: local co-op with keyboard and one controller could not be started by a click with the mouse.
+- Fixed: the gates at the Watcher Knights stayed shut although all six were dead. A player who came back to the fight, or
+  joined it late, got the stage of the fight but not how many knights were left, so if they simulated the end of it, the
+  number never reached zero. It is now passed on for every fight that counts its enemies, like most arenas.
+- Fixed: a Watcher Knight slept for the rest of the fight if the player who simulated him left in the moment he was woken.
+- Fixed: the Watcher Knights were missing for a player who came into the room through another door than the usual one, and
+  could fall through the floor for the others when that player left.
+- Fixed: a Mantis Petra of an arena was gone, and the arena could not be finished, if the player who simulated her left after
+  she was summoned.
+- Fixed: in local co-op, one controller could move both players if it was there twice, because Steam Input, DS4Windows and
+  similar programs add a controller of their own that repeats the real one. Two controllers on which the same things are
+  pressed at the same time now count as one.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.

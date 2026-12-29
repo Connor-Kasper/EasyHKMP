@@ -356,6 +356,14 @@ internal class MapManager : IMapManager {
 
         // Otherwise, we have opened the map
         _displayingIcons = true;
+
+        // An icon could not be created if we heard of it before the map was there
+        foreach (var idEntryPair in _mapEntries) {
+            if (idEntryPair.Value.HasMapIcon && idEntryPair.Value.GameObject == null) {
+                CreatePlayerIcon(idEntryPair.Key, idEntryPair.Value.Position);
+            }
+        }
+
         UpdateMapIconsActive();
     }
 

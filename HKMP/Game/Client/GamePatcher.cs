@@ -644,6 +644,12 @@ internal class GamePatcher {
             return;
         }
 
+        if (self.gameObject.scene.name == "Ruins2_03") {
+            // The Watcher Knights are only loaded for a player who came through the door on the left. One who took another
+            // door would be in the arena without them, and nobody would simulate them if that player was there first
+            self.doorTrigger = "";
+        }
+
         orig(self);
     }
 }

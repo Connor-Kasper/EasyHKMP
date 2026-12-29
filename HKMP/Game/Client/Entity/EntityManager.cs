@@ -341,8 +341,11 @@ internal class EntityManager {
         IsSceneHost = true;
 
         ForEachEntity(entity => entity.MakeHost());
+        ForEachEntity(entity => entity.LeaveParent());
         ForEachEntity(entity => entity.RestoreFsms());
         ForEachEntity(entity => entity.ContinueAsHost());
+        ForEachEntity(entity => entity.TakeOverParentFsms());
+        ForEachEntity(entity => entity.WakeAsHost());
     }
 
     /// <summary>

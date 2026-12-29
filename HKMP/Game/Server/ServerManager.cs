@@ -707,6 +707,7 @@ internal abstract class ServerManager : IServerManager {
 
         OnClientEnterScene(playerData);
         SendSkins(playerData);
+        SendMapIcons(playerData);
         SendRulePermission(playerData);
 
         lock (SaveDataLock) {
@@ -720,6 +721,25 @@ internal abstract class ServerManager : IServerManager {
             PlayerEnterSceneEvent?.Invoke(playerData);
         } catch (Exception e) {
             Logger.Error($"Exception thrown while invoking PlayerEnterScene event:\n{e}");
+        }
+    }
+
+    /// <summary>
+    /// Tell a player who enters a scene who has a map icon and where it is. The others only send it when it changes, so a
+    /// player who just joined would not see the icons that were already there.
+    /// </summary>
+    /// <param name="playerData">The data of the player who entered a scene.</param>
+    private void SendMapIcons(ServerPlayerData playerData) {
+        var updateManager = _netServer.GetUpdateManagerForClient(playerData.Id);
+        if (updateManager == null) {
+            return;
+        }
+
+        foreach (var other in _playerData.Values.Where(other => other.Id != playerData.Id && other.HasMapIcon)) {
+            updateManager.UpdatePlayerMapIcon(other.Id, true);
+            if (other.MapPosition != null) {
+                updateManager.UpdatePlayerMapPosition(other.Id, other.MapPosition);
+            }
         }
     }
 

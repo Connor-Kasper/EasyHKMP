@@ -41,6 +41,11 @@ internal class RoomManager {
     private readonly GrimmkinSync _grimmkinSync;
 
     /// <summary>
+    /// Keeps the kill counter of the Eternal Ordeal the same for everyone.
+    /// </summary>
+    private readonly OrdealSync _ordealSync;
+
+    /// <summary>
     /// Handles the rule Shared Geo.
     /// </summary>
     public GeoSync GeoSync { get; }
@@ -85,6 +90,7 @@ internal class RoomManager {
         _shadeSync = new ShadeSync(Send, getPlayerObject, getPlayersInRoom, getName, addLabel);
         _helperHits = new HelperHits(Send, entityManager, getPlayerObject);
         _grimmkinSync = new GrimmkinSync(Send, entityManager, () => IsWorldShared());
+        _ordealSync = new OrdealSync(Send, entityManager, () => AreBossesShared());
     }
 
     /// <summary>
@@ -130,6 +136,7 @@ internal class RoomManager {
         _battleGates.Stop();
         _vineBlocks.Stop();
         _grimmkinSync.Clear();
+        _ordealSync.Clear();
         GeoSync.DeregisterHooks();
         ItemSync.DeregisterHooks();
     }
@@ -140,6 +147,7 @@ internal class RoomManager {
         _battleGates.Clear();
         _vineBlocks.Clear();
         _grimmkinSync.Clear();
+        _ordealSync.Clear();
         GeoSync.OnLeaveRoom();
         _roomObjects.ForgetOtherRooms(newScene);
         _roomObjects.FindObjects(newScene);
@@ -159,6 +167,7 @@ internal class RoomManager {
         _battleGates.Update();
         _vineBlocks.Update();
         _grimmkinSync.Update();
+        _ordealSync.Update();
         GeoSync.Update();
     }
 
@@ -182,7 +191,10 @@ internal class RoomManager {
     /// <summary>
     /// Another player entered the room.
     /// </summary>
-    public void OnPlayerEnter(ushort id) => _shadeSync.OnPlayerEnter(id);
+    public void OnPlayerEnter(ushort id) {
+        _shadeSync.OnPlayerEnter(id);
+        _ordealSync.OnPlayerEnter();
+    }
 
     /// <summary>
     /// Another player left the room or the server.
@@ -203,7 +215,7 @@ internal class RoomManager {
     public void OnRoomEvent(RoomEvent roomEvent) {
         // While one of the players changes rooms, events of the previous room can still arrive
         if (!roomEvent.IsForEveryone && !roomEvent.IsGeo && !roomEvent.IsItem && !roomEvent.IsFromServer &&
-            roomEvent.Type != RoomEventType.Unlock &&
+            roomEvent.Type is not (RoomEventType.Unlock or RoomEventType.OrdealKills) &&
             !_getPlayerObject.Invoke(roomEvent.PlayerId)) {
             return;
         }
@@ -262,6 +274,9 @@ internal class RoomManager {
                     break;
                 case RoomEventType.GrimmchildWorn:
                     _grimmkinSync.Apply(roomEvent);
+                    break;
+                case RoomEventType.OrdealKills:
+                    _ordealSync.Apply(roomEvent);
                     break;
                 case RoomEventType.ItemGrant:
                     ItemSync.ApplyGrant(roomEvent);

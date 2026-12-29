@@ -156,6 +156,17 @@ internal static class EntityInitializer {
                 if (action is GetOwner { Enabled: true } getOwner && getOwner.storeGameObject is { IsNone: false }) {
                     getOwner.storeGameObject.Value = fsm.gameObject;
                 }
+
+                // The same for a child that was only found in the game of the previous player. Without it, what summons the
+                // Mantis Petras would turn itself off without letting go of its mantis
+                if (isTakingOver && action is FindChild { Enabled: true } findChild &&
+                    findChild.storeResult is { IsNone: false } storeResult && storeResult.Value == null) {
+                    var target = fsm.Fsm.GetOwnerDefaultTarget(findChild.gameObject);
+                    var child = target ? target.transform.Find(findChild.childName.Value) : null;
+                    if (child) {
+                        storeResult.Value = child.gameObject;
+                    }
+                }
             }
         }
     }

@@ -297,7 +297,6 @@ internal class HealthManagerComponent : EntityComponent {
             if (_healthManager.Client != null) {
                 _allowDeath = true;
                 _healthManager.Client.Die(attackDirection, attackType, ignoreEvasion);
-                OrdealCounter.OnCopyDied(_healthManager.Client.gameObject);
             }
 
             RememberDeath();

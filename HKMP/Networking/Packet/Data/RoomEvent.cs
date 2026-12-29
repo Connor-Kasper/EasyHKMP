@@ -66,6 +66,9 @@ internal enum RoomEventType : byte {
     /// <summary>A player in the room wears Grimmchild, so a Grimmkin can appear.</summary>
     GrimmchildWorn = 18,
 
+    /// <summary>The number of kills in the Eternal Ordeal, from the player that simulates the Zotes.</summary>
+    OrdealKills = 19,
+
     /// <summary>A player took something that is counted, with the rule Shared Items. Only for the server.</summary>
     ItemFound = 30,
 

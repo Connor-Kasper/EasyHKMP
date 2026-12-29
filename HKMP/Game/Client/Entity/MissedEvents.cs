@@ -18,6 +18,17 @@ internal static class MissedEvents {
     private static readonly Dictionary<GameObject, Entity> Waiting = new();
 
     /// <summary>
+    /// The event that wakes an enemy for a fight.
+    /// </summary>
+    public const string WakeEvent = "WAKE";
+
+    /// <summary>
+    /// The entities that another player simulates, by their own object. What controls a fight also runs in our game, so it
+    /// wakes the enemies here as well, but then the object is turned off and does not notice.
+    /// </summary>
+    private static readonly Dictionary<GameObject, Entity> Sleeping = new();
+
+    /// <summary>
     /// Whether the hooks are registered.
     /// </summary>
     private static bool _isHooked;
@@ -64,10 +75,20 @@ internal static class MissedEvents {
     }
 
     /// <summary>
+    /// Note from now on whether the given entity is woken here, because another player simulates it.
+    /// </summary>
+    public static void AddSleeping(Entity entity) {
+        if (entity.Object.Host) {
+            Sleeping[entity.Object.Host] = entity;
+        }
+    }
+
+    /// <summary>
     /// Forget all entities and remove the hooks, because the entities of the scene are cleared.
     /// </summary>
     public static void Clear() {
         Waiting.Clear();
+        Sleeping.Clear();
         if (!_isHooked) {
             return;
         }
@@ -111,6 +132,10 @@ internal static class MissedEvents {
         bool sendToChildren,
         bool excludeSelf
     ) {
+        if (Sleeping.Count > 0 && !IsIgnoring && go && fsmEvent?.Name == WakeEvent && Sleeping.TryGetValue(go, out var entity)) {
+            entity.NoteWake();
+        }
+
         if (Waiting.Count > 0 && go) {
             NoteForAll(fsmEvent, host => host == go || sendToChildren && host.transform.IsChildOf(go.transform));
         }

@@ -79,6 +79,9 @@ internal class GameManager {
             new CoopGuest(uiManager, NetClient, ClientManager).Initialize();
         } else {
             uiManager.StartLocalCoop = () => CoopHost.Start(modSettings, ClientManager);
+
+            // What is pressed in the menus already shows whether a controller is there twice
+            MonoBehaviourUtil.Instance.OnUpdateEvent += PadTwins.Update;
         }
     }
 }

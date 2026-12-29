@@ -172,6 +172,11 @@ internal class Entity {
     private readonly List<(PlayMakerFSM Fsm, FsmState State, bool IsActive)> _fsmsToContinue = [];
 
     /// <summary>
+    /// Whether the enemy was woken in our game while another player simulated it.
+    /// </summary>
+    private bool _wasWoken;
+
+    /// <summary>
     /// Whether the Hollow Knight was taking a player into the dream when we took over.
     /// </summary>
     private bool _isEnteringDream;
@@ -191,6 +196,11 @@ internal class Entity {
     /// The client objects of all entities.
     /// </summary>
     private static readonly HashSet<GameObject> ClientObjects = new();
+
+    /// <summary>
+    /// Whether an object is the copy of an enemy that another player simulates.
+    /// </summary>
+    public static bool IsClientObject(GameObject gameObject) => ClientObjects.Contains(gameObject);
 
     /// <summary>
     /// The entities by their host objects, while the ActivateGameObject action is watched for them: until it is known who
@@ -1489,6 +1499,33 @@ internal class Entity {
     }
 
     /// <summary>
+    /// Note that the enemy was woken in our game while another player simulates it.
+    /// </summary>
+    public void NoteWake() => _wasWoken = _isControlled;
+
+    /// <summary>
+    /// Wake the enemy after taking over, if it still sleeps although it was woken in our game. That happens if the other
+    /// player leaves right at that moment: what controls the fight woke the enemy here while its object was turned off, and
+    /// does not do it again. A Watcher Knight that sleeps for the rest of the fight can't be hit, so the gates stay closed.
+    /// </summary>
+    public void WakeAsHost() {
+        if (!_wasWoken) {
+            return;
+        }
+
+        _wasWoken = false;
+        for (var i = 0; i < _fsms.Host.Count; i++) {
+            var fsm = _fsms.Host[i];
+            var state = fsm ? fsm.GetState(_fsmSnapshots[i].CurrentState) ?? fsm.Fsm.ActiveState : null;
+            if (state != null && state.Transitions.Any(transition => transition.EventName == MissedEvents.WakeEvent)) {
+                _missedEvents.Add((fsm, MissedEvents.WakeEvent));
+            }
+        }
+
+        DeliverMissedEvents();
+    }
+
+    /// <summary>
     /// Give the FSMs of the host object the events that they missed while it was held back. The FSMs start again when
     /// the object is enabled, so each event is given once the FSM is in a state that reacts to it, as it would have been.
     /// </summary>
@@ -1564,6 +1601,7 @@ internal class Entity {
         // The other player's game gets the room's events itself (the hook for the active value of the host object stays,
         // so the room's FSMs can't turn on an object another player simulates)
         MissedEvents.Remove(this);
+        MissedEvents.AddSleeping(this);
         _missedEvents.Clear();
     }
 
@@ -1841,6 +1879,44 @@ internal class Entity {
         ReflectionHelper.SetField(fsm.Fsm, "activeState", state);
         ReflectionHelper.SetField(fsm.Fsm, "activeStateName", state.Name);
         ReflectionHelper.SetField(fsm.Fsm, "activeStateEntered", false);
+    }
+
+    /// <summary>
+    /// Take the host object out of an object that let go of it for the previous player and is turned off since. The Mantis
+    /// Petras in the arenas are summoned like that: in our game they would stay turned off together with what summoned them,
+    /// so nobody could beat the wave.
+    /// This has to be called when all entities are host entities, because until then their objects are turned off anyway.
+    /// </summary>
+    public void LeaveParent() {
+        if (_isControlled || Object.Host == null || !Object.Host.activeSelf || Object.Host.activeInHierarchy) {
+            return;
+        }
+
+        for (var parent = Object.Host.transform.parent; parent; parent = parent.parent) {
+            if (parent.gameObject.activeSelf) {
+                continue;
+            }
+
+            var letsGo = parent.GetComponents<PlayMakerFSM>().Any(fsm => fsm.FsmStates.Any(state =>
+                state.Actions.OfType<HutongGames.PlayMaker.Actions.SetParent>().Any(action => action.Enabled && action.parent?.Value == null &&
+                    state.Actions.OfType<HutongGames.PlayMaker.Actions.ActivateGameObject>().Any(activate => !activate.activate.Value))
+            ));
+            if (letsGo) {
+                Logger.Info($"Entity ({Id}, {Type}) leaves '{parent.name}', which let go of it");
+                Object.Host.transform.SetParent(null, true);
+            }
+
+            return;
+        }
+    }
+
+    /// <summary>
+    /// Go on with the FSMs of the objects that hold this entity, also if the entity itself is already dead.
+    /// </summary>
+    public void TakeOverParentFsms() {
+        if (_components.TryGetValue(EntityComponentType.ParentFsm, out var parentFsm)) {
+            ((ParentFsmComponent) parentFsm).TakeOver();
+        }
     }
 
     /// <summary>
