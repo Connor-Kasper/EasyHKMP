@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Hkmp.Game.Client.Room;
 using Hkmp.Game.Client.Entity.Action;
 using HutongGames.PlayMaker;
 using HutongGames.PlayMaker.Actions;
@@ -132,6 +133,13 @@ internal static class EntityInitializer {
                 // second shield of Markoth
                 if (action is CreateObject createObject && createObject.gameObject.Value != null &&
                     EntityRegistry.TryGetEntry(createObject.gameObject.Value, out _)) {
+                    continue;
+                }
+
+                // The arena of a trial turns its reward on here and off again in a state that the copy never enters
+                if (action is ActivateGameObject activate &&
+                    activate.Fsm.GetOwnerDefaultTarget(activate.gameObject) is { } target && target &&
+                    TrialSync.IsReward(target.transform)) {
                     continue;
                 }
 

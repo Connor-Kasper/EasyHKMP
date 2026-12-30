@@ -46,6 +46,11 @@ internal class MapManager : IMapManager {
     /// </summary>
     private bool _displayingIcons;
 
+    /// <summary>
+    /// Closes the map if it stays open.
+    /// </summary>
+    private readonly MapCloser _mapCloser = new();
+
     public MapManager(NetClient netClient, ServerSettings serverSettings) {
         _netClient = netClient;
         _serverSettings = serverSettings;
@@ -99,6 +104,8 @@ internal class MapManager : IMapManager {
         if (!_netClient.IsConnected) {
             return;
         }
+
+        _mapCloser.Update();
 
         // Check whether the player has a map location for an icon
         var hasMapLocation = TryGetMapLocation(out var newPosition);
@@ -459,6 +466,7 @@ internal class MapManager : IMapManager {
         // Reset variables to their initial values
         _lastPosition = Vector3.zero;
         _lastSentMapIcon = false;
+        _displayingIcons = false;
     }
 
     /// <summary>

@@ -235,6 +235,7 @@ internal class SaveManager {
         _receivedBools.Clear();
         _receivedGeoRocks.Clear();
         _ownArenaEnemies.Clear();
+        Achievements.Clear();
 
         On.SceneData.SaveMyState_PersistentBoolData += OnSaveBool;
         On.SceneData.SaveMyState_GeoRockData += OnSaveGeoRock;
@@ -264,6 +265,8 @@ internal class SaveManager {
         if (Time.unscaledTime >= _nextCheckTime) {
             CheckChanges();
         }
+
+        Achievements.Update();
     }
 
     /// <summary>
@@ -1072,6 +1075,7 @@ internal class SaveManager {
         PlayerData.instance.Reset();
         SceneData.instance.Reset();
         ResetLastPlayerData();
+        Achievements.Clear();
 
         foreach (var keyValuePair in currentSave.SaveData) {
             var index = keyValuePair.Key;

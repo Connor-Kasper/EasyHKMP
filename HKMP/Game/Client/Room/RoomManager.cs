@@ -44,6 +44,7 @@ internal class RoomManager {
     /// Keeps the kill counter of the Eternal Ordeal the same for everyone.
     /// </summary>
     private readonly OrdealSync _ordealSync;
+    private readonly TrialSync _trialSync;
     private readonly TramRide _tramRide = new();
 
     /// <summary>
@@ -92,6 +93,7 @@ internal class RoomManager {
         _helperHits = new HelperHits(Send, entityManager, getPlayerObject);
         _grimmkinSync = new GrimmkinSync(Send, entityManager, () => IsWorldShared());
         _ordealSync = new OrdealSync(Send, entityManager, () => AreBossesShared());
+        _trialSync = new TrialSync(Send, entityManager, () => AreBossesShared());
     }
 
     /// <summary>
@@ -139,6 +141,7 @@ internal class RoomManager {
         _vineBlocks.Stop();
         _grimmkinSync.Clear();
         _ordealSync.Clear();
+        _trialSync.Clear();
         _tramRide.Clear();
         GeoSync.DeregisterHooks();
         ItemSync.DeregisterHooks();
@@ -151,6 +154,7 @@ internal class RoomManager {
         _vineBlocks.Clear();
         _grimmkinSync.Clear();
         _ordealSync.Clear();
+        _trialSync.Clear();
         _tramRide.OnEnterRoom(newScene.name);
         GeoSync.OnLeaveRoom();
         _roomObjects.ForgetOtherRooms(newScene);
@@ -161,7 +165,7 @@ internal class RoomManager {
         _roomObjects.FindObjects(scene);
 
         // Bosses and their arenas can be in a separate scene
-        _battleGates.Clear();
+        _battleGates.OnSceneLoaded();
         _vineBlocks.Clear();
     }
 
@@ -172,6 +176,7 @@ internal class RoomManager {
         _vineBlocks.Update();
         _grimmkinSync.Update();
         _ordealSync.Update();
+        _trialSync.Update();
         _tramRide.Update();
         GeoSync.Update();
     }
@@ -190,8 +195,14 @@ internal class RoomManager {
     /// </summary>
     public void OnEnterRoom() {
         _shadeSync.OnEnterRoom();
+        _battleGates.SearchAgain();
         GeoSync.OnEnterRoom();
     }
+
+    /// <summary>
+    /// The local player simulates the enemies from now on, because the player who did left the room.
+    /// </summary>
+    public void OnBecomeSceneHost() => _battleGates.SearchAgain();
 
     /// <summary>
     /// Another player entered the room.
@@ -199,6 +210,7 @@ internal class RoomManager {
     public void OnPlayerEnter(ushort id) {
         _shadeSync.OnPlayerEnter(id);
         _ordealSync.OnPlayerEnter();
+        _trialSync.OnPlayerEnter();
     }
 
     /// <summary>
@@ -220,7 +232,7 @@ internal class RoomManager {
     public void OnRoomEvent(RoomEvent roomEvent) {
         // While one of the players changes rooms, events of the previous room can still arrive
         if (!roomEvent.IsForEveryone && !roomEvent.IsGeo && !roomEvent.IsItem && !roomEvent.IsFromServer &&
-            roomEvent.Type is not (RoomEventType.Unlock or RoomEventType.OrdealKills) &&
+            roomEvent.Type is not (RoomEventType.Unlock or RoomEventType.OrdealKills or RoomEventType.TrialWon) &&
             !_getPlayerObject.Invoke(roomEvent.PlayerId)) {
             return;
         }
@@ -282,6 +294,9 @@ internal class RoomManager {
                     break;
                 case RoomEventType.OrdealKills:
                     _ordealSync.Apply(roomEvent);
+                    break;
+                case RoomEventType.TrialWon:
+                    _trialSync.Apply(roomEvent);
                     break;
                 case RoomEventType.ItemGrant:
                     ItemSync.ApplyGrant(roomEvent);

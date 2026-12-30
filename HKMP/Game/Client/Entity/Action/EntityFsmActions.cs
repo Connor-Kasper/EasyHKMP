@@ -3,6 +3,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using Hkmp.Game.Client.Room;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Util;
 using HutongGames.PlayMaker;
@@ -1853,7 +1854,8 @@ internal static class EntityFsmActions {
             return false;
         }
 
-        return true;
+        // Each player has their own reward for a trial
+        return !TrialSync.IsReward(gameObject.transform);
     }
 
     private static void ApplyNetworkDataFromAction(EntityNetworkData data, ActivateGameObject action) {

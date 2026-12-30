@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Hkmp.Game.Client.Room;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Util;
@@ -148,7 +149,7 @@ internal class ChildVisibilityComponent : EntityComponent {
         for (var i = 0; i < host.childCount && _parts.Count < MaxParts; i++) {
             var hostChild = host.GetChild(i);
             if (EntityRegistry.TryGetEntry(hostChild.gameObject, out _) || _hostPartsWithoutCopy.Contains(hostChild) ||
-                TakesPlayerAway(hostChild)) {
+                TakesPlayerAway(hostChild) || TrialSync.IsReward(hostChild)) {
                 continue;
             }
 

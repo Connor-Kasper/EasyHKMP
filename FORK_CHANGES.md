@@ -483,5 +483,13 @@ Changes made in December 2026:
 - New: friends can join online while two people play local co-op. "Local co-op" now asks who else can join: nobody, Steam
   friends, people with an invite, or people without Steam. The pause menu then doesn't stop the game. Everyone plays in the
   world of player 1, and items are shared with everyone.
+- Fixed: after the scene that follows taking the King's Brand, the players did not see each other until they entered another
+  room. The same could happen when two players entered a room at about the same time.
+- Fixed: the closed gates of the Lost Kin and other dream bosses did not let a second player in. Over the internet, the gates
+  of other arenas could stay shut too.
+- Fixed: the map could stay open after letting go of its key. It closes by itself now.
+- Fixed: a trial of the Colosseum only counted for the player who took the reward, so the next trial stayed locked for the
+  others. Now it counts for everyone in the arena, and everyone gets the reward they don't have yet.
+- Fixed: players did not get the achievements for bosses and other progress of a friend until they loaded a save file alone.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.

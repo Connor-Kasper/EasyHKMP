@@ -179,6 +179,21 @@ internal class ClientManager : IClientManager {
     private ushort _sceneVisit;
 
     /// <summary>
+    /// The handle of the scene that <see cref="ChangeScene"/> was last run for.
+    /// </summary>
+    private int _sceneHandle;
+
+    /// <summary>
+    /// The handle of the scene that we last told the server about.
+    /// </summary>
+    private int _enteredSceneHandle;
+
+    /// <summary>
+    /// Since when we are in a scene that we did not tell the server about, or null.
+    /// </summary>
+    private float? _notEnteredStart;
+
+    /// <summary>
     /// Whether full synchronisation is enabled for the server we are connected to.
     /// </summary>
     private bool _fullSynchronisation;
@@ -463,6 +478,9 @@ internal class ClientManager : IClientManager {
         }
         
         // Register handlers for various things
+        _sceneHandle = UnityEngine.SceneManagement.SceneManager.GetActiveScene().handle;
+        _enteredSceneHandle = 0;
+        _notEnteredStart = null;
         UnityEngine.SceneManagement.SceneManager.activeSceneChanged += OnSceneChange;
         CustomHooks.HeroControllerStartAction += OnHeroControllerStart;
         On.HeroController.Update += OnPlayerUpdate;
@@ -1069,6 +1087,13 @@ internal class ClientManager : IClientManager {
             _playerData[id] = playerData;
         }
 
+        // If both players enter at about the same time, this can still be about the visit before. Going back to that one made
+        // the message that they left it remove them, although they are here again
+        if (playerData.IsOldVisit(enterSceneData.Visit)) {
+            Logger.Info($"  Player has entered again since then ({enterSceneData.Visit}, {playerData.SceneVisit}), ignoring");
+            return;
+        }
+
         playerData.IsInLocalScene = true;
         playerData.SceneVisit = enterSceneData.Visit;
 
@@ -1245,6 +1270,7 @@ internal class ClientManager : IClientManager {
         }
         
         _entityManager.BecomeSceneHost();
+        _roomManager.OnBecomeSceneHost();
     }
 
     /// <summary>
@@ -1490,6 +1516,24 @@ internal class ClientManager : IClientManager {
         Logger.Info($"Scene changed from {oldScene.name} to {newScene.name}");
         Logger.Debug($"  Current scene: {UnityEngine.SceneManagement.SceneManager.GetActiveScene().name}");
 
+        if (newScene.handle == _sceneHandle) {
+            Logger.Info("  The player was already put into this scene, so this was already handled");
+            return;
+        }
+
+        ChangeScene(oldScene.name, newScene.handle);
+    }
+
+    /// <summary>
+    /// Forget who was in the last scene and start a new visit. This has to happen before we tell the server that we entered.
+    /// </summary>
+    /// <param name="oldSceneName">The name of the last scene, or null if it is not known.</param>
+    /// <param name="newSceneHandle">The handle of the new scene.</param>
+    private void ChangeScene(string oldSceneName, int newSceneHandle) {
+        _sceneHandle = newSceneHandle;
+        _enteredSceneHandle = 0;
+        _notEnteredStart = null;
+
         // Always recycle existing players, because we changed scenes
         _playerManager.RecycleAllPlayers();
 
@@ -1512,9 +1556,9 @@ internal class ClientManager : IClientManager {
         _sceneHostDetermined = false;
 
         // If the old scene is a gameplay scene, we need to notify the server that we left
-        if (!SceneUtil.IsNonGameplayScene(oldScene.name) && oldScene.name == _lastScene) {
+        if (!string.IsNullOrEmpty(oldSceneName) && !SceneUtil.IsNonGameplayScene(oldSceneName) && oldSceneName == _lastScene) {
             Logger.Debug("Left scene, sending to server");
-            _netClient.UpdateManager.SetLeftScene(oldScene.name, lastVisit);
+            _netClient.UpdateManager.SetLeftScene(oldSceneName, lastVisit);
         }
     }
 
@@ -1530,7 +1574,31 @@ internal class ClientManager : IClientManager {
             orig(self);
         } finally {
             SendPosition();
+            CheckEnteredScene();
         }
+    }
+
+    /// <summary>
+    /// Tell the server which scene we are in if none of the usual ways to enter a scene did. The others would not see us there,
+    /// and we would not see them.
+    /// </summary>
+    private void CheckEnteredScene() {
+        var gameManager = global::GameManager.instance;
+        var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+        if (scene.handle == _enteredSceneHandle || !_netClient.IsConnected || !HeroController.SilentInstance ||
+            gameManager.gameState != GameState.PLAYING || gameManager.IsInSceneTransition ||
+            SceneUtil.IsNonGameplayScene(scene.name)) {
+            _notEnteredStart = null;
+            return;
+        }
+
+        _notEnteredStart ??= Time.unscaledTime;
+        if (Time.unscaledTime - _notEnteredStart < 1f) {
+            return;
+        }
+
+        Logger.Warn($"The server was not told that we are in {scene.name}, telling it now");
+        OnEnterScene();
     }
 
     /// <summary>
@@ -1577,11 +1645,28 @@ internal class ClientManager : IClientManager {
     /// Callback method for the local player enters a scene. Used to network to the server that a scene is entered.
     /// </summary>
     private void OnEnterScene() {
-        var sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+        var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+        var sceneName = scene.name;
 
         Logger.Debug($"OnEnterScene, scene: {sceneName}");
 
+        // After some cutscenes, such as the one after taking the King's Brand, the game puts the player into the scene before we
+        // hear that the scene changed. The number of our visit would then only go up after it was sent, so the answer about who
+        // else is in the scene was ignored, and the other players stayed invisible until entering another room
+        if (scene.handle != _sceneHandle) {
+            Logger.Info($"Entered scene {sceneName} before the scene change was noticed");
+            ChangeScene(null, scene.handle);
+        }
+
+        // Entering twice would make the server and us disagree about who controls the enemies
+        if (scene.handle == _enteredSceneHandle) {
+            Logger.Info($"Already entered scene {sceneName}");
+            return;
+        }
+
         _lastScene = sceneName;
+        _enteredSceneHandle = scene.handle;
+        _notEnteredStart = null;
 
         // Set some default values for the packet variables in case we don't have a HeroController instance
         // This might happen when we are in a non-gameplay scene without the knight
