@@ -75,6 +75,14 @@ internal class ModMenu {
     private const string AllItemsName = "AllItems";
 
     /// <summary>
+    /// Settings that live on the Game Modes page instead of Game Rules.
+    /// </summary>
+    private static readonly string[] ModeOrder = [
+        nameof(ServerSettings.IsHealthShared),
+        nameof(ServerSettings.IsRandomized)
+    ];
+
+    /// <summary>
     /// The order of the rules in the menu. Other rules come after these.
     /// </summary>
     private static readonly string[] RuleOrder = [
@@ -138,6 +146,11 @@ internal class ModMenu {
     private MenuScreen _serverSettingsMenu;
 
     /// <summary>
+    /// The menu containing the game modes.
+    /// </summary>
+    private MenuScreen _gameModesMenu;
+
+    /// <summary>
     /// The menu for the amounts of damage that players deal to each other.
     /// </summary>
     private MenuScreen _damageSettingsMenu;
@@ -146,6 +159,11 @@ internal class ModMenu {
     /// The button that opens the rules menu.
     /// </summary>
     private MenuButton _rulesButton;
+
+    /// <summary>
+    /// The button that opens the game modes menu.
+    /// </summary>
+    private MenuButton _modesButton;
 
     /// <summary>
     /// The option for which save files are used.
@@ -385,6 +403,19 @@ internal class ModMenu {
                         Text = "Saves, enemies, Geo, PvP and more. The host decides these."
                     }
                 }, out _rulesButton);
+
+                c.AddMenuButton("Game Modes", new MenuButtonConfig {
+                    Label = "Game Modes",
+                    SubmitAction = _ => {
+                        UpdateModeOptions();
+                        OpenAtTop(_gameModesMenu);
+                    },
+                    Proceed = true,
+                    CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(modListMenu),
+                    Description = new DescriptionInfo {
+                        Text = "Shared Health and Randomizer. The host decides these."
+                    }
+                }, out _modesButton);
             }
         );
 
@@ -533,19 +564,23 @@ internal class ModMenu {
         _serverSettingsChangedCallbacks.Clear();
         
         // We keep track of an instance of server settings specifically for this mod menu
-        // This will initially be a copy of the server manager settings, which come from the mod settings
-        _localServerSettings = _serverManager.InternalServerSettings.GetCopy();
+        // If already connected before the menu was built, start from what the server sent
+        _localServerSettings = (_netClient.IsConnected
+            ? _receivedServerSettings
+            : _serverManager.InternalServerSettings).GetCopy();
 
         var serverSettingsProps = typeof(ServerSettings).GetProperties();
         var damageProps = serverSettingsProps.Where(IsDamageAmount).ToArray();
         var itemProps = serverSettingsProps.Where(prop => SharedItemTable.Kinds.ContainsKey(prop.Name)).ToArray();
         var ruleProps = serverSettingsProps
             .Where(prop => !IsDamageAmount(prop) && !itemProps.Contains(prop) &&
+                           !ModeOrder.Contains(prop.Name) &&
                            prop.Name != nameof(ServerSettings.HasDoubleBossHealth))
             .OrderBy(prop => RuleOrder.Contains(prop.Name) ? Array.IndexOf(RuleOrder, prop.Name) : RuleOrder.Length)
             .ToArray();
 
         var rulesMenu = CreateRulesMenu("Game Rules", _hkmpMenu, ruleProps, RuleHeight, 2, AddModeOptions, 2, AddSubmenuButtons);
+        _gameModesMenu = CreateGameModesMenu();
         _damageSettingsMenu = CreateRulesMenu("PvP Damage", rulesMenu, damageProps, DamageHeight);
         _presetsMenu = CreatePresetsMenu(rulesMenu);
         _itemsMenu = CreateRulesMenu("Shared Items", rulesMenu, itemProps, RuleHeight, 1, AddAllItemsOption);
@@ -553,6 +588,68 @@ internal class ModMenu {
         UpdateModeOptions();
 
         return rulesMenu;
+    }
+
+    /// <summary>
+    /// Create the Game Modes page, reached from the main page next to Game Rules.
+    /// </summary>
+    private MenuScreen CreateGameModesMenu() {
+        var builder = MenuUtils.CreateMenuBuilderWithBackButton("Game Modes", _hkmpMenu, out _);
+
+        builder.AddContent(
+            RegularGridLayout.CreateVerticalLayout(150f),
+            c => {
+                foreach (var name in ModeOrder) {
+                    AddMode(c, typeof(ServerSettings).GetProperty(name)!);
+                }
+            }
+        );
+
+        return builder.Build();
+    }
+
+    /// <summary>
+    /// Add the option that turns a game mode on or off.
+    /// </summary>
+    /// <param name="c">The content area to add to.</param>
+    /// <param name="prop">The server setting of the mode.</param>
+    private void AddMode(ContentArea c, PropertyInfo prop) {
+        var attr = prop.GetCustomAttribute<ModMenuSettingAttribute>();
+
+        c.AddHorizontalOption(
+            prop.Name,
+            new HorizontalOptionConfig {
+                Options = ["Off", "On"],
+                Label = attr?.Name ?? prop.Name,
+                ApplySetting = (s, i) => {
+                    if (CanChangeRules && !(prop.Name == nameof(ServerSettings.IsRandomized) && !CanShareGeo)) {
+                        prop.SetValue(_localServerSettings, i == 1);
+                        HandleUpdateServerSettings();
+                    } else {
+                        s.optionList.SetOptionTo(GetIndex(_localServerSettings));
+                    }
+                },
+                RefreshSetting = (s, _) => s.optionList.SetOptionTo(GetIndex(_localServerSettings)),
+                CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu),
+                Description = attr?.Description != null
+                    ? new DescriptionInfo { Text = attr.Description }
+                    : null
+            },
+            out var option
+        );
+        option.menuSetting.RefreshValueFromGameSettings();
+        _ruleOptions[prop.Name] = option;
+
+        _serverSettingsChangedCallbacks.Add(newSettings => {
+            if (GetIndex(_localServerSettings) != GetIndex(newSettings)) {
+                option.SetOptionTo(GetIndex(newSettings));
+                prop.SetValue(_localServerSettings, prop.GetValue(newSettings));
+            }
+        });
+
+        return;
+
+        int GetIndex(ServerSettings settings) => (bool) prop.GetValue(settings) ? 1 : 0;
     }
 
     /// <summary>
@@ -640,6 +737,14 @@ internal class ModMenu {
             SetReadOnly(pair.Value, !CanChangeRules || IsHostOnly(pair.Key));
         }
 
+        if (_ruleOptions.TryGetValue(nameof(ServerSettings.IsRandomized), out var randomizerOption) && randomizerOption) {
+            SetReadOnly(randomizerOption, !CanChangeRules || !CanShareGeo);
+            SetDescription(randomizerOption, CanShareGeo
+                ? "Mixes up abilities, spells, charms, shops and more. Only for new saves."
+                : "Only works with Saves: Host's World"
+            );
+        }
+
         // It opens a page instead of changing its value
         if (_ruleOptions.TryGetValue(nameof(ServerSettings.AreItemsShared), out var itemsOption)) {
             SetReadOnly(itemsOption, true);
@@ -650,6 +755,13 @@ internal class ModMenu {
             SetDescription(_rulesButton, CanChangeRules
                 ? "Saves, enemies, Geo, PvP and more. The host decides these."
                 : "The rules of this game. " + HostOnlyText
+            );
+        }
+
+        if (_modesButton) {
+            SetDescription(_modesButton, CanChangeRules
+                ? "Shared Health and Randomizer. The host decides these."
+                : "The game modes of this game. " + HostOnlyText
             );
         }
 
@@ -976,7 +1088,7 @@ internal class ModMenu {
                     c,
                     "ResetRules",
                     "Reset All Rules",
-                    "Put every rule back to normal, also Saves, Enemies, Shared Geo, Shared Items and PvP Damage",
+                    "Put every rule and mode back to normal, also Saves, Enemies, Shared Geo, Shared Items and PvP Damage",
                     "All rules are back to normal",
                     () => {
                         if (!CanChangeRules) {

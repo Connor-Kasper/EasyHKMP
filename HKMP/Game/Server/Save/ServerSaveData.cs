@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using Hkmp.Game.Client.Save;
+using Hkmp.Game.Randomizer;
 using Hkmp.Logging;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Util;
@@ -86,6 +87,11 @@ internal class ServerSaveData {
     public SharedItemLog SharedItems { get; set; } = new();
 
     /// <summary>
+    /// Which item lies where, or null if the world is not randomized. Never changes after the world was started.
+    /// </summary>
+    public RandomizerData Randomizer { get; set; }
+
+    /// <summary>
     /// Store that a geo rock was hit or a chest was opened, so players that did not get their Geo can still get it.
     /// </summary>
     public void AddGeoShare(ushort index, byte previousState) {
@@ -156,6 +162,31 @@ internal class ServerSaveData {
     }
 
     /// <summary>
+    /// Whether something else than a grub can be in a bottle, because the world is randomized.
+    /// </summary>
+    public bool IsRandomBottle(ushort index) =>
+        Randomizer != null && GetGrubs(index) > 0 &&
+        SaveDataMapping.Instance.PersistentBoolIndices.TryGetValue(index, out var item) &&
+        Randomizer.TryGet(RandomizerLogic.MadeUpPrefix + item.Id, item.SceneName, out _);
+
+    /// <summary>
+    /// Whether a place has a grub because the world is randomized.
+    /// </summary>
+    public bool IsRandomGrub(ushort index) =>
+        Randomizer != null && SaveDataMapping.Instance.PersistentBoolIndices.TryGetValue(index, out var item) &&
+        Randomizer.TryGet(item.Id, item.SceneName, out var name) && name == RandomizerLogic.Grub;
+
+    /// <summary>
+    /// Get how many places with a grub any player took in a randomized world.
+    /// </summary>
+    private int GetRandomGrubs() => Randomizer == null ? 0 : PlayerSaveData.Values
+        .SelectMany(save => save)
+        .Where(data => data.Value.Length > 0 && data.Value[0] == 1 && IsRandomGrub(data.Key))
+        .Select(data => data.Key)
+        .Distinct()
+        .Count();
+
+    /// <summary>
     /// Update the number of freed grubs. It is at least the number of opened bottles, because older versions could miss
     /// some. It never gets lower, because the save file can have grubs of which the bottle is not known.
     /// </summary>
@@ -171,7 +202,8 @@ internal class ServerSaveData {
             : 0;
         var freed = GlobalSaveData
             .Where(data => data.Value.Length > 0 && data.Value[0] == 1)
-            .Sum(data => GetGrubs(data.Key));
+            .Sum(data => IsRandomBottle(data.Key) ? 0 : GetGrubs(data.Key));
+        freed += GetRandomGrubs();
 
         var count = System.Math.Max(current, System.Math.Min(MaxGrubs, System.Math.Max(current + added, freed)));
         if (count != current) {
@@ -227,6 +259,7 @@ internal class ServerSaveData {
         }
 
         currentSave.SaveData = saveData;
+        currentSave.Randomizer = Randomizer;
 
         currentSave.GeoShares = new Dictionary<ushort, byte[]>(GetGeoShares(GeoShareStart));
         foreach (var share in GetGeoShares(authKey)) {

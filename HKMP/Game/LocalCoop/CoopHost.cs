@@ -79,7 +79,21 @@ internal class CoopHost {
     private readonly ClientManager _clientManager;
     private readonly PlayerTwoFolder _folder;
     private readonly HostMessage _message = new();
+
+    /// <summary>
+    /// The camera that keeps both players in one picture, or null in split screen.
+    /// </summary>
     private readonly SharedCamera _camera;
+
+    /// <summary>
+    /// The two halves in split screen, or null.
+    /// </summary>
+    private SplitScreen _split;
+
+    /// <summary>
+    /// Whether each player has their own half of the screen. Both can then be in different rooms.
+    /// </summary>
+    public bool IsSplit { get; }
 
     private CoopLink<HostMessage, GuestMessage> _link;
     private Task<HiddenProcess> _start;
@@ -151,7 +165,8 @@ internal class CoopHost {
         _firstPad = firstPad;
         _isStartedWithPad = isStartedWithPad;
         _folder = new PlayerTwoFolder(GetProgramPath(), Application.companyName);
-        _camera = new SharedCamera(this);
+        IsSplit = modSettings.SplitScreen;
+        _camera = IsSplit ? null : new SharedCamera(this);
     }
 
     /// <summary>
@@ -235,7 +250,7 @@ internal class CoopHost {
                    "To play with keyboard and controller, choose this with the keyboard or mouse.";
         }
 
-        var problem = Computer.GetProblem(Application.dataPath, Application.persistentDataPath);
+        var problem = Computer.GetProblem(modSettings.SplitScreen, Application.dataPath, Application.persistentDataPath);
         if (problem != null) {
             return problem;
         }
@@ -262,7 +277,7 @@ internal class CoopHost {
         MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
         ModHooks.ApplicationQuitHook += Stop;
         On.GameManager.BeginSceneTransition += OnBeginSceneTransition;
-        _camera.Register();
+        _camera?.Register();
 
         StartProcess();
     }
@@ -281,7 +296,9 @@ internal class CoopHost {
         MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdate;
         ModHooks.ApplicationQuitHook -= Stop;
         On.GameManager.BeginSceneTransition -= OnBeginSceneTransition;
-        _camera.Deregister();
+        _camera?.Deregister();
+        _split?.Deregister();
+        _split = null;
 
         SetPad(null);
         _link?.Dispose();
@@ -323,12 +340,19 @@ internal class CoopHost {
         _doorNumber = _passedDoor = 0;
         _message.RefusedDoor = 0;
 
+        _split?.Deregister();
+        _split = null;
+        if (IsSplit) {
+            _split = new SplitScreen(this, token);
+            _split.Register();
+        }
+
         // Unity can only be asked on the main thread
         var ownFolder = Application.persistentDataPath;
         var ownCompany = Application.companyName;
         var variables = SecondCopy.GetVariables(
             _link.Port, token, Process.GetCurrentProcess().Id, _modSettings.PlayerTwoKey, GetSkin(),
-            _folder.Company
+            IsSplit, _folder.Company
         );
 
         _start = Task.Run(() => {
@@ -345,7 +369,11 @@ internal class CoopHost {
             Logger.Info($"Made the folder for player 2 in {watch.ElapsedMilliseconds} ms");
 
             // Without a window there is nothing that could be in front of the game, or in the task bar
-            return HiddenProcess.Start(_folder.Program, ["-batchmode", "-nographics", "-logFile", log], variables);
+            return HiddenProcess.Start(
+                _folder.Program,
+                IsSplit ? ["-batchmode", "-logFile", log] : ["-batchmode", "-nographics", "-logFile", log],
+                variables
+            );
         });
     }
 
@@ -364,7 +392,19 @@ internal class CoopHost {
 
             ReadPad();
             UpdateState();
-            FollowThroughDoor();
+            if (_split != null) {
+                SplitScreen.GetSize(out var width, out var height);
+                _message.ViewWidth = (short) width;
+                _message.ViewHeight = (short) height;
+                var gm = global::GameManager.UnsafeInstance;
+                if (gm && gm.gameSettings != null) {
+                    _message.Volume = gm.gameSettings.masterVolume * gm.gameSettings.soundVolume / 100f;
+                }
+
+                _split.Update(gm && gm.gameState == GameState.PAUSED);
+            } else {
+                FollowThroughDoor();
+            }
 
             _link.Send(_message);
         } catch (Exception e) {
@@ -613,7 +653,20 @@ internal class CoopHost {
             TogglePause();
         }
 
-        if (CallButtons.Any(button => _pad.GetControl(button).WasPressed)) {
+        if (!IsSplit) {
+            if (CallButtons.Any(button => _pad.GetControl(button).WasPressed)) {
+                Call();
+            }
+
+            return;
+        }
+
+        // In split screen that button opens the inventory of player 2, and both sticks together bring them to player 1
+        if (CallButtons.Any(button => _pad.GetControl(button).IsPressed)) {
+            _message.Controls[PadControls.Inventory] = 255;
+        }
+
+        if (_pad.LeftStickButton.IsPressed && _pad.RightStickButton.IsPressed) {
             Call();
         }
     }
@@ -731,7 +784,7 @@ internal class CoopHost {
     /// Bring player 2 to player 1.
     /// </summary>
     public void Call() {
-        if (!IsTogether || Time.unscaledTime < _nextCallTime) {
+        if (!IsTogether && !IsSplit || Time.unscaledTime < _nextCallTime) {
             return;
         }
 

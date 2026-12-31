@@ -1,5 +1,6 @@
 // Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System;
+using System.Linq;
 using System.Collections;
 using System.Collections.Generic;
 using GlobalEnums;
@@ -426,6 +427,7 @@ internal class UiManager : IUiManager {
                     // The game loads the save already, so without this the player would think that friends can join
                     Logger.Error($"Could not start hosting:\n{e}");
                     InternalChatBox.AddMessage("Could not start hosting, so nobody can join. Quit to the menu and host again.");
+                    InternalChatBox.AddMessage($"If it keeps happening, send this to the Easy HKMP Discord: {GetShortReason(e)}");
                     CoopHost.Current?.Stop();
                     return;
                 }
@@ -980,6 +982,18 @@ internal class UiManager : IUiManager {
         } else if (joinCode != null) {
             InternalChatBox.AddMessage("You are hosting! Pause the game to invite friends or copy your join code.");
         }
+    }
+
+    /// <summary>
+    /// Get what went wrong in one short line, without anything about the computer like the path of a file.
+    /// </summary>
+    private static string GetShortReason(Exception e) {
+        e = e.GetBaseException();
+        var place = new System.Diagnostics.StackTrace(e).GetFrames()?
+            .Select(frame => frame.GetMethod())
+            .FirstOrDefault(method => method?.DeclaringType?.Namespace?.StartsWith("Hkmp") == true);
+        var code = e is System.Net.Sockets.SocketException socketException ? $" {socketException.SocketErrorCode}" : "";
+        return $"{e.GetType().Name}{code} in {place?.DeclaringType?.Name}.{place?.Name}";
     }
 
     /// <summary>

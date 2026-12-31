@@ -1436,9 +1436,18 @@ internal class SaveManager {
                     continue;
                 }
 
-                var value = valueFunc.Invoke(collectionValue);
+                // A save can have an entry twice, of which the game only uses the first
+                if (saveData.ContainsKey(index)) {
+                    Logger.Warn($"Save has more than one entry for {key} ({index}), using the first");
+                    continue;
+                }
 
-                saveData.Add(index, EncodeSaveDataValue(value));
+                try {
+                    saveData.Add(index, EncodeSaveDataValue(valueFunc.Invoke(collectionValue)));
+                } catch (Exception e) {
+                    // One damaged entry is no reason to not let anybody host or join
+                    Logger.Error($"Could not read entry {key} ({index}) of the save, leaving it out:\n{e}");
+                }
             }
         }
 

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Hkmp.Game;
+using Hkmp.Game.Randomizer;
 using UnityEngine;
 
 namespace Hkmp.Ui;
@@ -55,6 +56,7 @@ internal static class ItemIcons {
         [SharedItemTable.Journal] = "achievement_Hunter_Journal",
         [StagStation] = "Inv_0011_Stag_Map",
         [Grub] = "pin_grub_location",
+        [Geo] = "HUD_coin_shop",
         // The nail after each upgrade
         ["nail1"] = "nail_upgrade_0002_sharpened_nail",
         ["nail2"] = "nail_upgrade_0001_channel-nail",
@@ -71,6 +73,11 @@ internal static class ItemIcons {
     /// The name for the picture of a grub.
     /// </summary>
     public const string Grub = "grub";
+
+    /// <summary>
+    /// The name for the picture of Geo.
+    /// </summary>
+    private const string Geo = "geo";
 
     private const string GlowName = "light_effect_v02";
 
@@ -91,6 +98,12 @@ internal static class ItemIcons {
     /// <param name="value">The value that it has now, for things with levels.</param>
     /// <returns>The picture, or null if the game does not have it.</returns>
     public static Sprite Get(string name, int value) {
+        if (name == RandomizerLogic.Grub) {
+            name = Grub;
+        } else if (name.StartsWith(RandomizerLogic.GeoPrefix)) {
+            name = Geo;
+        }
+
         if (name.StartsWith("gotCharm_") && int.TryParse(name.Substring("gotCharm_".Length), out var charm)) {
             return CharmIconList.Instance ? CharmIconList.Instance.GetSprite(charm) : null;
         }

@@ -22,6 +22,23 @@ internal class BattleGates {
     private const string DreamCloseEvent = "DREAM GATE CLOSE";
 
     /// <summary>
+    /// The floor of the dream of the Soul Tyrant closes again above the first player who drops down to the second part.
+    /// </summary>
+    private const string FloorGateFsmName = "Control2";
+    private const string FloorCloseEvent = "PHASE 2";
+
+    /// <summary>
+    /// The Mantis Lords have no gates, but a cage that comes down over the whole arena, with a wall on each side and a roof.
+    /// </summary>
+    private const string CageFsmName = "Cage Control";
+    private const string CageCloseEvent = "MLORD CAGE DOWN";
+
+    /// <summary>
+    /// How far the bars of a cage can be from the wall that they belong to.
+    /// </summary>
+    private const float CageBarDistance = 2f;
+
+    /// <summary>
     /// The variable of gates that are closed from the start and only open when something else is done.
     /// </summary>
     private const string StartClosedVariable = "Start Closed";
@@ -38,6 +55,11 @@ internal class BattleGates {
         public GameObject Object { get; set; }
         public Collider2D Collider { get; set; }
         public tk2dSprite Sprite { get; set; }
+
+        /// <summary>
+        /// The bars of a wall of a cage, with how visible they normally are.
+        /// </summary>
+        public List<KeyValuePair<SpriteRenderer, float>> Bars { get; set; } = [];
 
         /// <summary>
         /// The direction from the gate to the arena.
@@ -201,6 +223,12 @@ internal class BattleGates {
             color.a = isPassable ? OpenAlpha : 1f;
             gate.Sprite.color = color;
         }
+
+        foreach (var bar in gate.Bars.Where(bar => bar.Key)) {
+            var color = bar.Key.color;
+            color.a = isPassable ? bar.Value * OpenAlpha : bar.Value;
+            bar.Key.color = color;
+        }
     }
 
     private static bool IsActive(Gate gate) => gate.Object && gate.Object.activeInHierarchy;
@@ -209,7 +237,7 @@ internal class BattleGates {
     /// Whether there are gates that were not there at the last search.
     /// </summary>
     private bool HasOtherGates() =>
-        Object.FindObjectsOfType<PlayMakerFSM>().Any(fsm => !_found.Contains(fsm.gameObject) && IsGate(fsm));
+        Object.FindObjectsOfType<PlayMakerFSM>().Any(fsm => !_found.Contains(fsm.gameObject) && (IsGate(fsm) || IsCage(fsm)));
 
     /// <summary>
     /// Find all gates in the room, and on which side of them the arena is.
@@ -217,11 +245,32 @@ internal class BattleGates {
     private List<Gate> FindGates() {
         var fsms = Object.FindObjectsOfType<PlayMakerFSM>();
         var gateFsms = fsms.Where(IsGate).ToList();
+        var cages = fsms.Where(IsCage).ToList();
         _found.Clear();
-        _found.UnionWith(gateFsms.Select(fsm => fsm.gameObject));
+        _found.UnionWith(gateFsms.Concat(cages).Select(fsm => fsm.gameObject));
 
+        var gates = cages.SelectMany(GetCageWalls).ToList();
+
+        // The second part of the fight is always below them
+        foreach (var fsm in gateFsms.Where(IsFloorGate)) {
+            var collider = fsm.GetComponent<Collider2D>();
+            if (!collider) {
+                continue;
+            }
+
+            gates.Add(new Gate {
+                Object = fsm.gameObject,
+                Collider = collider,
+                Sprite = fsm.GetComponent<tk2dSprite>(),
+                Inside = Vector2.down
+            });
+
+            Logger.Info($"Found floor gate '{fsm.name}' at {(Vector2) fsm.transform.position}");
+        }
+
+        gateFsms.RemoveAll(IsFloorGate);
         if (gateFsms.Count == 0) {
-            return [];
+            return gates;
         }
 
         // The objects that close the gates are in the arena: the area that starts the fight, or the boss. They can still be
@@ -240,7 +289,6 @@ internal class BattleGates {
             sideGates.Clear();
         }
 
-        var gates = new List<Gate>();
         foreach (var fsm in gateFsms) {
             var collider = fsm.GetComponent<Collider2D>();
             if (!collider || starts.Count == 0) {
@@ -273,6 +321,46 @@ internal class BattleGates {
         return gates;
     }
 
+    /// <summary>
+    /// Get the walls and the roof of a cage. They are switched off until the cage is down.
+    /// </summary>
+    private static List<Gate> GetCageWalls(PlayMakerFSM cage) {
+        // A collider that is switched off has no bounds, so this uses where it is on its object
+        var walls = cage.GetComponentsInChildren<BoxCollider2D>(true)
+            .Where(wall => !wall.isTrigger)
+            .Select(wall => new { Collider = wall, Center = (Vector2) wall.transform.TransformPoint(wall.offset) })
+            .ToList();
+        if (walls.Count < 2) {
+            return [];
+        }
+
+        // The arena is in the middle of the cage
+        var middle = new Vector2(
+            (walls.Min(wall => wall.Center.x) + walls.Max(wall => wall.Center.x)) / 2f,
+            (walls.Min(wall => wall.Center.y) + walls.Max(wall => wall.Center.y)) / 2f
+        );
+        var bars = cage.GetComponentsInChildren<SpriteRenderer>(true);
+
+        return walls.Select(wall => {
+            var isRoof = wall.Collider.size.x > wall.Collider.size.y;
+            var inside = isRoof
+                ? new Vector2(0, Mathf.Sign(middle.y - wall.Center.y))
+                : new Vector2(Mathf.Sign(middle.x - wall.Center.x), 0);
+
+            Logger.Info($"Found wall of cage '{cage.name}' at {wall.Center}, arena: {inside}");
+
+            return new Gate {
+                Object = wall.Collider.gameObject,
+                Collider = wall.Collider,
+                Inside = inside,
+                Bars = bars
+                    .Where(bar => Mathf.Abs(Vector2.Dot((Vector2) bar.transform.position - wall.Center, inside)) < CageBarDistance)
+                    .Select(bar => new KeyValuePair<SpriteRenderer, float>(bar, bar.color.a))
+                    .ToList()
+            };
+        }).ToList();
+    }
+
     private static bool IsFlat(PlayMakerFSM gate) => Mathf.Abs(gate.transform.up.x) > 0.7f;
 
     private static bool ClosesGates(PlayMakerFSM fsm) => fsm.Fsm.States.Any(state => {
@@ -286,6 +374,17 @@ internal class BattleGates {
         fsm.FsmName == GateFsmName ||
         fsm.FsmName == DreamGateFsmName && fsm.Fsm.States.Any(state =>
             state.Transitions.Any(transition => transition.EventName == DreamCloseEvent)
+        ) ||
+        IsFloorGate(fsm);
+
+    private static bool IsFloorGate(PlayMakerFSM fsm) =>
+        fsm.FsmName == FloorGateFsmName && fsm.Fsm.States.Any(state =>
+            state.Transitions.Any(transition => transition.EventName == FloorCloseEvent)
+        );
+
+    private static bool IsCage(PlayMakerFSM fsm) =>
+        fsm.FsmName == CageFsmName && fsm.Fsm.States.Any(state =>
+            state.Transitions.Any(transition => transition.EventName == CageCloseEvent)
         );
 
     private static Vector2 GetCenter(PlayMakerFSM fsm) {

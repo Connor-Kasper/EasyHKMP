@@ -174,7 +174,7 @@ internal class FriendHealth {
                 .ToList()
         );
 
-        var playerTwo = coop == null
+        var playerTwo = coop == null || coop.IsSplit
             ? null
             : _playerData.Values.FirstOrDefault(IsPlayerTwo);
         var isKnown = playerTwo != null && _others.ContainsKey(playerTwo.Id);

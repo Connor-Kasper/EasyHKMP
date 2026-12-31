@@ -6,6 +6,7 @@ using System.Reflection;
 using Hkmp.Animation;
 using HutongGames.PlayMaker;
 using UnityEngine;
+using Object = UnityEngine.Object;
 using Logger = Hkmp.Logging.Logger;
 using PlayMakerFsm = HutongGames.PlayMaker.Fsm;
 using ReflectionHelper = Modding.ReflectionHelper;
@@ -25,6 +26,17 @@ internal class EnemyTargeting {
     /// How much nearer another player needs to be before an enemy switches, so it does not keep turning around.
     /// </summary>
     private const float SwitchFactor = 0.8f;
+
+    /// <summary>
+    /// How close the camera needs to be for an enemy that walks to start, as in the game.
+    /// </summary>
+    private const float WalkerCameraDistance = 60f;
+
+    /// <summary>
+    /// The lowest place of the camera in a room, as in the game.
+    /// </summary>
+    private const float CameraMinX = 14.6f;
+    private const float CameraMinY = 8.3f;
 
     /// <summary>
     /// The layer for terrain.
@@ -83,6 +95,11 @@ internal class EnemyTargeting {
 
     private float _nextCheckTime;
 
+    /// <summary>
+    /// The area around our camera in which the game switches enemies on.
+    /// </summary>
+    private BoxCollider2D _activeRegion;
+
     public EnemyTargeting(Func<IEnumerable<GameObject>> getOtherPlayers) {
         _getOtherPlayers = getOtherPlayers;
     }
@@ -93,6 +110,8 @@ internal class EnemyTargeting {
         On.AlertRange.OnTriggerExit2D += OnAlertRangeExit;
         On.EnemyWakeRegion.OnTriggerEnter2D += OnWakeRegionEnter;
         On.EnemyWakeRegion.OnTriggerExit2D += OnWakeRegionExit;
+        On.HutongGames.PlayMaker.Actions.GetDistance.DoGetDistance += OnGetDistance;
+        On.Walker.UpdateWaitingForConditions += OnWalkerWait;
     }
 
     public void DeregisterHooks() {
@@ -101,6 +120,8 @@ internal class EnemyTargeting {
         On.AlertRange.OnTriggerExit2D -= OnAlertRangeExit;
         On.EnemyWakeRegion.OnTriggerEnter2D -= OnWakeRegionEnter;
         On.EnemyWakeRegion.OnTriggerExit2D -= OnWakeRegionExit;
+        On.HutongGames.PlayMaker.Actions.GetDistance.DoGetDistance -= OnGetDistance;
+        On.Walker.UpdateWaitingForConditions -= OnWalkerWait;
 
         Clear();
     }
@@ -164,6 +185,7 @@ internal class EnemyTargeting {
             }
 
             target.Update(GetTarget(enemy, target.Player, hero), hero);
+            WakeNearOthers(enemy, target);
 
             // Enemies also notice other players that come close, while what the game noticed of our own player stays as it is
             target.FindMovedRanges();
@@ -407,6 +429,113 @@ internal class EnemyTargeting {
     }
 
     /// <summary>
+    /// Some enemies, such as Gruzzers, also wait until the camera comes close, see <see cref="WakeNearOthers"/>. The
+    /// nearest player counts for them, as if each player had a camera.
+    /// </summary>
+    private void OnGetDistance(
+        On.HutongGames.PlayMaker.Actions.GetDistance.orig_DoGetDistance orig,
+        HutongGames.PlayMaker.Actions.GetDistance self
+    ) {
+        orig(self);
+
+        if (_otherPlayers.Count == 0 || self.storeResult == null || self.target?.Value is not { } camera || !camera ||
+            !camera.CompareTag("MainCamera")) {
+            return;
+        }
+
+        var enemy = self.Fsm.GetOwnerDefaultTarget(self.gameObject);
+        if (enemy && _targets.Keys.Any(entity => entity.Object.Host == self.Fsm.GameObject)) {
+            self.storeResult.Value = Mathf.Min(self.storeResult.Value, GetCameraDistance(enemy, camera));
+        }
+    }
+
+    /// <summary>
+    /// Enemies that walk wait for the camera too, and some for a player at a certain place in the room.
+    /// </summary>
+    private void OnWalkerWait(On.Walker.orig_UpdateWaitingForConditions orig, Walker self) {
+        if (_otherPlayers.Count > 0 && _targets.Keys.Any(entity => entity.Object.Host == self.gameObject)) {
+            var camera = GameCameras.instance ? GameCameras.instance.mainCamera : null;
+            if (camera && GetCameraDistance(self.gameObject, camera.gameObject) < WalkerCameraDistance) {
+                ReflectionHelper.SetField(self, "didFulfilCameraDistanceCondition", true);
+            }
+
+            var waitX = ReflectionHelper.GetField<Walker, float>(self, "waitHeroX");
+            if (_otherPlayers.Any(player => player && Mathf.Abs(player.transform.position.x - waitX) < 1f)) {
+                ReflectionHelper.SetField(self, "didFulfilHeroXCondition", true);
+            }
+        }
+
+        orig(self);
+    }
+
+    /// <summary>
+    /// The game switches the FSMs of many enemies on when they come into the area around the camera, which only exists for
+    /// our own player. In a large room, such as the tall one in the Forgotten Crossroads, the enemies near another player
+    /// stayed frozen until we came there, and only took damage. Switch them on when another player would see them, too.
+    /// </summary>
+    private void WakeNearOthers(GameObject enemy, EntityTarget target) {
+        if (target.Activators.Length == 0 || _otherPlayers.Count == 0) {
+            return;
+        }
+
+        if (!_activeRegion) {
+            var region = Object.FindObjectOfType<ActiveRegion>();
+            _activeRegion = region ? region.GetComponent<BoxCollider2D>() : null;
+            if (!_activeRegion) {
+                return;
+            }
+        }
+
+        var size = _activeRegion.bounds.size;
+        Vector2 position = enemy.transform.position;
+        if (_otherPlayers.SelectMany(GetCameraPositions).Any(camera =>
+                Mathf.Abs(camera.x - position.x) < size.x / 2f && Mathf.Abs(camera.y - position.y) < size.y / 2f
+            )) {
+            foreach (var activator in target.Activators) {
+                if (activator && activator.isActiveAndEnabled) {
+                    // Does nothing if the game already did it
+                    activator.Activate();
+                }
+            }
+
+            target.Activators = [];
+        }
+    }
+
+    /// <summary>
+    /// Where the camera of another player can be: at the player, or further inside when they are at the edge of the room.
+    /// </summary>
+    private static IEnumerable<Vector2> GetCameraPositions(GameObject player) {
+        if (!player) {
+            yield break;
+        }
+
+        Vector2 position = player.transform.position;
+        yield return position;
+
+        var controller = GameCameras.instance ? GameCameras.instance.cameraController : null;
+        if (controller) {
+            yield return new Vector2(
+                Mathf.Max(Mathf.Min(position.x, controller.xLimit), CameraMinX),
+                Mathf.Max(Mathf.Min(position.y, controller.yLimit), CameraMinY)
+            );
+        }
+    }
+
+    /// <summary>
+    /// How far an enemy would be from the camera of the nearest other player. The game measures this in 3D, and the camera
+    /// is far in front of the room.
+    /// </summary>
+    private float GetCameraDistance(GameObject enemy, GameObject camera) {
+        var position = enemy.transform.position;
+        var depth = camera.transform.position.z - position.z;
+        return _otherPlayers.SelectMany(GetCameraPositions)
+            .Select(other => new Vector3(other.x - position.x, other.y - position.y, depth).magnitude)
+            .DefaultIfEmpty(float.MaxValue)
+            .Min();
+    }
+
+    /// <summary>
     /// Whether the given variable is only used for looking at where a player is.
     /// </summary>
     private static bool IsSafe(PlayMakerFsm fsm, FsmGameObject variable) {
@@ -463,12 +592,18 @@ internal class EnemyTargeting {
         public AlertRange[] AlertRanges { get; private set; }
 
         /// <summary>
+        /// What switches the FSMs of the entity on, until we did that because of another player.
+        /// </summary>
+        public FSMActivator[] Activators { get; set; }
+
+        /// <summary>
         /// The object variables of the FSMs, which can hold an alert range that the FSM moved out of the entity.
         /// </summary>
         private readonly List<FsmObject> _objectVariables = [];
 
         public EntityTarget(GameObject enemy, GameObject hero) {
             AlertRanges = enemy.GetComponentsInChildren<AlertRange>(true);
+            Activators = enemy.GetComponents<FSMActivator>();
 
             foreach (var fsm in enemy.GetComponentsInChildren<PlayMakerFSM>(true)) {
                 _variables.AddRange(fsm.FsmVariables.GameObjectVariables.Select(variable => (fsm.Fsm, variable)));

@@ -1,4 +1,5 @@
 // Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
@@ -7,6 +8,7 @@ using Hkmp.Api.Server;
 using Hkmp.Game.Client.Save;
 using Hkmp.Game.Command.Server;
 using Hkmp.Game.LocalCoop;
+using Hkmp.Game.Randomizer;
 using Hkmp.Game.Server.Save;
 using Hkmp.Game.Settings;
 using Hkmp.Networking;
@@ -16,6 +18,7 @@ using Hkmp.Networking.Server;
 using Hkmp.Networking.Steam;
 using Hkmp.Ui;
 using Modding;
+using Logger = Hkmp.Logging.Logger;
 
 namespace Hkmp.Game.Server;
 
@@ -79,6 +82,11 @@ internal class ModServerManager : ServerManager {
     /// Whether the current save file is, or was until hosting stopped, the shared world of a hosted session.
     /// </summary>
     private bool _isSharedWorld;
+
+    /// <summary>
+    /// Whether the current save file was started just now, so nobody has played on it yet.
+    /// </summary>
+    private bool _isNewFile;
     
     public ModServerManager(
         NetServer netServer,
@@ -134,8 +142,14 @@ internal class ModServerManager : ServerManager {
         On.GameManager.StartNewGame += (orig, self, permaDeathMode, bossRushMode) => {
             _loadedLocalSaveData = null;
             _isSharedWorld = false;
+            // Godhome has no items lying around
+            _isNewFile = !bossRushMode;
 
             orig(self, permaDeathMode, bossRushMode);
+        };
+        On.GameManager.ContinueGame += (orig, self) => {
+            _isNewFile = false;
+            orig(self);
         };
 
         // Register application quit handler
@@ -165,7 +179,6 @@ internal class ModServerManager : ServerManager {
                 // Get the global save data from the save manager, which obtains the global save data from the loaded
                 // save file that the user selected
                 ServerSaveData.GlobalSaveData = SaveManager.GetCurrentSaveData(true);
-                PlayerData.instance.SetIntInternal(ServerSaveData.GrubsVarName, ServerSaveData.UpdateGrubs());
 
                 // Then we import the player save data from the (potentially) loaded modded save file from the user selected
                 // save file
@@ -175,10 +188,19 @@ internal class ModServerManager : ServerManager {
                 ServerSaveData.GeoShares = storedData.GeoShares;
                 ServerSaveData.SharedItems = storedData.SharedItems;
 
+                // Only a world that nobody has played in yet can be mixed up. After that it stays what it is
+                ServerSaveData.Randomizer = storedData.Randomizer ??
+                                            (_isNewFile && InternalServerSettings.IsRandomized ? CreateRandomizer() : null);
+                _isNewFile = false;
+
                 // Lastly, we get the player save data from the save manager, which obtains the player save data from the
                 // loaded save file that the user selected. We add this data to the server save as the local player
                 ServerSaveData.PlayerSaveData[_modSettings.AuthKey] = SaveManager.GetCurrentSaveData(false);
                 ServerSaveData.SeparateTakenEssence(_modSettings.AuthKey);
+
+                // In a randomized world, this depends on what the players took, so it needs all of the data
+                PlayerData.instance.SetIntInternal(ServerSaveData.GrubsVarName, ServerSaveData.UpdateGrubs());
+
                 SharedGeo.OwnerKey = _modSettings.AuthKey;
             }
 
@@ -216,6 +238,15 @@ internal class ModServerManager : ServerManager {
         if (hasSteam) {
             SteamLobby.CreateHostLobby(_sessionPin, hostMode != HostMode.CodeOnly, _routerPort == null);
         }
+    }
+
+    /// <summary>
+    /// Mix up the items for the world that starts now.
+    /// </summary>
+    private static RandomizerData CreateRandomizer() {
+        var randomizer = RandomizerData.Create((uint) Guid.NewGuid().GetHashCode());
+        Logger.Info($"New randomized world with seed {randomizer.Seed}, {randomizer.Placements.Count} places");
+        return randomizer.IsValid ? randomizer : null;
     }
 
     /// <summary>
@@ -298,6 +329,7 @@ internal class ModServerManager : ServerManager {
     public void OnLoadLocal(ModSaveFile modSaveFile) {
         _loadedLocalSaveData = modSaveFile.ToServerSaveData();
         _isSharedWorld = false;
+        RandomPickups.Set(_loadedLocalSaveData.Randomizer);
     }
 
     /// <summary>

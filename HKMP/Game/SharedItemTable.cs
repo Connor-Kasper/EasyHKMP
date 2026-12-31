@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Hkmp.Game.Client.Save;
+using Hkmp.Game.Randomizer;
 using Hkmp.Game.Settings;
 
 namespace Hkmp.Game;
@@ -253,7 +254,7 @@ internal static class SharedItemTable {
     /// </summary>
     public static bool IsItem(string id) =>
         (id.StartsWith("Shiny Item") || id.StartsWith("Heart Piece") || id.StartsWith("Vessel Fragment") ||
-         id.StartsWith("Dream Plant")) && !OwnItems.Any(id.Contains);
+         id.StartsWith("Dream Plant") || id.StartsWith(RandomizerLogic.MadeUpPrefix)) && !OwnItems.Any(id.Contains);
 
     /// <summary>
     /// Whether an object belongs to the rule Shared Essence instead of Shared Items.

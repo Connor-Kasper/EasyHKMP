@@ -14,6 +14,7 @@ using Hkmp.Game.Client.Save;
 using Hkmp.Menu;
 using Hkmp.Game.Client.Skin;
 using Hkmp.Game.Command.Client;
+using Hkmp.Game.Randomizer;
 using Hkmp.Game.Server;
 using Hkmp.Game.Settings;
 using Hkmp.Networking.Client;
@@ -475,6 +476,7 @@ internal class ClientManager : IClientManager {
 
         if (_shareSaves) {
             _saveManager.RegisterHooks();
+            RandomPickups.TakeInSharedWorld = _roomManager.ItemSync.TakeRandomized;
         }
         
         // Register handlers for various things
@@ -519,6 +521,7 @@ internal class ClientManager : IClientManager {
 
         if (_shareSaves) {
             _saveManager.DeregisterHooks();
+            RandomPickups.TakeInSharedWorld = null;
         }
         
         // Deregister handlers for various things
@@ -826,6 +829,22 @@ internal class ClientManager : IClientManager {
     }
 
     /// <summary>
+    /// Tell the local player whether the items in this world are mixed up, also if they may expect that and it is not so.
+    /// </summary>
+    private void ShowRandomizer() {
+        if (_shareSaves && RandomPickups.Data != null) {
+            UiManager.InternalChatBox.AddMessage(
+                $"Randomizer: {RandomPickups.Data.Placements.Count} items are mixed up in this world"
+            );
+        } else if (_serverSettings.IsRandomized) {
+            UiManager.InternalChatBox.AddMessage(_shareSaves
+                ? "Randomizer: only new saves get mixed up, this world stays as it is"
+                : "Randomizer: only works with Saves: Host's World"
+            );
+        }
+    }
+
+    /// <summary>
     /// Callback method for when the net client establishes a connection with a server.
     /// </summary>
     /// <param name="serverInfo">The server info received from the server.</param>
@@ -847,6 +866,13 @@ internal class ClientManager : IClientManager {
         _saveManager.IsAlone = () => _playerData.Count == 0;
         _saveManager.GeoShares.IsGeoShared = () => _roomManager.GeoSync.IsShared;
         _saveManager.GeoShares.SetStates(serverInfo.CurrentSave?.GeoShares ?? []);
+
+        // On their own files, players keep what is in those
+        if (_shareSaves) {
+            RandomPickups.Set(serverInfo.CurrentSave?.Randomizer);
+        }
+
+        ShowRandomizer();
 
         // Register hooks and packet handlers before we load into the game
         RegisterHooks(serverInfo.PlayerId);
@@ -1419,6 +1445,23 @@ internal class ClientManager : IClientManager {
 
         if (_serverSettings.ShowHealth != newServerSettings.ShowHealth) {
             var message = $"The health of other players is {(newServerSettings.ShowHealth ? "now" : "no longer")} shown";
+
+            UiManager.InternalChatBox.AddMessage(message);
+            Logger.Info(message);
+        }
+
+        if (_serverSettings.IsHealthShared != newServerSettings.IsHealthShared) {
+            var message = newServerSettings.IsHealthShared
+                ? "Health is now shared: everyone shares one pool of masks"
+                : "Health is no longer shared: everyone has their own masks again";
+
+            UiManager.InternalChatBox.AddMessage(message);
+            Logger.Info(message);
+        }
+
+        if (_serverSettings.IsRandomized != newServerSettings.IsRandomized) {
+            var message = $"Randomizer is {(newServerSettings.IsRandomized ? "on" : "off")} for the next new save. " +
+                          "This world stays as it is.";
 
             UiManager.InternalChatBox.AddMessage(message);
             Logger.Info(message);

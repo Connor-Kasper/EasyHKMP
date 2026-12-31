@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Hkmp.Collection;
+using Hkmp.Game.Randomizer;
 using Hkmp.Logging;
 using Hkmp.Util;
 using Newtonsoft.Json;
@@ -197,6 +198,16 @@ internal class SaveDataMapping {
         }
 
         PersistentBoolVarProperties = _persistentBoolsDataValues.ToDictionary(kv => kv.Key, kv => kv.Value);
+
+        // The places of the randomizer that the game has no object for, such as characters and bosses. Each player takes these
+        foreach (var place in RandomizerLogic.Places.Where(place => place.Name.StartsWith(RandomizerLogic.MadeUpPrefix))) {
+            var separator = place.Name.LastIndexOf('|');
+            PersistentBoolVarProperties[new PersistentItemKey {
+                Id = place.Name.Substring(0, separator),
+                SceneName = place.Name.Substring(separator + 1)
+            }] = new VarProperties { Sync = true, SyncType = SyncType.Player, IgnoreSceneHost = true };
+        }
+
         PersistentBoolIndices = new BiLookup<PersistentItemKey, ushort>();
         foreach (var persistentBoolData in PersistentBoolVarProperties.Keys) {
             PersistentBoolIndices.Add(persistentBoolData, index++);

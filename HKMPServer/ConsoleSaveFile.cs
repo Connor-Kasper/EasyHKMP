@@ -35,6 +35,7 @@ namespace HkmpServer {
             serverSaveData.PlayerLocations = new ConcurrentDictionary<string, PlayerLocation>(PlayerLocations);
             serverSaveData.GeoShares = GetServerGeoShares();
             serverSaveData.SharedItems = SharedItems?.GetCopy() ?? new SharedItemLog();
+            serverSaveData.Randomizer = Randomizer is { IsValid: true } ? Randomizer : null;
 
             return serverSaveData;
         }
@@ -57,6 +58,7 @@ namespace HkmpServer {
                 .ToDictionary(pair => pair.Key, pair => pair.Value);
             consoleSaveFile.SetGeoShares(serverSaveData);
             consoleSaveFile.SharedItems = serverSaveData.SharedItems.GetCopy();
+            consoleSaveFile.Randomizer = serverSaveData.Randomizer;
 
             return consoleSaveFile;
         }

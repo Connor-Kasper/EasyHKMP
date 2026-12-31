@@ -491,5 +491,37 @@ Changes made in December 2026:
 - Fixed: a trial of the Colosseum only counted for the player who took the reward, so the next trial stayed locked for the
   others. Now it counts for everyone in the arena, and everyone gets the reward they don't have yet.
 - Fixed: players did not get the achievements for bosses and other progress of a friend until they loaded a save file alone.
+- Fixed: in local co-op, player 2 never showed up in a new Godseeker file. Their hidden copy waited for a button in the intro.
+- Fixed: a save file with the same entry twice, or with one that is damaged, could not be hosted or used to join. The first
+  entry counts now, as in the game itself, and a damaged one is left out.
+- Fixed: in large rooms, enemies near one player stayed frozen until the player whose game controls the room came close, and
+  only took damage. The game switches enemies on around the camera, and now the other players count for that too.
+- Fixed: Cornifer wanted money for a map that a friend already got for everyone, if the player had never met him before.
+- Fixed: whoever died in the Mantis Lords fight could not come back in while a friend was still fighting. The cage around
+  the arena lets them in now, like the gates of the other arenas, and closes behind them.
+- Fixed: Godhome fights that never ended when the player whose game controls the boss died or left at the wrong moment. Sly
+  did not come back after a stun or between his phases, and the bodies of Dung Defender and Broken Vessel did not end the
+  fight.
+- Fixed: the gate of the Ancestral Mound stayed closed for a player who was not there when a friend killed the Elder Baldur.
+  The Snail Shaman now comes to the gate for them too.
+- Fixed: when a friend dropped down first in the dream of the Soul Tyrant, the floor closed above the player whose game
+  controls the room, who could not follow. They can now fall through it.
+- Fixed: a dark room stayed dark until the next room when a friend bought the Lumafly Lantern for both.
+- If hosting does not work, the chat also says what went wrong, to send it to us.
+- New: "Game Modes" in the menu of the mod, for the host. The first one is "Shared Health": everyone has the same masks, hits and
+  healing count for all, no matter in which room, and when they run out, everyone dies. The player with the fewest masks sets
+  the maximum. A death in a dream or in Godhome is only one for those who are there. `/set sharedhealth on` in the chat.
+- New: split screen in local co-op. "Screen: Split" gives each player their own half, with their own camera, health, inventory,
+  map and shops, and both can be in different rooms. Pressing both sticks brings player 2 to player 1. It needs about 2.2 GB of
+  free memory, because the hidden copy of the game has to draw as well. "Shared" is one picture for both, as before.
+- New game mode: "Randomizer". It mixes up 165 items: all movement abilities, spells and nail arts, the Dream Nail, keys, charms,
+  mask shards, vessel fragments, relics, ore, the grubs, and what the player gets from Sly, Salubra, Leg Eater, Iselda, the
+  Seer, the Grubfather, the Grey Mourner and 18 bosses. Shops ask for at most 400 Geo in it. The game can always be finished
+  without tricks. What stays: the King's Brand, Unn, Defender's Crest, the rewards of the Colosseum, Nailmaster's Glory,
+  Grubberfly's Elegy, Salubra's notches and blessing, maps, pins and the upgrades of the Dream Nail. Elder Baldurs can be hit
+  with the nail in such a world, because the player can come to them without a spell. It only works with "Saves: Host's World",
+  and only for a save that is new when the host starts with it. The host's save keeps where everything is, so it is the same
+  after a break and for friends who join later. Every other save stays as it is, also when this is switched on.
+  `/set randomizer on` in the chat.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.

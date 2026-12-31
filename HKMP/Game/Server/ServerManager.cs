@@ -155,6 +155,11 @@ internal abstract class ServerManager : IServerManager {
     protected readonly SharedGeo SharedGeo;
 
     /// <summary>
+    /// Handles the mode Shared Health.
+    /// </summary>
+    protected readonly SharedHealth SharedHealth;
+
+    /// <summary>
     /// Keeps track of the items that players find if those are shared.
     /// </summary>
     protected readonly SharedItems SharedItems;
@@ -256,6 +261,10 @@ internal abstract class ServerManager : IServerManager {
         AddonManager = new ServerAddonManager(serverApi);
 
         ServerSaveData = new ServerSaveData();
+        SharedHealth = new SharedHealth(
+            () => _playerData.Values,
+            (id, roomEvent) => _netServer.GetUpdateManagerForClient(id)?.AddRoomEvent(roomEvent)
+        );
         SharedGeo = new SharedGeo(
             () => _playerData.Values,
             (id, roomEvent) => _netServer.GetUpdateManagerForClient(id)?.AddRoomEvent(roomEvent),
@@ -488,6 +497,7 @@ internal abstract class ServerManager : IServerManager {
         }
 
         SharedGeo.Start(ShareSaves && InternalServerSettings.IsGeoShared);
+        SharedHealth.Start(InternalServerSettings.IsHealthShared);
         SharedItems.Start(
             ShareSaves ? InternalServerSettings.GetSharedItemKinds() : [],
             ShareSaves && InternalServerSettings.IsEssenceShared
@@ -665,6 +675,8 @@ internal abstract class ServerManager : IServerManager {
                 ShareSaves && InternalServerSettings.IsEssenceShared
             );
         }
+
+        SharedHealth.SetOn(InternalServerSettings.IsHealthShared);
     }
 
     /// <summary>
@@ -1548,6 +1560,7 @@ internal abstract class ServerManager : IServerManager {
             // Now remove the client from the player data mapping
             _playerData.TryRemove(id, out _);
             SharedGeo.OnDisconnect(id);
+            SharedHealth.OnDisconnect(id);
             lock (SaveDataLock) {
                 SharedItems.OnDisconnect(id);
             }
@@ -2194,6 +2207,11 @@ internal abstract class ServerManager : IServerManager {
             return;
         }
 
+        if (roomEvent.IsHealth) {
+            SharedHealth.Handle(playerData, roomEvent);
+            return;
+        }
+
         if (roomEvent.IsItem) {
             if (ShareSaves) {
                 lock (SaveDataLock) {
@@ -2747,6 +2765,10 @@ internal abstract class ServerManager : IServerManager {
             playerSaveData.TryGetValue(packet.SaveDataIndex, out var oldPlayerValue);
             playerSaveData[packet.SaveDataIndex] = packet.Value;
             SharedItems.OnSaveUpdate(playerData, packet.SaveDataIndex, oldPlayerValue, packet.Value);
+
+            if (packet.Value.Length > 0 && packet.Value[0] == 1 && ServerSaveData.IsRandomGrub(packet.SaveDataIndex)) {
+                SendGrubs(0);
+            }
         } else if (varProps.SyncType == SaveDataMapping.SyncType.Server) {
             if (varProps.Additive) {
                 if (pdVarName == null) {
@@ -2800,6 +2822,7 @@ internal abstract class ServerManager : IServerManager {
             Logger.Debug("  SyncType is Server, broadcasting save update");
 
             var grubs = pdVarName == null && packet.Value.Length > 0 && packet.Value[0] == 1
+                && !ServerSaveData.IsRandomBottle(packet.SaveDataIndex)
                 ? ServerSaveData.GetGrubs(packet.SaveDataIndex)
                 : 0;
             var wasFreed = ServerSaveData.GlobalSaveData.TryGetValue(packet.SaveDataIndex, out var oldValue) &&

@@ -1,6 +1,7 @@
 // Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System;
 using System.Collections.Generic;
+using Hkmp.Game.Randomizer;
 using Hkmp.Game.Server.Save;
 
 namespace Hkmp.Networking.Packet.Data;
@@ -94,6 +95,11 @@ internal class CurrentSave : IPacketData {
     /// </summary>
     public Dictionary<ushort, byte[]> GeoShares { get; set; } = new();
 
+    /// <summary>
+    /// Which item lies where, or null if the world is not randomized.
+    /// </summary>
+    public RandomizerData Randomizer { get; set; }
+
     public CurrentSave() {
         SaveData = new Dictionary<ushort, byte[]>();
     }
@@ -111,6 +117,17 @@ internal class CurrentSave : IPacketData {
             packet.Write(Location.X);
             packet.Write(Location.Y);
         }
+
+        packet.Write(Randomizer != null);
+        if (Randomizer != null) {
+            packet.Write(Randomizer.Version);
+            packet.Write(Randomizer.Seed);
+            packet.Write((ushort) Randomizer.Placements.Count);
+            foreach (var placement in Randomizer.Placements) {
+                packet.Write(placement.Key);
+                packet.Write(placement.Value);
+            }
+        }
     }
 
     /// <inheritdoc />
@@ -126,6 +143,19 @@ internal class CurrentSave : IPacketData {
                 X = packet.ReadFloat(),
                 Y = packet.ReadFloat()
             };
+        }
+
+        if (packet.ReadBool()) {
+            Randomizer = new RandomizerData {
+                Version = packet.ReadInt(),
+                Seed = packet.ReadUInt()
+            };
+
+            var count = packet.ReadUShort();
+            for (var i = 0; i < count; i++) {
+                var place = packet.ReadString();
+                Randomizer.Placements[place] = packet.ReadString();
+            }
         }
     }
 

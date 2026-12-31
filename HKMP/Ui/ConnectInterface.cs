@@ -142,6 +142,8 @@ internal class ConnectInterface {
     private ButtonComponent _updateButton;
 
     private ButtonComponent _savesButton;
+    private ButtonComponent _screenButton;
+    private TextComponent _screenText;
     private ButtonComponent _enemiesButton;
     private ITextComponent _saveModeText;
 
@@ -467,7 +469,7 @@ internal class ConnectInterface {
 #if GAME_12620
         // Not tried with the older version of the game yet
         if (CoopHost.IsSupported && !SecondCopy.IsOn) {
-            y = CreatePageButton(y, "Local co-op (two players, one screen)", _localPage);
+            y = CreatePageButton(y, "Local co-op (two players, one computer)", _localPage);
         }
 #endif
 
@@ -560,6 +562,17 @@ internal class ConnectInterface {
         ).SetColor(PanelStyle.ExplanationColor);
         y = CreateLine(_localPage, y - TextHeight * 2f);
 
+        CreateLabel(_localPage, y, "Screen");
+        _screenButton = CreateChoice(_localPage, y, () => {
+            _modSettings.SplitScreen = !_modSettings.SplitScreen;
+            UpdateScreenMode();
+        });
+        y -= ButtonComponent.DefaultHeight + Spacing;
+        _screenText = CreateText(_localPage, y, "");
+        _screenText.SetColor(PanelStyle.ExplanationColor);
+        UpdateScreenMode();
+        y = CreateLine(_localPage, y - TextHeight * 2f);
+
         CreateText(_localPage, y, "Who else can join, from their own computer?");
         y -= TextHeight + Spacing;
 
@@ -578,7 +591,20 @@ internal class ConnectInterface {
     }
 
     /// <summary>
-    /// Show what is shared and saved when hosting.
+    /// Show how the screen is used in local co-op.
+    /// </summary>
+    private void UpdateScreenMode() {
+        var isSplit = _modSettings.SplitScreen;
+        _screenButton.SetText(isSplit ? "Split" : "Shared");
+        _screenText.SetText(
+            isSplit
+                ? "Each player has their own half and can go anywhere.\nPlayer 2: press both sticks to come to player 1."
+                : "Both players are in one picture and stay in the same room.\nPlayer 2: press View or Share to come to player 1."
+        );
+    }
+
+    /// <summary>
+    /// Show what the chosen way of saving means.
     /// </summary>
     private void UpdateSaveMode() {
         var mode = _modSettings.SaveMode;

@@ -97,7 +97,19 @@ internal enum RoomEventType : byte {
     ItemSpent = 35,
 
     /// <summary>Whether the player may change the Game Rules. Only sent by the server.</summary>
-    RulePermission = 40
+    RulePermission = 40,
+
+    /// <summary>The player's maximum masks and current masks, for Shared Health. Only for the server.</summary>
+    HealthInfo = 45,
+
+    /// <summary>A player lost or gained masks in the shared health pool. Only for the server.</summary>
+    HealthChange = 46,
+
+    /// <summary>A player rested on a bench, filling the shared health pool for everyone. Only for the server.</summary>
+    HealthRest = 47,
+
+    /// <summary>The current shared health pool. Only sent by the server.</summary>
+    HealthState = 48
 }
 
 /// <summary>
@@ -151,9 +163,15 @@ internal class RoomEvent : IPacketData {
         or RoomEventType.ItemsGone or RoomEventType.ItemSpent;
 
     /// <summary>
+    /// Whether the event is about shared health, which the server keeps track of.
+    /// </summary>
+    public bool IsHealth => Type is RoomEventType.HealthInfo or RoomEventType.HealthChange
+        or RoomEventType.HealthRest or RoomEventType.HealthState;
+
+    /// <summary>
     /// Whether only the server sends the event, about the player that gets it.
     /// </summary>
-    public bool IsFromServer => Type is RoomEventType.RulePermission;
+    public bool IsFromServer => Type is RoomEventType.RulePermission or RoomEventType.HealthState;
 
     /// <summary>
     /// The ID of the player that sent the event. Filled in by the server.

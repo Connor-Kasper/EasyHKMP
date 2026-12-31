@@ -18,6 +18,11 @@ namespace Hkmp.Game.LocalCoop;
 /// </summary>
 internal class CoopGuest {
     /// <summary>
+    /// Whether player 2 has copied player 1's base masks, vessels and nail upgrades after joining.
+    /// </summary>
+    public static bool HasTakenStrength { get; private set; }
+
+    /// <summary>
     /// The entrance that stands for a position instead of a door.
     /// </summary>
     public const string DreamGate = "dreamGate";
@@ -64,6 +69,11 @@ internal class CoopGuest {
     private const float MaxDoorTime = 8f;
 
     /// <summary>
+    /// How long to try to come to player 1 in split screen, in seconds.
+    /// </summary>
+    private const float MaxCallTime = 3f;
+
+    /// <summary>
     /// Whoever is below this fell out of the room.
     /// </summary>
     private const float FallOutHeight = -4f;
@@ -75,6 +85,11 @@ internal class CoopGuest {
     private readonly GuestMessage _message = new();
     private readonly LinkedPad _pad = new();
 
+    /// <summary>
+    /// What draws the picture of player 2 in split screen, or null.
+    /// </summary>
+    private readonly SplitView _view;
+
     private HostMessage _host = new();
     private float _lastMessageTime;
     private int _numJoins;
@@ -83,6 +98,7 @@ internal class CoopGuest {
     private bool _isPaused;
     private bool _isDead;
     private int _callNumber;
+    private float? _callTime;
     private float _togetherSince = -1f;
 
     /// <summary>
@@ -123,9 +139,14 @@ internal class CoopGuest {
         _netClient = netClient;
         _clientManager = clientManager;
         _link = new CoopLink<GuestMessage, HostMessage>(SecondCopy.Token, SecondCopy.LinkPort);
+        if (SecondCopy.IsSplit) {
+            _view = new SplitView(SecondCopy.Token);
+            _view.Register();
+        }
     }
 
     public void Initialize() {
+        HasTakenStrength = false;
         MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
 
         // Only the controller that player 1's copy passes on counts here
@@ -145,7 +166,7 @@ internal class CoopGuest {
         ModHooks.BeforePlayerDeadHook += () => _isDead = true;
         On.HeroController.Die += (orig, self) => {
             // The game does not call this dead: it only leaves the dream after a while
-            if (global::GameManager.instance.GetCurrentMapZone() is "DREAM_WORLD" or "GODS_GLORY") {
+            if (!SecondCopy.IsSplit && global::GameManager.instance.GetCurrentMapZone() is "DREAM_WORLD" or "GODS_GLORY") {
                 _dreamDeathTime ??= Time.unscaledTime;
             }
 
@@ -157,10 +178,12 @@ internal class CoopGuest {
             _ => value
         };
 
-        // Nobody would see the texts and menus of these
-        On.HeroController.CanTalk += (_, _) => false;
-        On.HeroController.CanOpenInventory += (_, _) => false;
-        On.HeroController.CanQuickMap += (_, _) => false;
+        if (!SecondCopy.IsSplit) {
+            // Nobody would see the texts and menus of these
+            On.HeroController.CanTalk += (_, _) => false;
+            On.HeroController.CanOpenInventory += (_, _) => false;
+            On.HeroController.CanQuickMap += (_, _) => false;
+        }
 
         _netClient.ConnectFailedEvent += result => {
             Logger.Warn($"Player 2 could not join: {result.Reason}");
@@ -190,8 +213,18 @@ internal class CoopGuest {
             UpdateStage();
             if (_message.Stage == GuestStage.Playing) {
                 UpdatePause();
-                UpdateRoom();
+                if (SecondCopy.IsSplit) {
+                    UpdateCall();
+                } else {
+                    UpdateRoom();
+                }
             }
+
+            // In the same room, player 1's copy plays all sounds already
+            var isHeard = SecondCopy.IsSplit && _message.Stage == GuestStage.Playing && !_host.IsPaused &&
+                          _message.Scene != _host.Scene;
+            SecondCopy.Volume = isHeard ? _host.Volume : 0f;
+            _view?.Set(_message.Stage == GuestStage.Playing && !_host.IsPaused, _host.ViewWidth, _host.ViewHeight);
 
             UpdateMessage();
             _link.Send(_message);
@@ -268,6 +301,7 @@ internal class CoopGuest {
         var hero = HeroController.instance;
         hero.CharmUpdate();
         hero.MaxHealth();
+        HasTakenStrength = true;
     }
 
     private void UpdatePause() {
@@ -454,6 +488,35 @@ internal class CoopGuest {
         _callNumber = _host.CallNumber;
     }
 
+    /// <summary>
+    /// In split screen player 2 goes where they want, and only comes to player 1 if they ask for it.
+    /// </summary>
+    private void UpdateCall() {
+        if (_callNumber == _host.CallNumber) {
+            _callTime = null;
+            return;
+        }
+
+        // It may not be possible right away, such as in the middle of a hit
+        _callTime ??= Time.unscaledTime;
+        if (Time.unscaledTime - _callTime > MaxCallTime) {
+            _callNumber = _host.CallNumber;
+            return;
+        }
+
+        var hero = HeroController.SilentInstance;
+        if (!_host.IsInScene || _isPaused || !IsInRoom() || _isDead || !hero.acceptingInput || hero.controlReqlinquished || PlayerData.instance.GetBool("atBench")) {
+            return;
+        }
+
+        _callNumber = _host.CallNumber;
+        if (global::GameManager.instance.sceneName == _host.Scene) {
+            MoveTo(_host.X, _host.Y);
+        } else {
+            GoToRoom("");
+        }
+    }
+
     private void GoToRoom(string gate) {
         if (string.IsNullOrEmpty(gate) || gate.StartsWith("door_dreamReturn")) {
             // Player 1 did not come through a door, or the game chose another one for them, so appear where they are
@@ -507,6 +570,12 @@ internal class CoopGuest {
         global::GameManager self,
         global::GameManager.SceneLoadInfo info
     ) {
+        if (SecondCopy.IsSplit) {
+            _roomChangeTime = Time.unscaledTime;
+            orig(self, info);
+            return;
+        }
+
         if (!_isFollowing && _message.Stage == GuestStage.Playing && IsDreamExit(info)) {
             Logger.Info($"Not leaving to {info.SceneName}, {info.EntryGateName} without player 1");
             _dreamExitTime ??= Time.unscaledTime;
@@ -540,15 +609,18 @@ internal class CoopGuest {
     }
 
     /// <summary>
-    /// After dying, player 2 comes back where player 1 is instead of at a bench.
+    /// After dying, player 2 comes back where player 1 is instead of at a bench. If player 1 is also dying or
+    /// changing rooms (such as after a Shared Health wipe), go to the bench and follow player 1 once they arrive.
     /// </summary>
     private void OnReadyForRespawn(
         On.GameManager.orig_ReadyForRespawn orig,
         global::GameManager self,
         bool isFirstLevelForPlayer
     ) {
-        if (_message.Stage == GuestStage.Playing && !string.IsNullOrEmpty(_host.Scene)) {
-            _clientManager.HostWorldManager.Enter(GetHostLocation());
+        if (_message.Stage == GuestStage.Playing && !SecondCopy.IsSplit) {
+            _clientManager.HostWorldManager.Enter(
+                _host.IsInScene && !string.IsNullOrEmpty(_host.Scene) ? GetHostLocation() : null
+            );
         }
 
         orig(self, isFirstLevelForPlayer);

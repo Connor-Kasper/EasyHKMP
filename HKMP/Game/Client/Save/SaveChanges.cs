@@ -32,6 +32,14 @@ internal class SaveChanges {
     private const string MainGateBreakState = "Break";
 
     /// <summary>
+    /// The name of the FSM of Cornifer, its state that decides what he says, and its variable with the name of the
+    /// PlayerData entry of the map he sells.
+    /// </summary>
+    public const string CorniferFsm = "Conversation Control";
+    private const string CorniferChoiceState = "Convo Choice";
+    private const string CorniferMapVariable = "Got Map Bool";
+
+    /// <summary>
     /// How far a player can be from that door to go through it when it breaks.
     /// </summary>
     private const float MainGateDistance = 8f;
@@ -85,6 +93,33 @@ internal class SaveChanges {
             }
 
             fsm.Fsm.Event(openEvent);
+        });
+    }
+
+    /// <summary>
+    /// Change the FSM of Cornifer for players who got the map of his area from another player. If they never talked to him
+    /// before, he introduces himself and asks for the money without checking whether they have the map. He now sees that
+    /// they have it, like for a player who bought it. Does nothing if the FSM is not that of Cornifer or already changed.
+    /// </summary>
+    /// <param name="fsm">The FSM of Cornifer.</param>
+    /// <param name="isConnected">Whether the local player plays with others now.</param>
+    public static void PatchCornifer(PlayMakerFSM fsm, System.Func<bool> isConnected) {
+        var choiceState = fsm.GetState(CorniferChoiceState);
+        if (choiceState == null || choiceState.Actions.FirstOrDefault() is Hkmp.Util.InvokeMethod ||
+            fsm.FsmVariables.FindFsmString(CorniferMapVariable) is not { } mapVariable) {
+            return;
+        }
+
+        fsm.InsertMethod(CorniferChoiceState, 0, () => {
+            var pd = PlayerData.instance;
+            if (!isConnected() || pd.GetBoolInternal("metCornifer") ||
+                mapVariable.Value is not { Length: > 0 } mapName || !pd.GetBoolInternal(mapName)) {
+                return;
+            }
+
+            Logger.Info($"Already got {mapName} from another player, Cornifer does not sell it");
+            pd.SetBool("metCornifer", true);
+            fsm.SendEvent("BOUGHT");
         });
     }
 

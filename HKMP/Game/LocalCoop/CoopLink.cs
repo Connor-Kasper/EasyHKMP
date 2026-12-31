@@ -59,6 +59,17 @@ internal class HostMessage : CoopMessage {
     public int RefusedDoor;
 
     /// <summary>
+    /// The size of the picture of player 2 in split screen, in pixels.
+    /// </summary>
+    public short ViewWidth;
+    public short ViewHeight;
+
+    /// <summary>
+    /// How loud the sounds of player 1 are, from 0 to 1.
+    /// </summary>
+    public float Volume;
+
+    /// <summary>
     /// How strong player 1 is: the values of <see cref="StrengthNames"/>.
     /// </summary>
     public readonly short[] Strength = new short[StrengthNames.Length];
@@ -83,6 +94,9 @@ internal class HostMessage : CoopMessage {
         writer.Write(Y);
         writer.Write(CallNumber);
         writer.Write(RefusedDoor);
+        writer.Write(ViewWidth);
+        writer.Write(ViewHeight);
+        writer.Write(Volume);
         foreach (var value in Strength) {
             writer.Write(value);
         }
@@ -99,6 +113,9 @@ internal class HostMessage : CoopMessage {
         Y = reader.ReadSingle();
         CallNumber = reader.ReadInt32();
         RefusedDoor = reader.ReadInt32();
+        ViewWidth = reader.ReadInt16();
+        ViewHeight = reader.ReadInt16();
+        Volume = reader.ReadSingle();
         for (var i = 0; i < Strength.Length; i++) {
             Strength[i] = reader.ReadInt16();
         }

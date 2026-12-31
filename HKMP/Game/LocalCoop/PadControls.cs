@@ -4,8 +4,8 @@ using InControl;
 namespace Hkmp.Game.LocalCoop;
 
 /// <summary>
-/// The controls of a controller that are passed on to the hidden copy of the game. The buttons for the pause menu and the
-/// inventory are not, because nobody would see those menus there.
+/// The controls of a controller that are passed on to the hidden copy of the game. The button for the pause menu is not, because
+/// that menu is always the one of player 1.
 /// </summary>
 internal static class PadControls {
     public static readonly InputControlType[] Types = [
@@ -17,10 +17,15 @@ internal static class PadControls {
         InputControlType.LeftTrigger, InputControlType.RightTrigger,
         InputControlType.LeftBumper, InputControlType.RightBumper,
         InputControlType.Action1, InputControlType.Action2, InputControlType.Action3, InputControlType.Action4,
-        InputControlType.LeftStickButton, InputControlType.RightStickButton
+        InputControlType.LeftStickButton, InputControlType.RightStickButton, InputControlType.Back
     ];
 
-    public const int Count = 22;
+    public const int Count = 23;
+
+    /// <summary>
+    /// The place of the button for the inventory, which has another name on each controller.
+    /// </summary>
+    public const int Inventory = 22;
 
     /// <summary>
     /// Read all controls of a controller.

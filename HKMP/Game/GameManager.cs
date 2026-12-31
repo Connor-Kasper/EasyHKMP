@@ -1,6 +1,7 @@
 ﻿// Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using Hkmp.Game.Client;
 using Hkmp.Game.LocalCoop;
+using Hkmp.Game.Randomizer;
 using Hkmp.Game.Server;
 using Hkmp.Game.Settings;
 using Hkmp.Networking.Client;
@@ -65,6 +66,7 @@ internal class GameManager {
             modSettings
         );
         ServerManager.Initialize();
+        RandomPickups.Initialize();
 
         ClientManager = new ClientManager(
             NetClient,

@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using GlobalEnums;
+using Hkmp.Game.Randomizer;
 using Hkmp.Game.Server.Save;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Ui;
@@ -660,7 +661,7 @@ internal class ItemSync {
     /// <summary>
     /// Whether the local player is in the game and alive.
     /// </summary>
-    private static bool CanGive() {
+    public static bool CanGive() {
         var hero = HeroController.SilentInstance;
         var gameManager = global::GameManager.instance;
         return hero && gameManager && gameManager.gameState == GameState.PLAYING && !hero.cState.dead &&
@@ -879,7 +880,7 @@ internal class ItemSync {
         // After the question, the shop builds its list again by itself
         if (confirm && confirm.ActiveStateName == "Listen") {
             if (confirm.FsmVariables.FindFsmString("PD Bool Name")?.Value is { Length: > 0 } boolName &&
-                pd.GetBoolInternal(boolName)) {
+                pd.GetBool(boolName)) {
                 Logger.Info($"Already got {boolName} from another player, not buying it");
                 AnswerNo(confirm, confirm.gameObject);
             }
@@ -999,6 +1000,82 @@ internal class ItemSync {
     }
 
     /// <summary>
+    /// The local player takes an object of a randomized world. What is in it goes to the others like any other item.
+    /// </summary>
+    /// <param name="key">The object.</param>
+    /// <param name="name">The item that is in it, by its name in PlayerData.</param>
+    /// <returns>Whether the player got it now, and not from another player before.</returns>
+    public bool TakeRandomized(PersistentItemKey key, string name) {
+        if (!SaveDataMapping.Instance.PersistentBoolIndices.TryGetValue(key, out var index)) {
+            GiveItem(name);
+            return true;
+        }
+
+        if (_given.Contains(index)) {
+            Logger.Info($"Already got this from another player: {key}");
+            return false;
+        }
+
+        // These belong together: that the object is taken, and what the player has now
+        _sendTaken.Invoke(index, key);
+        if (SharedItemTable.Counters.Contains(name)) {
+            SendFound(index, name, 1);
+        }
+
+        var isNew = GiveItem(name);
+        _sendChanges.Invoke();
+        return isNew;
+    }
+
+    /// <summary>
+    /// Give the local player one item, with everything that the game does then.
+    /// </summary>
+    /// <returns>Whether the player did not have it yet.</returns>
+    public static bool GiveItem(string name) {
+        if (TryGetGeo(name, out var geo)) {
+            HeroController.instance.AddGeo(geo);
+            return true;
+        }
+
+        // Each place with the same spell gives another level. Counted and not added, because the one of another player can
+        // come before it is known which place it is from
+        if (name.EndsWith("Level")) {
+            return SetValue(name, RandomGivers.CountTaken(name));
+        }
+
+        if (name == RandomizerLogic.Grub) {
+            var pd = PlayerData.instance;
+            pd.grubsCollected = Mathf.Max(pd.grubsCollected, RandomGivers.CountTaken(name));
+            return true;
+        }
+
+        if (SharedItemTable.Counters.Contains(name)) {
+            Add(name, 1);
+            return true;
+        }
+
+        return SetValue(name, 1);
+    }
+
+    private static bool TryGetGeo(string name, out int geo) {
+        geo = 0;
+        return name.StartsWith(RandomizerLogic.GeoPrefix) &&
+               int.TryParse(name.Substring(RandomizerLogic.GeoPrefix.Length), out geo);
+    }
+
+    /// <summary>
+    /// Get the level that the local player has of an item with levels, 1 for others.
+    /// </summary>
+    public static int GetCurrentValue(string name) =>
+        name.EndsWith("Level") ? Mathf.Clamp(PlayerData.instance.GetIntInternal(name), 1, 2) : 1;
+
+    /// <summary>
+    /// Get the level that the local player would have after getting an item with levels, 1 for others.
+    /// </summary>
+    public static int GetNextValue(string name) =>
+        name.EndsWith("Level") ? Mathf.Clamp(PlayerData.instance.GetIntInternal(name) + 1, 1, 2) : 1;
+
+    /// <summary>
     /// Add to something that is counted, with everything that the game does then.
     /// </summary>
     private static void Add(string name, int amount) {
@@ -1012,6 +1089,8 @@ internal class ItemSync {
                     pd.heartPieces -= 4;
                     HeroController.instance.AddToMaxHealth(1);
                     PlayMakerFSM.BroadcastEvent("MAX HP UP");
+                    // The new mask fills up the health, and the display only shows that when it is told
+                    HeroController.instance.MaxHealth();
                 }
 
                 break;
@@ -1118,6 +1197,12 @@ internal class ItemSync {
             pd.hasAllNailArts = pd.hasCyclone && pd.hasDashSlash && pd.hasUpwardSlash;
         } else if (name == "hasLantern") {
             HeroController.instance.SetDarkness(global::GameManager.instance.sm ? global::GameManager.instance.sm.darknessLevel : 0);
+
+            // The game only looks for the lantern when a room starts, so a dark room would stay dark until the next one
+            var vignetteFsm = HeroController.instance.vignetteFSM;
+            if (HeroController.instance.wieldingLantern && vignetteFsm && vignetteFsm.ActiveStateName == "Idle") {
+                vignetteFsm.SetState("Dark Lev Check");
+            }
         } else if (name == "hasAcidArmour") {
             // Acid in the room becomes safe
             PlayMakerFSM.BroadcastEvent("GET ACID ARMOUR");
@@ -1222,7 +1307,20 @@ internal class ItemSync {
             return;
         }
 
+        var place = RandomizerData.GetPlace(key.Id, key.SceneName);
+        var isNew = !RandomGivers.IsTaken(place);
         _setTaken.Invoke(key);
+
+        RandomGivers.OpenGates();
+        if (isNew && RandomPickups.Data?.Placements.TryGetValue(place, out var placed) == true) {
+            // Everyone gets the Geo of a place. A spell that came before it was known from which place has its level now
+            if (TryGetGeo(placed, out _)) {
+                GiveItem(placed);
+                UiManager.ItemPopups?.Add(ItemIcons.Get(placed, 1), GetName(placed, 1), "Found by a friend");
+            } else if (placed.EndsWith("Level")) {
+                GiveItem(placed);
+            }
+        }
 
         foreach (var item in FindObjects(key).ToList()) {
             var plant = item.GetComponent<DreamPlant>();
@@ -1336,7 +1434,15 @@ internal class ItemSync {
     /// <summary>
     /// Get the name that the game has for an item, in the language of the game.
     /// </summary>
-    private static string GetName(string name, int value) {
+    public static string GetName(string name, int value) {
+        if (TryGetGeo(name, out var geo)) {
+            return geo + " Geo";
+        }
+
+        if (name == RandomizerLogic.Grub) {
+            return "Grub";
+        }
+
         string key;
         if (name.StartsWith("gotCharm_")) {
             key = "CHARM_NAME_" + name.Substring("gotCharm_".Length);
@@ -1354,6 +1460,27 @@ internal class ItemSync {
         }
 
         return GameLanguage.Get(key, "UI");
+    }
+
+    /// <summary>
+    /// Get the description that the game has for an item in the inventory, in the language of the game.
+    /// </summary>
+    public static string GetDescription(string name, int value) {
+        if (TryGetGeo(name, out _)) {
+            return "Costs Geo, gives Geo.";
+        }
+
+        if (name == RandomizerLogic.Grub) {
+            return "A lost grub. It goes home to the Grubfather.";
+        }
+
+        var key = name.StartsWith("gotCharm_") ? "CHARM_DESC_" + name.Substring("gotCharm_".Length) :
+            NameKeys.TryGetValue(name, out var nameKey) ? nameKey.Replace("_NAME_", "_DESC_") : "";
+        if (name.EndsWith("Level")) {
+            key += value;
+        }
+
+        return key == "" ? "" : GameLanguage.Get(key, "UI");
     }
 
     /// <summary>
@@ -1431,7 +1558,7 @@ internal class ItemSync {
             return;
         }
 
-        UiManager.ItemPopups.Add(icon, title, text);
+        UiManager.ItemPopups.Add(icon, title, text, player);
         Logger.Info($"{title}: {text}");
     }
 
@@ -1456,11 +1583,11 @@ internal class ItemSync {
         foreach (var item in message.Items.Take(shown)) {
             var number = item.Name == essence ? $"{item.Count} " : item.Count > 1 ? $"{item.Count} x " : "";
             var itemText = item.Key == SharedItemTable.NailUpgrades && finder != "" ? GetNailText(finder) : text;
-            UiManager.ItemPopups.Add(item.Icon, number + item.Name, itemText);
+            UiManager.ItemPopups.Add(item.Icon, number + item.Name, itemText, finder);
         }
 
         if (message.Items.Count > shown) {
-            UiManager.ItemPopups.Add(null, $"{message.Items.Count - shown} more items", text);
+            UiManager.ItemPopups.Add(null, $"{message.Items.Count - shown} more items", text, finder);
         }
 
         Logger.Info($"{text}: {string.Join(", ", message.Items.Select(item => $"{item.Count} {item.Name}"))}");

@@ -57,11 +57,12 @@ Would you rather beat every boss yourself? Choose **Everyone has their own** ene
 
 ## On one screen
 
-Two controllers, one PC, one game: press **Start Multiplayer > Local co-op** and pick a save. The camera keeps both of you in the picture.
+Two controllers, one PC, one game: press **Start Multiplayer > Local co-op** and pick a save. The camera keeps both of you in the picture,
+or choose **Screen: Split** and each of you gets their own half and can go anywhere.
 Friends can join you two online at the same time. The menu asks who else can join before you pick the save.
-It is new, and only for Hollow Knight 1.5.12620 for now. It needs about 1.4 GB of free memory. It should also work on Linux, Steam Deck
-and Mac, but nobody has tried it there yet, so please tell me if it does. Player 2 can't open the
-inventory, change charms, shop or talk to anyone yet.
+It is new, and only for Hollow Knight 1.5.12620 for now. It needs about 1.4 GB of free memory, or 2.2 GB for split screen. It should also work on Linux, Steam Deck
+and Mac, but nobody has tried it there yet, so please tell me if it does. On the shared screen, player 2
+can't open the inventory, change charms, shop or talk to anyone.
 
 ## Built-in skins
 
@@ -93,6 +94,8 @@ Hold **G**, point at an emote and let go. Your knight acts it out.
 | **Shared or own enemies** | Beat bosses as a team, or let everyone do it themselves. |
 | **More boss health** | Every extra friend in the room gives bosses 50% or 100% more health. Off unless the host turns it on. |
 | **Shared items, Geo and Essence** | What one finds, everyone has. Or not. |
+| **Shared health** | Everyone has the same masks. A hit or a heal counts for all of you. Off unless the host turns it on. |
+| **Randomizer** | Mixes up 165 items in a new save of the host: abilities, spells, charms, keys, shops, grubs and more. |
 | **Co-op or PvP** | Turn on damage between players, with teams. |
 
 You also see your friends' health and their shades, and there is a chat (**T**).

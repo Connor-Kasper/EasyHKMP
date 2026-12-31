@@ -56,6 +56,21 @@ public class ServerSettings : IServerSettings, IEquatable<ServerSettings> {
     public bool ShowHealth { get; set; } = true;
 
     /// <summary>
+    /// Whether all players share one pool of masks.
+    /// </summary>
+    [SettingAlias("sharedhealth")]
+    [ModMenuSetting("Shared Health", "Everyone shares one pool of masks. When it runs out, everyone dies.")]
+    public bool IsHealthShared { get; set; }
+
+    /// <summary>
+    /// Whether the items that lie around are mixed up in worlds that are started from now on. A world keeps what it was
+    /// started with, see <see cref="Hkmp.Game.Randomizer.RandomizerData"/>.
+    /// </summary>
+    [SettingAlias("randomizer")]
+    [ModMenuSetting("Randomizer", "Mixes up abilities, spells, charms, shops and more. Only for new saves.")]
+    public bool IsRandomized { get; set; }
+
+    /// <summary>
     /// Whether players can show emotes.
     /// </summary>
     [SettingAlias("emotes")]

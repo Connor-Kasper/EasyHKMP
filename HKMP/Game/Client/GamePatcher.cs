@@ -67,6 +67,13 @@ internal class GamePatcher {
         if (mainGate) {
             SaveChanges.PatchMainGate(mainGate.LocateMyFSM(SaveChanges.MainGateFsm), () => _netClient.IsConnected);
         }
+
+        // The same for Cornifer
+        foreach (var fsm in UnityEngine.Object.FindObjectsOfType<PlayMakerFSM>()) {
+            if (fsm.FsmName == SaveChanges.CorniferFsm) {
+                SaveChanges.PatchCornifer(fsm, () => _netClient.IsConnected);
+            }
+        }
         
         IL.CameraLockArea.IsInApplicableGameState += CameraLockAreaOnIsInApplicableGameState;
 
@@ -459,6 +466,8 @@ internal class GamePatcher {
 
         if (self.FsmName == SaveChanges.MainGateFsm) {
             SaveChanges.PatchMainGate(self, () => _netClient.IsConnected);
+        } else if (self.FsmName == SaveChanges.CorniferFsm) {
+            SaveChanges.PatchCornifer(self, () => _netClient.IsConnected);
         }
     }
 

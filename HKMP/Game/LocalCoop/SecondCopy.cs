@@ -33,9 +33,10 @@ internal static class SecondCopy {
 
     /// <summary>
     /// How often the hidden copy calculates its game. It draws nothing, and more than the screen shows makes the way from the
-    /// controller to the picture shorter.
+    /// controller to the picture shorter. In split screen it draws each time.
     /// </summary>
     private const int FrameRate = 120;
+    private const int SplitFrameRate = 60;
 
     /// <summary>
     /// How long to keep the memory after giving some back, in seconds.
@@ -82,6 +83,16 @@ internal static class SecondCopy {
     public static ulong Token { get; private set; }
 
     /// <summary>
+    /// Whether player 2 has their own half of the screen, so that this copy has to draw its picture.
+    /// </summary>
+    public static bool IsSplit { get; private set; }
+
+    /// <summary>
+    /// How loud the sounds of this copy are. They are only played if player 2 is somewhere else than player 1, and the music never.
+    /// </summary>
+    public static float Volume { get; set; }
+
+    /// <summary>
     /// The key of player 2, with which the host stores their character.
     /// </summary>
     private static string _authKey;
@@ -99,9 +110,9 @@ internal static class SecondCopy {
     /// <summary>
     /// Get the variables for starting the hidden copy.
     /// </summary>
-    public static Dictionary<string, string> GetVariables(int linkPort, ulong token, int processId, string authKey, string skin, string company) {
+    public static Dictionary<string, string> GetVariables(int linkPort, ulong token, int processId, string authKey, string skin, bool isSplit, string company) {
         var variables = new Dictionary<string, string> {
-            [Variable] = string.Join(";", linkPort, token, processId, authKey, skin, company)
+            [Variable] = string.Join(";", linkPort, token, processId, authKey, skin, isSplit ? 1 : 0, company)
         };
 
         // Steam tells its games with these which one they are. Without them, and without the files of Steam in its folder, the
@@ -190,10 +201,10 @@ internal static class SecondCopy {
             return;
         }
 
-        var parts = value.Split([';'], 6);
-        if (Computer.Kind == CoopSystem.Unknown || !isInFolder || parts.Length != 6 ||
-            string.IsNullOrEmpty(parts[5]) || Application.companyName != parts[5] ||
-            !HasOwnSaveFolder(dataPath, parts[5]) ||
+        var parts = value.Split([';'], 7);
+        if (Computer.Kind == CoopSystem.Unknown || !isInFolder || parts.Length != 7 ||
+            string.IsNullOrEmpty(parts[6]) || Application.companyName != parts[6] ||
+            !HasOwnSaveFolder(dataPath, parts[6]) ||
             !int.TryParse(parts[0], out var linkPort) || !ulong.TryParse(parts[1], out var token) ||
             !int.TryParse(parts[2], out var processId)) {
             HiddenProcess.EndNow();
@@ -205,6 +216,7 @@ internal static class SecondCopy {
         Token = token;
         _authKey = parts[3];
         _skin = parts[4];
+        IsSplit = parts[5] == "1";
 
         // Windows ends us together with the other copy already. This is in case that does not work, and for Linux and Mac
         new Thread(() => HiddenProcess.EndWith(processId)) { IsBackground = true, Name = "HKMP other copy" }.Start();
@@ -327,16 +339,37 @@ internal static class SecondCopy {
     /// Keep the hidden copy silent, and calculate the game without waiting for a screen. The game sets these again at times.
     /// </summary>
     public static void KeepQuiet() {
-        if (AudioListener.volume != 0f) {
-            AudioListener.volume = 0f;
+        if (AudioListener.volume != Volume) {
+            AudioListener.volume = Volume;
+        }
+
+        if (Volume > 0f) {
+            MuteMusic();
         }
 
         if (QualitySettings.vSyncCount != 0) {
             QualitySettings.vSyncCount = 0;
         }
 
-        if (Application.targetFrameRate != FrameRate) {
-            Application.targetFrameRate = FrameRate;
+        var frameRate = IsSplit ? SplitFrameRate : FrameRate;
+        if (Application.targetFrameRate != frameRate) {
+            Application.targetFrameRate = frameRate;
+        }
+    }
+
+    private static void MuteMusic() {
+        var gm = global::GameManager.UnsafeInstance;
+        var audio = gm ? gm.AudioManager : null;
+        if (!audio) {
+            return;
+        }
+
+        foreach (var name in new[] { "musicSources", "atmosSources" }) {
+            foreach (var source in Modding.ReflectionHelper.GetField<AudioManager, AudioSource[]>(audio, name)) {
+                if (source && !source.mute) {
+                    source.mute = true;
+                }
+            }
         }
     }
 
@@ -346,7 +379,7 @@ internal static class SecondCopy {
     /// </summary>
     /// <param name="always">Whether to do it even if the last time was not long ago.</param>
     private static void GiveMemoryBack(bool always) {
-        if (Computer.Kind != CoopSystem.Windows || !always && Time.realtimeSinceStartup < _nextMemoryTime) {
+        if (Computer.Kind != CoopSystem.Windows || IsSplit && !always || !always && Time.realtimeSinceStartup < _nextMemoryTime) {
             return;
         }
 

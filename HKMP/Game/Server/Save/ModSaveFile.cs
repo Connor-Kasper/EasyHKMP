@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using Hkmp.Game.Client.Save;
+using Hkmp.Game.Randomizer;
 using Hkmp.Util;
 using Newtonsoft.Json;
 
@@ -38,6 +39,12 @@ internal class ModSaveFile {
     [JsonProperty("sharedItems")]
     public SharedItemLog SharedItems { get; set; } = new();
 
+    /// <summary>
+    /// Which item lies where, or null if the world is not randomized.
+    /// </summary>
+    [JsonProperty("randomizer", NullValueHandling = NullValueHandling.Ignore)]
+    public RandomizerData Randomizer { get; set; }
+
     public ModSaveFile() {
         PlayerSaveData = new Dictionary<string, SaveData>();
     }
@@ -57,6 +64,7 @@ internal class ModSaveFile {
         serverSaveData.PlayerLocations = new ConcurrentDictionary<string, PlayerLocation>(PlayerLocations);
         serverSaveData.GeoShares = GetServerGeoShares();
         serverSaveData.SharedItems = SharedItems?.GetCopy() ?? new SharedItemLog();
+        serverSaveData.Randomizer = Randomizer is { IsValid: true } ? Randomizer : null;
 
         return serverSaveData;
     }
@@ -80,6 +88,7 @@ internal class ModSaveFile {
         modSaveFile.PlayerLocations = serverSaveData.PlayerLocations.ToDictionary(pair => pair.Key, pair => pair.Value);
         modSaveFile.SetGeoShares(serverSaveData);
         modSaveFile.SharedItems = serverSaveData.SharedItems.GetCopy();
+        modSaveFile.Randomizer = serverSaveData.Randomizer;
 
         return modSaveFile;
     }

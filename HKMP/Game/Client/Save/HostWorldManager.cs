@@ -2,6 +2,7 @@
 using System;
 using System.Collections;
 using System.Linq;
+using Hkmp.Game.LocalCoop;
 using Hkmp.Game.Server.Save;
 using Hkmp.Util;
 using Modding;
@@ -40,6 +41,16 @@ internal class HostWorldManager {
     private static readonly string[] BenchOnlyScenes = [
         "Dream_", "GG_", "White_Palace", "Room_Colosseum", "Grimm_Nightmare", "Cinematic_", "Cutscene_"
     ];
+
+    /// <summary>
+    /// Where a Godseeker file starts after its intro.
+    /// </summary>
+    private static readonly PlayerLocation GodseekerStart = new() { Scene = "GG_Atrium", X = 14.64f, Y = 35.41f };
+
+    /// <summary>
+    /// The scene with the intro of a Godseeker file.
+    /// </summary>
+    private const string GodseekerIntroScene = "GG_Entrance_Cutscene";
 
     /// <summary>
     /// Whether the loaded game is the world of a host that we joined. Stays true after disconnecting until we are back in
@@ -89,12 +100,18 @@ internal class HostWorldManager {
         location = FixedLocation ?? location;
         FixedLocation = null;
 
+        // Until its first bench, a Godseeker file continues with its intro. That waits for a button, but nobody sees the picture
+        // of player 2 in local co-op, so they would never get out of it
+        var fallback = SecondCopy.IsOn && PlayerData.instance.respawnScene == GodseekerIntroScene ? GodseekerStart : null;
+
         if (location == null || string.IsNullOrEmpty(location.Scene)) {
+            _spawnLocation = fallback;
             return;
         }
 
         if (SceneUtil.IsNonGameplayScene(location.Scene) || BenchOnlyScenes.Any(location.Scene.StartsWith)) {
             Logger.Info($"Last location was in {location.Scene}, continuing from the last bench instead");
+            _spawnLocation = fallback;
             return;
         }
 

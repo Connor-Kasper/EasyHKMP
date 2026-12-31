@@ -35,6 +35,11 @@ internal static class Computer {
     private const long NeededMemory = 1400;
 
     /// <summary>
+    /// The same for split screen, where the hidden copy needs all pictures of the game as well.
+    /// </summary>
+    private const long NeededSplitMemory = 2200;
+
+    /// <summary>
     /// The space that has to be free on the drives of the game and of the settings, in MB. The folder of the hidden copy itself
     /// needs a lot less.
     /// </summary>
@@ -93,16 +98,20 @@ internal static class Computer {
     /// <summary>
     /// Get why there is not enough room, or null if there is.
     /// </summary>
+    /// <param name="isSplit">Whether each player gets their own half of the screen.</param>
     /// <param name="folders">The folders that will be written to.</param>
-    public static string GetProblem(params string[] folders) {
+    public static string GetProblem(bool isSplit, params string[] folders) {
         var kind = Kind;
+        var neededMemory = isSplit ? NeededSplitMemory : NeededMemory;
 
         var freeMemory = GetFreeMemoryMb(kind);
         if (freeMemory != null) {
             Logger.Info($"Free memory: {freeMemory.Value} MB");
-            if (freeMemory.Value < NeededMemory) {
-                return $"Not enough free memory for a second player ({freeMemory.Value / 1024f:F1} of {NeededMemory / 1024f:F1} GB).\n" +
-                       "Close other programs, like your browser, and try again.";
+            if (freeMemory.Value < neededMemory) {
+                return $"Not enough free memory for a second player ({freeMemory.Value / 1024f:F1} of {neededMemory / 1024f:F1} GB).\n" +
+                       (isSplit && freeMemory.Value >= NeededMemory
+                           ? "Choose the shared screen, or close other programs, like your browser."
+                           : "Close other programs, like your browser, and try again.");
             }
         }
 

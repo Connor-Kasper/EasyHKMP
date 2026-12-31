@@ -46,11 +46,17 @@ internal class RoomManager {
     private readonly OrdealSync _ordealSync;
     private readonly TrialSync _trialSync;
     private readonly TramRide _tramRide = new();
+    private readonly ShamanGate _shamanGate = new();
 
     /// <summary>
     /// Handles the rule Shared Geo.
     /// </summary>
     public GeoSync GeoSync { get; }
+
+    /// <summary>
+    /// Handles the mode Shared Health.
+    /// </summary>
+    public HealthSync HealthSync { get; }
 
     /// <summary>
     /// Shares the items that players find, if that is on.
@@ -88,6 +94,7 @@ internal class RoomManager {
         _movementEffects = new MovementEffects(Send, getPlayerObject);
         _scuttlerSync = new ScuttlerSync(Send, _roomObjects);
         GeoSync = new GeoSync(Send, getPlayersInRoom);
+        HealthSync = new HealthSync(Send);
         ItemSync = new ItemSync(Send, saveManager.SendPlayerData, saveManager.SendTaken, saveManager.SetTaken);
         _shadeSync = new ShadeSync(Send, getPlayerObject, getPlayersInRoom, getName, addLabel);
         _helperHits = new HelperHits(Send, entityManager, getPlayerObject);
@@ -112,6 +119,8 @@ internal class RoomManager {
 
         GeoSync.LocalId = localId;
         GeoSync.RegisterHooks();
+        HealthSync.LocalId = localId;
+        HealthSync.RegisterHooks();
         ItemSync.RegisterHooks();
 
         _shadeSync.LocalId = localId;
@@ -119,6 +128,7 @@ internal class RoomManager {
 
         // The host can already be in a room
         _tramRide.OnEnterRoom(UnitySceneManager.GetActiveScene().name);
+        _shamanGate.OnEnterRoom(UnitySceneManager.GetActiveScene().name);
         for (var i = 0; i < UnitySceneManager.sceneCount; i++) {
             _roomObjects.FindObjects(UnitySceneManager.GetSceneAt(i));
         }
@@ -143,7 +153,9 @@ internal class RoomManager {
         _ordealSync.Clear();
         _trialSync.Clear();
         _tramRide.Clear();
+        _shamanGate.Clear();
         GeoSync.DeregisterHooks();
+        HealthSync.DeregisterHooks();
         ItemSync.DeregisterHooks();
     }
 
@@ -156,7 +168,9 @@ internal class RoomManager {
         _ordealSync.Clear();
         _trialSync.Clear();
         _tramRide.OnEnterRoom(newScene.name);
+        _shamanGate.OnEnterRoom(newScene.name);
         GeoSync.OnLeaveRoom();
+        HealthSync.OnLeaveRoom();
         _roomObjects.ForgetOtherRooms(newScene);
         _roomObjects.FindObjects(newScene);
     }
@@ -178,7 +192,9 @@ internal class RoomManager {
         _ordealSync.Update();
         _trialSync.Update();
         _tramRide.Update();
+        _shamanGate.Update();
         GeoSync.Update();
+        HealthSync.Update();
     }
 
     /// <summary>
@@ -231,7 +247,7 @@ internal class RoomManager {
     /// </summary>
     public void OnRoomEvent(RoomEvent roomEvent) {
         // While one of the players changes rooms, events of the previous room can still arrive
-        if (!roomEvent.IsForEveryone && !roomEvent.IsGeo && !roomEvent.IsItem && !roomEvent.IsFromServer &&
+        if (!roomEvent.IsForEveryone && !roomEvent.IsGeo && !roomEvent.IsItem && !roomEvent.IsHealth && !roomEvent.IsFromServer &&
             roomEvent.Type is not (RoomEventType.Unlock or RoomEventType.OrdealKills or RoomEventType.TrialWon) &&
             !_getPlayerObject.Invoke(roomEvent.PlayerId)) {
             return;
@@ -309,6 +325,9 @@ internal class RoomManager {
                     break;
                 case RoomEventType.RulePermission:
                     RulePermissionEvent?.Invoke(roomEvent.Key == 1);
+                    break;
+                case RoomEventType.HealthState:
+                    HealthSync.ApplyState(roomEvent);
                     break;
             }
         } catch (Exception e) {

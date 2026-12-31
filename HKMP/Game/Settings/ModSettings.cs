@@ -22,6 +22,11 @@ internal class ModSettings {
     public string PlayerTwoKey { get; set; }
 
     /// <summary>
+    /// Whether each player in local co-op has their own half of the screen, instead of both being in one picture.
+    /// </summary>
+    public bool SplitScreen { get; set; }
+
+    /// <summary>
     /// The keybinds for HKMP.
     /// </summary>
     [JsonConverter(typeof(PlayerActionSetConverter))]

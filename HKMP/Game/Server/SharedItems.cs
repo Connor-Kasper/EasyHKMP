@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Hkmp.Game.Client.Save;
+using Hkmp.Game.Randomizer;
 using Hkmp.Game.Server.Save;
 using Hkmp.Logging;
 using Hkmp.Networking.Packet.Data;
@@ -154,8 +155,8 @@ internal class SharedItems {
             return _isEssenceOn;
         }
 
-        if (GetObjectCounter(index) is { } counter) {
-            return IsKindOn(counter);
+        if ((GetPlacedItem(index) ?? GetObjectCounter(index)) is { } name) {
+            return IsKindOn(name);
         }
 
         return _entries.TryGetValue(GetObjectSource(index), out var entry)
@@ -249,10 +250,20 @@ internal class SharedItems {
         props.SyncType == SaveDataMapping.SyncType.Player;
 
     /// <summary>
-    /// Get what an object with an item holds if that is known from the object itself: a mask shard or a vessel fragment.
+    /// Get the item that the randomizer put in an object, or null if it holds what it always does.
     /// </summary>
-    private static string GetObjectCounter(ushort index) =>
+    private string GetPlacedItem(ushort index) =>
+        _getSaveData.Invoke().Randomizer is { } randomizer &&
+        Mapping.PersistentBoolIndices.TryGetValue(index, out var item) &&
+        randomizer.TryGet(item.Id, item.SceneName, out var name) ? name : null;
+
+    /// <summary>
+    /// Get what an object with an item holds if that is something counted that is known from the object itself, a mask shard
+    /// or a vessel fragment, or from the randomizer.
+    /// </summary>
+    private string GetObjectCounter(ushort index) =>
         !IsItemObject(index) || !Mapping.PersistentBoolIndices.TryGetValue(index, out var item) ? null :
+        GetPlacedItem(index) is { } placed ? SharedItemTable.Counters.Contains(placed) ? placed : null :
         item.Id.StartsWith("Heart Piece") ? SharedItemTable.HeartPieces :
         item.Id.StartsWith("Vessel Fragment") ? SharedItemTable.VesselFragments : null;
 
@@ -638,9 +649,12 @@ internal class SharedItems {
         }
 
         if (!Mapping.PersistentBoolIndices.TryGetValue(index, out var item) ||
-            !SharedItemTable.CanHold(item.Id, counter, amount) ||
+            !(GetPlacedItem(index) is { } placed
+                ? placed == counter && amount == 1
+                : SharedItemTable.CanHold(item.Id, counter, amount)) ||
             !Mapping.PersistentBoolVarProperties.TryGetValue(item, out var props) || props.Enemy || props.Reset ||
-            !IsIn(player, item.SceneName) || _takenBefore.Contains(index)) {
+            !IsIn(player, item.SceneName) && !item.Id.StartsWith(RandomizerLogic.MadeUpPrefix) ||
+            _takenBefore.Contains(index)) {
             Refuse();
             return;
         }

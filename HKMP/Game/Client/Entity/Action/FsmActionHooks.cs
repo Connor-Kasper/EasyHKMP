@@ -23,6 +23,11 @@ internal static class FsmActionHooks {
     // ReSharper disable once CollectionNeverQueried.Local
     private static readonly List<Hook> Hooks;
 
+    /// <summary>
+    /// The FSMs that we took over from another player in this scene, see <see cref="AddTakenOver"/>.
+    /// </summary>
+    private static readonly HashSet<HutongGames.PlayMaker.Fsm> TakenOver = [];
+
     static FsmActionHooks() {
         TypeEvents = new Dictionary<Type, FsmActionHook>();
         Hooks = new List<Hook>();
@@ -68,12 +73,26 @@ internal static class FsmActionHooks {
     }
 
     /// <summary>
+    /// Register an FSM that we took over from another player. Objects that it made for the previous player, like the smoke
+    /// out of the body of a boss, don't exist for it here. An action that needs one of them fails, and in the game that stops
+    /// the FSM for good: the body never ended the boss fight. Such an action is skipped instead.
+    /// </summary>
+    /// <param name="fsm">The FSM that was taken over.</param>
+    public static void AddTakenOver(HutongGames.PlayMaker.Fsm fsm) => TakenOver.Add(fsm);
+
+    /// <summary>
     /// Callback method on the "OnEnter" method for a specific <see cref="FsmStateAction"/> class.
     /// </summary>
     /// <param name="orig">The original method.</param>
     /// <param name="self">The instance on which it was called.</param>
     private static void OnActionEntered(Action<FsmStateAction> orig, FsmStateAction self) {
-        orig(self);
+        try {
+            orig(self);
+        } catch (Exception e) when (self.Fsm != null && TakenOver.Contains(self.Fsm)) {
+            Logger.Warn($"Skipping {self.GetType().Name} of FSM '{self.Fsm.Name}' on '{self.Fsm.GameObject?.name}', which was taken over: {e.Message}");
+            self.Finish();
+            return;
+        }
 
         if (!TypeEvents.TryGetValue(self.GetType(), out var fsmActionHook)) {
             Logger.Warn("Hook was fired but no associated hook class was found");
@@ -102,6 +121,7 @@ internal static class FsmActionHooks {
     /// Callback method for when the scene changes, used to reset all hooks.
     /// </summary>
     private static void OnSceneChanged(Scene oldScene, Scene newScene) {
+        TakenOver.Clear();
         ResetHooks();
     }
 

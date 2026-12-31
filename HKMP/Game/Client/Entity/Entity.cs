@@ -1890,7 +1890,8 @@ internal class Entity {
     /// <summary>
     /// Take the host object out of an object that let go of it for the previous player and is turned off since. The Mantis
     /// Petras in the arenas are summoned like that: in our game they would stay turned off together with what summoned them,
-    /// so nobody could beat the wave.
+    /// so nobody could beat the wave. The body of a boss is in the boss until it dies: the bodies of Dung Defender and Broken
+    /// Vessel end their room in Godhome, so if the player who simulated them left in that moment, it never ended.
     /// This has to be called when all entities are host entities, because until then their objects are turned off anyway.
     /// </summary>
     public void LeaveParent() {
@@ -1907,7 +1908,11 @@ internal class Entity {
                 state.Actions.OfType<HutongGames.PlayMaker.Actions.SetParent>().Any(action => action.Enabled && action.parent?.Value == null &&
                     state.Actions.OfType<HutongGames.PlayMaker.Actions.ActivateGameObject>().Any(activate => !activate.activate.Value))
             ));
-            if (letsGo) {
+            var deathEffects = parent.GetComponent<EnemyDeathEffects>();
+            var isBody = deathEffects &&
+                         ReflectionHelper.GetField<EnemyDeathEffects, GameObject>(deathEffects, "corpse") == Object.Host;
+
+            if (letsGo || isBody) {
                 Logger.Info($"Entity ({Id}, {Type}) leaves '{parent.name}', which let go of it");
                 Object.Host.transform.SetParent(null, true);
             }
@@ -1971,8 +1976,12 @@ internal class Entity {
             state.Actions = newActions;
             _restoringState = state;
             _restoringActions = oldActions;
+            FsmActionHooks.AddTakenOver(fsm.Fsm);
             try {
                 fsm.SetState(state.Name);
+            } catch (Exception e) {
+                // The other FSMs of the entity still have to go on
+                Logger.Error($"Could not continue FSM '{fsm.Fsm.Name}' of entity ({Id}, {Type}) in state '{state.Name}':\n{e}");
             } finally {
                 _restoringState = null;
                 state.Actions = oldActions;
@@ -1991,6 +2000,98 @@ internal class Entity {
 
         if (Type == EntityType.HollowKnight && !_isEnteringDream) {
             MonoBehaviourUtil.Instance.StartCoroutine(ContinueAfterDreamEntry());
+        }
+
+        if (Type == EntityType.Sly) {
+            RestoreNail();
+        }
+    }
+
+    /// <summary>
+    /// The states of Sly from when he loses his nail in a stun until he goes to get it.
+    /// </summary>
+    private static readonly string[] StunNailStates = ["Launch Nail", "Stun Air", "Stun Wait", "Stun", "Stun Leave"];
+
+    /// <summary>
+    /// The states of Sly from when he loses his nail at the end of his first phase until it falls down again.
+    /// </summary>
+    private static readonly string[] DeathNailStates =
+        ["Launch Nail 3", "Death Launch 2", "Death Air 2", "Death Land 2", "Death Away", "Catch Pause", "Nail Fall"];
+
+    /// <summary>
+    /// When we take over Sly while he is without his nail, throws it for him. It is an object of the room that only the
+    /// previous player had. He waits for it, invisible and out of the room, so he never came back and the fight never ended.
+    /// </summary>
+    private void RestoreNail() {
+        foreach (var fsm in _fsms.Host) {
+            if (!fsm || fsm.FsmName != "Control") {
+                continue;
+            }
+
+            var state = fsm.ActiveStateName;
+            if (state == "Grabbing" || StunNailStates.Contains(state)) {
+                MonoBehaviourUtil.Instance.StartCoroutine(Grab(fsm));
+            }
+
+            if (state is "Air Catch" or "Air Roar") {
+                MonoBehaviourUtil.Instance.StartCoroutine(StayInAir(fsm));
+                continue;
+            }
+
+            var isStunned = StunNailStates.Contains(state);
+            if (!isStunned && !DeathNailStates.Contains(state)) {
+                continue;
+            }
+
+            var nail = fsm.FsmVariables.FindFsmGameObject(isStunned ? "Stun Nail" : "Death Nail")?.Value;
+            if (!nail) {
+                Logger.Warn($"Could not find the nail of Sly in state '{state}'");
+                continue;
+            }
+
+            Logger.Info($"Sly is without his nail in state '{state}', throwing '{nail.name}'");
+            nail.SetActive(true);
+
+            // The start of this state lets it fall
+            var body = nail.GetComponent<Rigidbody2D>();
+            if (state == "Nail Fall" && body) {
+                nail.transform.position = new Vector3(46.95f, 55.8f, nail.transform.position.z);
+                body.velocity = new Vector3(0f, -40f);
+            }
+        }
+
+        return;
+
+        // When he takes his nail, it tells him that he has it. It doesn't if it was not on the ground yet when he took it
+        IEnumerator Grab(PlayMakerFSM fsm) {
+            var grabbing = 0f;
+            while (fsm && !_isControlled && (fsm.ActiveStateName == "Grabbing" || StunNailStates.Contains(fsm.ActiveStateName))) {
+                grabbing = fsm.ActiveStateName == "Grabbing" ? grabbing + Time.deltaTime : 0f;
+                if (grabbing > 1f) {
+                    Logger.Info("Sly has his nail again");
+                    var nail = fsm.FsmVariables.FindFsmGameObject("Stun Nail")?.Value;
+                    if (nail) {
+                        nail.SetActive(false);
+                    }
+
+                    fsm.SendEvent("GRABBED");
+                    yield break;
+                }
+
+                yield return null;
+            }
+        }
+
+        // He fell out of the room without his nail, and catches it in the air. Only the start of that stops him there
+        IEnumerator StayInAir(PlayMakerFSM fsm) {
+            var body = Object.Host.GetComponent<Rigidbody2D>();
+            while (fsm && body && !_isControlled && fsm.ActiveStateName is "Air Catch" or "Air Roar") {
+                body.gravityScale = 0f;
+                body.velocity = Vector3.zero;
+                body.transform.position = new Vector3(46.95f, 11.32f, body.transform.position.z);
+
+                yield return null;
+            }
         }
     }
 

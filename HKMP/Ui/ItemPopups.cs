@@ -1,6 +1,7 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
 using System.Collections.Generic;
 using System.Linq;
+using Hkmp.Game.LocalCoop;
 using Hkmp.Ui.Component;
 using Hkmp.Ui.Resources;
 using Hkmp.Util;
@@ -10,7 +11,8 @@ using UnityEngine.UI;
 namespace Hkmp.Ui;
 
 /// <summary>
-/// Shows what the local player got from other players, with a picture, at the right side of the screen.
+/// Shows what the local player got from other players, with a picture, at the right side of the screen. In split screen, both
+/// players get the same items, so each popup is only in the half of the one who found it.
 /// </summary>
 internal class ItemPopups {
     /// <summary>
@@ -45,7 +47,7 @@ internal class ItemPopups {
     /// The popups on the screen, the newest first.
     /// </summary>
     private readonly List<Row> _rows = [];
-    private readonly Queue<(Sprite Icon, string Title, string Text)> _waiting = new();
+    private readonly Queue<(Sprite Icon, string Title, string Text, bool IsLeft)> _waiting = new();
     private float _sinceLast;
 
     public ItemPopups(ComponentGroup group) {
@@ -64,7 +66,11 @@ internal class ItemPopups {
     /// <param name="icon">The picture, or null to show none.</param>
     /// <param name="title">The name of the item.</param>
     /// <param name="text">The smaller text below it.</param>
-    public void Add(Sprite icon, string title, string text) => _waiting.Enqueue((icon, title, text));
+    /// <param name="finder">The name of the player who found it, or null if that is the local player.</param>
+    public void Add(Sprite icon, string title, string text, string finder = null) {
+        var isLeft = CoopHost.Current is { IsSplit: true } && finder != SecondCopy.Username;
+        _waiting.Enqueue((icon, title, text, isLeft));
+    }
 
     /// <summary>
     /// Remove all popups.
@@ -91,16 +97,17 @@ internal class ItemPopups {
         if (_waiting.Count > 0 && _freeRows.Count > 0 && _sinceLast >= Interval) {
             _sinceLast = 0f;
 
-            var (icon, title, text) = _waiting.Dequeue();
+            var (icon, title, text, isLeft) = _waiting.Dequeue();
             var row = _freeRows[0];
             _freeRows.RemoveAt(0);
             _rows.Insert(0, row);
-            row.Show(icon, title, text);
+            row.Show(icon, title, text, isLeft);
         }
 
         for (var i = _rows.Count - 1; i >= 0; i--) {
-            if (!_rows[i].Update(i, deltaTime)) {
-                _freeRows.Add(_rows[i]);
+            var row = _rows[i];
+            if (!row.Update(_rows.Take(i).Count(other => other.IsLeft == row.IsLeft), deltaTime)) {
+                _freeRows.Add(row);
                 _rows.RemoveAt(i);
             }
         }
@@ -125,7 +132,12 @@ internal class ItemPopups {
         private float _time;
         private float _place;
 
-        public Row(ComponentGroup group) : base(group, GetPosition(0f, 0f), new Vector2(Width, Height)) {
+        /// <summary>
+        /// Whether it is in the left half of a split screen.
+        /// </summary>
+        public bool IsLeft { get; private set; }
+
+        public Row(ComponentGroup group) : base(group, GetPosition(0f, 0f, false), new Vector2(Width, Height)) {
             _canvasGroup = GameObject.AddComponent<CanvasGroup>();
             _canvasGroup.blocksRaycasts = false;
             _canvasGroup.interactable = false;
@@ -153,8 +165,8 @@ internal class ItemPopups {
             SetActive(false);
         }
 
-        private static Vector2 GetPosition(float place, float offset) => new(
-            1920f - MarginRight - Width / 2f + offset,
+        private static Vector2 GetPosition(float place, float offset, bool isLeft) => new(
+            (isLeft ? 960f : 1920f) - MarginRight - Width / 2f + offset,
             MarginBottom + Height / 2f + place * (Height + Spacing)
         );
 
@@ -185,7 +197,8 @@ internal class ItemPopups {
             return text;
         }
 
-        public void Show(Sprite icon, string title, string text) {
+        public void Show(Sprite icon, string title, string text, bool isLeft) {
+            IsLeft = isLeft;
             _time = 0f;
             _place = 0f;
 
@@ -239,7 +252,7 @@ internal class ItemPopups {
 
             var shown = Mathf.SmoothStep(0f, 1f, _time / FadeInTime);
             _canvasGroup.alpha = Mathf.Min(shown, (FadeInTime + StayTime + FadeOutTime - _time) / FadeOutTime);
-            SetPosition(GetPosition(_place, (1f - shown) * 40f));
+            SetPosition(GetPosition(_place, (1f - shown) * 40f, IsLeft));
 
             return true;
         }
