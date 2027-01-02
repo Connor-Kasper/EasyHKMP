@@ -1,6 +1,7 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
 using System.Collections.Generic;
 using System.Linq;
+using Hkmp.Game.Client.Skin;
 using Hkmp.Game.Client.Skin.Design;
 using UnityEngine;
 using Logger = Hkmp.Logging.Logger;
@@ -65,8 +66,8 @@ internal static class OwnMasks {
     /// Get where a picture of the game is normally.
     /// </summary>
     public static (Vector2[] Uvs, Texture Sheet) GetOriginal(tk2dSpriteDefinition sprite) => Changed.TryGetValue(sprite, out var original)
-        ? (original.Uvs, original.Material.mainTexture)
-        : (sprite.uvs, sprite.material.mainTexture);
+        ? (original.Uvs, HudSkin.GetOriginal(original.Material.mainTexture))
+        : (sprite.uvs, HudSkin.GetOriginal(sprite.material.mainTexture));
 
     private static tk2dSpriteDefinition GetDefinition(tk2dSprite sprite) {
         var definitions = sprite.Collection.inst.spriteDefinitions;

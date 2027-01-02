@@ -1,5 +1,6 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
 using System;
+using System.Collections.Generic;
 using GlobalEnums;
 using Hkmp.Game.Client;
 using Hkmp.Networking.Client;
@@ -7,6 +8,7 @@ using Hkmp.Ui;
 using Hkmp.Util;
 using InControl;
 using Modding;
+using Newtonsoft.Json;
 using UnityEngine;
 using Logger = Hkmp.Logging.Logger;
 
@@ -21,6 +23,17 @@ internal class CoopGuest {
     /// Whether player 2 has copied player 1's base masks, vessels and nail upgrades after joining.
     /// </summary>
     public static bool HasTakenStrength { get; private set; }
+
+    /// <summary>
+    /// How long after that the things that were found before player 2 joined can still come, in seconds.
+    /// </summary>
+    private const float CatchUpTime = 5f;
+
+    /// <summary>
+    /// How strong player 1 was when player 2 joined, by the names in PlayerData, and when that was.
+    /// </summary>
+    private static readonly Dictionary<string, int> TakenStrength = new();
+    private static float _strengthTime;
 
     /// <summary>
     /// The entrance that stands for a position instead of a door.
@@ -91,6 +104,17 @@ internal class CoopGuest {
     private readonly SplitView _view;
 
     private HostMessage _host = new();
+
+    /// <summary>
+    /// What the buttons do, in the form in which the game saves it, or nothing if player 2 never changed that.
+    /// </summary>
+    private string _buttons = "";
+
+    /// <summary>
+    /// The last skin that the copy that is shown asked for, or null.
+    /// </summary>
+    private string _skin;
+
     private float _lastMessageTime;
     private int _numJoins;
     private float _nextJoinTime;
@@ -147,6 +171,7 @@ internal class CoopGuest {
 
     public void Initialize() {
         HasTakenStrength = false;
+        TakenStrength.Clear();
         MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
 
         // Only the controller that player 1's copy passes on counts here
@@ -154,6 +179,16 @@ internal class CoopGuest {
             if (device == _pad) {
                 orig(device);
             }
+        };
+
+        // This copy has no settings of its own for the controller
+        On.GameSettings.LoadGamepadSettings += (orig, self, type) => {
+            if (_buttons == "") {
+                return orig(self, type);
+            }
+
+            self.controllerMapping = JsonConvert.DeserializeObject<ControllerMapping>(_buttons);
+            return true;
         };
 
         On.GameManager.BeginSceneTransition += OnBeginSceneTransition;
@@ -210,6 +245,8 @@ internal class CoopGuest {
                 _pad.Release();
             }
 
+            UpdateButtons();
+            UpdateSkin();
             UpdateStage();
             if (_message.Stage == GuestStage.Playing) {
                 UpdatePause();
@@ -246,6 +283,36 @@ internal class CoopGuest {
         }
 
         InputManager.AttachDevice(_pad);
+    }
+
+    /// <summary>
+    /// Let the buttons do what player 2 chose in the menu of the copy that is shown.
+    /// </summary>
+    private void UpdateButtons() {
+        var input = InputHandler.Instance;
+        if (_host.Buttons == _buttons || !input || !_pad.IsAttached || input.gamepadState == GamepadState.DETACHED) {
+            return;
+        }
+
+        _buttons = _host.Buttons;
+        Logger.Info($"Buttons of player 2: {(_buttons == "" ? "normal" : _buttons)}");
+        input.SetActiveGamepadType(_pad);
+    }
+
+    /// <summary>
+    /// Wear the skin that was chosen for player 2 in the copy that is shown.
+    /// </summary>
+    private void UpdateSkin() {
+        if (_message.Stage != GuestStage.Playing || _host.Skin == _skin) {
+            return;
+        }
+
+        _skin = _host.Skin;
+        if (!_clientManager.ChooseSkin(_skin)) {
+            // The folder of this copy is made when local co-op starts
+            Logger.Info($"Player 2 does not have the skin '{_skin}'");
+            _message.Error = $"'{_skin}' is new. {SecondCopy.Username} can wear it after you start local co-op again.";
+        }
     }
 
     private void UpdateStage() {
@@ -294,6 +361,7 @@ internal class CoopGuest {
         for (var i = 0; i < _host.Strength.Length; i++) {
             // Not with its methods, or it would count as something that player 2 found
             ReflectionHelper.SetField(data, HostMessage.StrengthNames[i], (int) _host.Strength[i]);
+            TakenStrength[HostMessage.StrengthNames[i]] = _host.Strength[i];
         }
 
         data.maxHealth = data.maxHealthBase;
@@ -302,6 +370,44 @@ internal class CoopGuest {
         hero.CharmUpdate();
         hero.MaxHealth();
         HasTakenStrength = true;
+        _strengthTime = Time.time;
+
+        // The display only shows other masks and vessels when it is told
+        PlayMakerFSM.BroadcastEvent("MAX HP UP");
+        PlayMakerFSM.BroadcastEvent("NEW SOUL ORB");
+    }
+
+    /// <summary>
+    /// Whether player 2 already has something that is counted, because it was found before they joined and they have been as
+    /// strong as player 1 since then. Getting it again would give them more masks and vessels than there are.
+    /// </summary>
+    /// <param name="name">The name in PlayerData of what is counted.</param>
+    /// <param name="amount">How many they would get.</param>
+    /// <param name="time">When they were told that they get it.</param>
+    public static bool IsInStrength(string name, int amount, float time) {
+        if (!SecondCopy.IsOn || Array.IndexOf(HostMessage.StrengthNames, name) < 0) {
+            return false;
+        }
+
+        // What comes before they are as strong as player 1 is part of that
+        if (!HasTakenStrength) {
+            return true;
+        }
+
+        if (time > _strengthTime + CatchUpTime) {
+            return false;
+        }
+
+        var data = PlayerData.instance;
+        return name switch {
+            nameof(PlayerData.heartPieces) =>
+                data.maxHealthBase * 4 + data.heartPieces + amount >
+                TakenStrength[nameof(PlayerData.maxHealthBase)] * 4 + TakenStrength[name],
+            nameof(PlayerData.vesselFragments) =>
+                data.MPReserveMax / 33 * 3 + data.vesselFragments + amount >
+                TakenStrength[nameof(PlayerData.MPReserveMax)] / 33 * 3 + TakenStrength[name],
+            _ => data.GetIntInternal(name) + amount > TakenStrength[name]
+        };
     }
 
     private void UpdatePause() {

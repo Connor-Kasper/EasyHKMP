@@ -1,6 +1,7 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
 using System.Collections.Generic;
 using System.Linq;
+using Hkmp.Game.Randomizer;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
 using Logger = Hkmp.Logging.Logger;
@@ -28,6 +29,21 @@ internal class BattleGates {
     private const string FloorCloseEvent = "PHASE 2";
 
     /// <summary>
+    /// The gate between the entrance and the arena of a trial in the Colosseum, which closes when a player is in the arena. The
+    /// arena is always to the right of it.
+    /// </summary>
+    private const string TrialGateFsmName = "Rise";
+    private const string TrialCloseEvent = "GATE CLOSE";
+
+    /// <summary>
+    /// The left wall of the arena of a trial, which appears next to the gate when the trial starts and moves in and out during
+    /// it. The player who comes in has to get past it too.
+    /// </summary>
+    private const string TrialWallName = "Colosseum Wall L";
+    private const string TrialWallFsmName = "Control";
+    private const string TrialWallPart = "Wall";
+
+    /// <summary>
     /// The Mantis Lords have no gates, but a cage that comes down over the whole arena, with a wall on each side and a roof.
     /// </summary>
     private const string CageFsmName = "Cage Control";
@@ -42,6 +58,22 @@ internal class BattleGates {
     /// The variable of gates that are closed from the start and only open when something else is done.
     /// </summary>
     private const string StartClosedVariable = "Start Closed";
+
+    /// <summary>
+    /// The room of Hornet in Greenpath, and the object that opens the gate there again after she is defeated. It only does that
+    /// for a player who found the Mothwing Cloak there, so anyone who has it from somewhere else, or finds another item there in
+    /// a randomized world, could not leave.
+    /// </summary>
+    private const string HornetRoom = "Fungus1_04";
+    private const string HornetGateOpener = "Dream Scene Activate";
+    private const string HornetGateOpenerFsm = "Control";
+    private const string HornetGateOpenerOffState = "Inert";
+    private const string OpenEvent = "BG OPEN";
+
+    /// <summary>
+    /// The states of a gate that is closed.
+    /// </summary>
+    private static readonly HashSet<string> ClosedStates = ["Close 2", "Quick Close", "Double Close"];
 
     /// <summary>
     /// How visible a gate is for a player that can walk through it.
@@ -105,6 +137,7 @@ internal class BattleGates {
     private const float SearchTime = 15f;
 
     private float _nextSearch;
+    private float _nextHornetCheck;
     private float _searchEnd;
 
     /// <summary>
@@ -150,6 +183,11 @@ internal class BattleGates {
         // Before the player has control, the objects of the new room are not all there yet
         if (!hero || gameManager.IsInSceneTransition || gameManager.gameState != GlobalEnums.GameState.PLAYING) {
             return;
+        }
+
+        if (Time.time >= _nextHornetCheck) {
+            _nextHornetCheck = Time.time + SearchInterval;
+            OpenHornetGates(gameManager);
         }
 
         // During a shadow dash, the body of the player is switched off and has no position
@@ -203,6 +241,31 @@ internal class BattleGates {
                 var size = heroCollider.bounds.extents + gate.Collider.bounds.extents;
                 SetPassable(gate, heroCollider, distance <= Mathf.Abs(Vector2.Dot(size, gate.Inside)));
             }
+        }
+    }
+
+    /// <summary>
+    /// Open the gates after the fight with Hornet in Greenpath if nothing else does that.
+    /// </summary>
+    private static void OpenHornetGates(global::GameManager gameManager) {
+        if (gameManager.sceneName != HornetRoom || !PlayerData.instance.GetBoolInternal("hornet1Defeated")) {
+            return;
+        }
+
+        var fsms = Object.FindObjectsOfType<PlayMakerFSM>();
+        var closed = fsms.Where(fsm => fsm.FsmName == GateFsmName && ClosedStates.Contains(fsm.ActiveStateName)).ToList();
+        if (closed.Count == 0) {
+            return;
+        }
+
+        var opener = fsms.FirstOrDefault(fsm => fsm.name == HornetGateOpener && fsm.FsmName == HornetGateOpenerFsm);
+        if (RandomPickups.Data == null && opener && opener.ActiveStateName != HornetGateOpenerOffState) {
+            return;
+        }
+
+        Logger.Info("Hornet is defeated, opening the gates");
+        foreach (var fsm in closed) {
+            fsm.SendEvent(OpenEvent);
         }
     }
 
@@ -268,7 +331,29 @@ internal class BattleGates {
             Logger.Info($"Found floor gate '{fsm.name}' at {(Vector2) fsm.transform.position}");
         }
 
-        gateFsms.RemoveAll(IsFloorGate);
+        foreach (var fsm in gateFsms.Where(IsTrialGate)) {
+            var collider = fsm.GetComponent<Collider2D>();
+            if (!collider) {
+                continue;
+            }
+
+            gates.Add(new Gate {
+                Object = fsm.gameObject,
+                Collider = collider,
+                Inside = Vector2.right,
+                Bars = fsm.GetComponentsInChildren<SpriteRenderer>(true)
+                    .Select(bar => new KeyValuePair<SpriteRenderer, float>(bar, bar.color.a))
+                    .ToList()
+            });
+
+            Logger.Info($"Found gate of a trial '{fsm.name}' at {(Vector2) fsm.transform.position}");
+        }
+
+        if (gateFsms.Any(IsTrialGate)) {
+            gates.AddRange(GetTrialWalls());
+        }
+
+        gateFsms.RemoveAll(fsm => IsFloorGate(fsm) || IsTrialGate(fsm));
         if (gateFsms.Count == 0) {
             return gates;
         }
@@ -375,7 +460,29 @@ internal class BattleGates {
         fsm.FsmName == DreamGateFsmName && fsm.Fsm.States.Any(state =>
             state.Transitions.Any(transition => transition.EventName == DreamCloseEvent)
         ) ||
-        IsFloorGate(fsm);
+        IsFloorGate(fsm) || IsTrialGate(fsm);
+
+    private static bool IsTrialGate(PlayMakerFSM fsm) =>
+        fsm.FsmName == TrialGateFsmName && fsm.Fsm.States.Any(state =>
+            state.Transitions.Any(transition => transition.EventName == TrialCloseEvent)
+        );
+
+    /// <summary>
+    /// Get the left wall of a trial, also while it is not there yet: that of the game, and the copy of it that is there while
+    /// another player simulates the arena.
+    /// </summary>
+    private static IEnumerable<Gate> GetTrialWalls() => Resources.FindObjectsOfTypeAll<PlayMakerFSM>()
+        .Where(fsm => fsm.gameObject.scene.IsValid() && fsm.FsmName == TrialWallFsmName && fsm.name.StartsWith(TrialWallName))
+        .Select(fsm => fsm.transform.Find(TrialWallPart))
+        .Where(wall => wall && wall.GetComponent<Collider2D>())
+        .Select(wall => new Gate {
+            Object = wall.gameObject,
+            Collider = wall.GetComponent<Collider2D>(),
+            Inside = Vector2.right,
+            Bars = wall.GetComponentsInChildren<SpriteRenderer>(true)
+                .Select(bar => new KeyValuePair<SpriteRenderer, float>(bar, bar.color.a))
+                .ToList()
+        });
 
     private static bool IsFloorGate(PlayMakerFSM fsm) =>
         fsm.FsmName == FloorGateFsmName && fsm.Fsm.States.Any(state =>

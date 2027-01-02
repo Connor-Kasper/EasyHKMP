@@ -36,6 +36,44 @@ internal class ServerSaveData {
     private const int MaxGrubs = 46;
 
     /// <summary>
+    /// Name of the variable in PlayerData for the number of collected flames of the Grimm Troupe.
+    /// </summary>
+    public const string FlamesVarName = "flamesCollected";
+    /// <summary>
+    /// Name of the variable in PlayerData for the level of Grimmchild.
+    /// </summary>
+    public const string GrimmchildLevelVarName = "grimmChildLevel";
+    /// <summary>
+    /// Name of the variable in PlayerData that is true once a player took the flame that Brumm offers.
+    /// </summary>
+    public const string BrummsFlameVarName = "gotBrummsFlame";
+    /// <summary>
+    /// The level of Grimmchild at which Brumm offers a flame. After this level there are no more flames to collect.
+    /// </summary>
+    private const int BrummLevel = 3;
+    /// <summary>
+    /// The number of flames that Grimm needs each time.
+    /// </summary>
+    private const int NeededFlames = 3;
+    /// <summary>
+    /// The name of the places where a Grimmkin appears. It is stored as activated once its flame is taken.
+    /// </summary>
+    public const string GrimmkinPlaceId = "Flamebearer Spawn";
+    /// <summary>
+    /// The level that Grimmchild needs for the Grimmkin of each room to appear.
+    /// </summary>
+    private static readonly Dictionary<string, int> GrimmkinLevels = new() {
+        ["Mines_10"] = 1,
+        ["Ruins1_28"] = 1,
+        ["Fungus1_10"] = 1,
+        ["Tutorial_01"] = 2,
+        ["RestingGrounds_06"] = 2,
+        ["Deepnest_East_03"] = 2,
+        ["Fungus2_30"] = 3,
+        ["Abyss_02"] = 3
+    };
+
+    /// <summary>
     /// The file path of the embedded resource file for the Godseeker overrides.
     /// </summary>
     private const string GodseekerFilePath = "Hkmp.Resource.save-data-godseeker.json";
@@ -162,6 +200,64 @@ internal class ServerSaveData {
     }
 
     /// <summary>
+    /// Whether the number of collected flames can change when the value with the given index does.
+    /// </summary>
+    public static bool IsFlame(ushort index) =>
+        SaveDataMapping.Instance.PersistentBoolIndices.TryGetValue(index, out var item)
+            ? item.Id == GrimmkinPlaceId && GrimmkinLevels.ContainsKey(item.SceneName)
+            : SaveDataMapping.Instance.PlayerDataIndices.TryGetValue(index, out var name) &&
+              name is GrimmchildLevelVarName or BrummsFlameVarName;
+
+    /// <summary>
+    /// Count the collected flames from the ones that were taken. Grimm only shows up, and the way to the Nightmare King only
+    /// opens, with exactly as many flames as needed. Adding what each player sends would count a flame twice if players have
+    /// their own enemies, and lose flames if a player hands over the old ones after another player found a new one.
+    /// </summary>
+    /// <param name="isNewLevel">Whether the flames of the level before were just handed over.</param>
+    /// <returns>The number of flames, or null if it can't be known, such as after the last flame.</returns>
+    public int? UpdateFlames(bool isNewLevel = false) {
+        if (!SaveDataMapping.Instance.PlayerDataIndices.TryGetValue(FlamesVarName, out var index)) {
+            return null;
+        }
+
+        var level = GetGrimmchildLevel();
+        if (level is < 1 or > BrummLevel) {
+            return null;
+        }
+
+        var count = GlobalSaveData.Count(data =>
+            data.Value.Length > 0 && data.Value[0] == 1 &&
+            SaveDataMapping.Instance.PersistentBoolIndices.TryGetValue(data.Key, out var item) &&
+            item.Id == GrimmkinPlaceId && GrimmkinLevels.TryGetValue(item.SceneName, out var grimmkinLevel) &&
+            grimmkinLevel == level
+        );
+
+        if (level == BrummLevel &&
+            SaveDataMapping.Instance.PlayerDataIndices.TryGetValue(BrummsFlameVarName, out var brummIndex) &&
+            GlobalSaveData.TryGetValue(brummIndex, out var brumm) && brumm.Length > 0 && brumm[0] == 1) {
+            count++;
+        }
+
+        // Older versions did not store which flames other players than the host took, so these are not lost
+        if (!isNewLevel && GlobalSaveData.TryGetValue(index, out var value)) {
+            count = System.Math.Max(count, (int) EncodeUtil.DecodeSaveDataValue(FlamesVarName, value));
+        }
+
+        count = System.Math.Min(count, NeededFlames);
+        GlobalSaveData[index] = EncodeUtil.EncodeSaveDataValue(count);
+        return count;
+    }
+
+    /// <summary>
+    /// Get the level of Grimmchild in the world, which is 1 if nobody has it yet.
+    /// </summary>
+    public int GetGrimmchildLevel() =>
+        SaveDataMapping.Instance.PlayerDataIndices.TryGetValue(GrimmchildLevelVarName, out var index) &&
+        GlobalSaveData.TryGetValue(index, out var value)
+            ? (int) EncodeUtil.DecodeSaveDataValue(GrimmchildLevelVarName, value)
+            : 1;
+
+    /// <summary>
     /// Whether something else than a grub can be in a bottle, because the world is randomized.
     /// </summary>
     public bool IsRandomBottle(ushort index) =>
@@ -223,6 +319,7 @@ internal class ServerSaveData {
     /// <returns>A dictionary mapping save data indices to byte encoded values.</returns>
     public CurrentSave GetCurrentSaveData(string authKey, bool hasOwnEnemies, bool hasOwnBosses) {
         UpdateGrubs();
+        UpdateFlames();
 
         var currentSave = new CurrentSave();
         

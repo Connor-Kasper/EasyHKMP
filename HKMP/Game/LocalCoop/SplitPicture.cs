@@ -40,7 +40,7 @@ internal sealed class SplitPicture : IDisposable {
     public SplitPicture(ulong token, bool isOwner) {
         // Not the token itself, because names can be seen by other programs
         var name = $"EasyHKMP-{(token * 0x9E3779B97F4A7C15UL) >> 16:x}";
-        if (Computer.Kind is CoopSystem.Windows or CoopSystem.Proton) {
+        if (Computer.IsWindowsGame) {
             _file = isOwner ? MemoryMappedFile.CreateNew(name, Size) : MemoryMappedFile.OpenExisting(name);
         } else {
             // Linux keeps this folder in memory

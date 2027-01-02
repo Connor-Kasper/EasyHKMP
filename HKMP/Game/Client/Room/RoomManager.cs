@@ -45,6 +45,7 @@ internal class RoomManager {
     /// </summary>
     private readonly OrdealSync _ordealSync;
     private readonly TrialSync _trialSync;
+    private readonly TrialEntrance _trialEntrance;
     private readonly TramRide _tramRide = new();
     private readonly ShamanGate _shamanGate = new();
 
@@ -101,6 +102,7 @@ internal class RoomManager {
         _grimmkinSync = new GrimmkinSync(Send, entityManager, () => IsWorldShared());
         _ordealSync = new OrdealSync(Send, entityManager, () => AreBossesShared());
         _trialSync = new TrialSync(Send, entityManager, () => AreBossesShared());
+        _trialEntrance = new TrialEntrance(Send, () => AreBossesShared());
     }
 
     /// <summary>
@@ -152,6 +154,7 @@ internal class RoomManager {
         _grimmkinSync.Clear();
         _ordealSync.Clear();
         _trialSync.Clear();
+        _trialEntrance.Clear();
         _tramRide.Clear();
         _shamanGate.Clear();
         GeoSync.DeregisterHooks();
@@ -167,6 +170,7 @@ internal class RoomManager {
         _grimmkinSync.Clear();
         _ordealSync.Clear();
         _trialSync.Clear();
+        _trialEntrance.Clear();
         _tramRide.OnEnterRoom(newScene.name);
         _shamanGate.OnEnterRoom(newScene.name);
         GeoSync.OnLeaveRoom();
@@ -191,6 +195,7 @@ internal class RoomManager {
         _grimmkinSync.Update();
         _ordealSync.Update();
         _trialSync.Update();
+        _trialEntrance.Update();
         _tramRide.Update();
         _shamanGate.Update();
         GeoSync.Update();
@@ -313,6 +318,12 @@ internal class RoomManager {
                     break;
                 case RoomEventType.TrialWon:
                     _trialSync.Apply(roomEvent);
+                    break;
+                case RoomEventType.TrialOpen:
+                    _trialEntrance.ApplyOpen(roomEvent);
+                    break;
+                case RoomEventType.TrialRequest:
+                    _trialEntrance.ApplyRequest();
                     break;
                 case RoomEventType.ItemGrant:
                     ItemSync.ApplyGrant(roomEvent);

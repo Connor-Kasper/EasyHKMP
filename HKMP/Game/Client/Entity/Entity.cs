@@ -195,12 +195,18 @@ internal class Entity {
     /// <summary>
     /// The client objects of all entities.
     /// </summary>
-    private static readonly HashSet<GameObject> ClientObjects = new();
+    private static readonly Dictionary<GameObject, GameObject> ClientObjects = new();
 
     /// <summary>
     /// Whether an object is the copy of an enemy that another player simulates.
     /// </summary>
-    public static bool IsClientObject(GameObject gameObject) => ClientObjects.Contains(gameObject);
+    public static bool IsClientObject(GameObject gameObject) => ClientObjects.ContainsKey(gameObject);
+
+    /// <summary>
+    /// Get the host object of the entity that the given object is the copy of, or null if it is not such a copy.
+    /// </summary>
+    public static GameObject GetHostObject(GameObject clientObject) =>
+        ClientObjects.TryGetValue(clientObject, out var hostObject) ? hostObject : null;
 
     /// <summary>
     /// The entities by their host objects, while the ActivateGameObject action is watched for them: until it is known who
@@ -322,7 +328,7 @@ internal class Entity {
         }
         
         // Always disallow the client object from being recycled, because it will simply be destroyed
-        ClientObjects.Add(Object.Client);
+        ClientObjects[Object.Client] = Object.Host;
         
         // Watch the ActivateGameObject action to update the active state of the host game object before scene host is
         // determined
@@ -1154,7 +1160,7 @@ internal class Entity {
     /// Prevent client objects of entities from being recycled.
     /// </summary>
     private static void OnAnyObjectRecycled(On.ObjectPool.orig_Recycle_GameObject orig, GameObject obj) {
-        if ((object) obj != null && ClientObjects.Contains(obj)) {
+        if ((object) obj != null && ClientObjects.ContainsKey(obj)) {
             Logger.Debug($"Client object of entity: {obj.name} tried to be recycled");
             return;
         }
@@ -2004,6 +2010,61 @@ internal class Entity {
 
         if (Type == EntityType.Sly) {
             RestoreNail();
+        }
+
+        if (Type is EntityType.ColosseumCageSmall or EntityType.ColosseumCageLarge or EntityType.ColosseumCageZote) {
+            JoinArena();
+        }
+    }
+
+    /// <summary>
+    /// When we take over a cage of the Colosseum, tells the arena about the enemy in it. The cage does that when the room
+    /// loads, which it never did for us. The arena did not count the death of these enemies, so the wave never ended.
+    /// </summary>
+    private void JoinArena() {
+        var arena = GameObject.FindGameObjectsWithTag("Colosseum Manager")
+            .FirstOrDefault(manager => !IsClientObject(manager));
+        if (!arena || Object.Host == null) {
+            return;
+        }
+
+        var wave = arena.GetComponents<PlayMakerFSM>().FirstOrDefault(fsm => fsm.FsmName == "Battle Control");
+
+        foreach (var fsm in _fsms.Host) {
+            foreach (var variable in fsm.FsmVariables.GameObjectVariables) {
+                if (variable.Value && GetHostObject(variable.Value) == arena) {
+                    variable.Value = arena;
+                }
+            }
+
+            // The bottles with a Grub Mimic only exist for the player who simulates the arena, so if the cage of this wave
+            // already let go of one, it has to be there for us now
+            var content = fsm.FsmVariables.FindFsmGameObject("Enemy")?.Value;
+            if (content && content.name.StartsWith("Grub Mimic Bottle") && !content.activeSelf && wave &&
+                Object.Host.transform.parent && Object.Host.transform.parent.name == wave.ActiveStateName &&
+                fsm.ActiveStateName is ("Pause" or "End" or "End 2")) {
+                content.SetActive(true);
+            }
+
+            foreach (var action in fsm.FsmStates.SelectMany(state => state.Actions)) {
+                var target = action switch {
+                    SetBattleScene { Enabled: true } setArena => fsm.Fsm.GetOwnerDefaultTarget(setArena.target),
+                    SetGeoDrop { Enabled: true } setGeo => fsm.Fsm.GetOwnerDefaultTarget(setGeo.target),
+                    _ => null
+                };
+                var enemy = target ? target.GetComponent<HealthManager>() : null;
+                if (!enemy) {
+                    continue;
+                }
+
+                if (action is SetBattleScene) {
+                    enemy.SetBattleScene(arena);
+                } else if (action is SetGeoDrop geo) {
+                    enemy.SetGeoSmall(geo.smallGeo.Value);
+                    enemy.SetGeoMedium(geo.mediumGeo.Value);
+                    enemy.SetGeoLarge(geo.largeGeo.Value);
+                }
+            }
         }
     }
 

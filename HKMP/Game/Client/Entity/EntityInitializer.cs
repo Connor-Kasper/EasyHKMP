@@ -72,6 +72,14 @@ internal static class EntityInitializer {
     };
 
     /// <summary>
+    /// Whether an action turns on the waves of a trial in the Colosseum, which happens once when the room loads. A player who
+    /// takes over the arena never had them on, so nothing came out of the cages anymore and the trial never ended.
+    /// </summary>
+    private static bool IsPreparingWaves(FsmStateAction action) =>
+        action is ActivateAllChildren && action.Fsm is { Name: "Battle Control" } fsm &&
+        fsm.GameObject.name.StartsWith("Colosseum Manager");
+
+    /// <summary>
     /// Initialize the FSM of a client entity by finding initialize states and executing the actions in those states.
     /// </summary>
     /// <param name="fsm">The FSM to initialize.</param>
@@ -111,7 +119,7 @@ internal static class EntityInitializer {
                     continue;
                 }
 
-                if (ToSkipTypes.Contains(action.GetType())) {
+                if (ToSkipTypes.Contains(action.GetType()) && !(isTakingOver && IsPreparingWaves(action))) {
                     continue;
                 }
 
@@ -140,6 +148,13 @@ internal static class EntityInitializer {
                 if (action is ActivateGameObject activate &&
                     activate.Fsm.GetOwnerDefaultTarget(activate.gameObject) is { } target && target &&
                     TrialSync.IsReward(target.transform)) {
+                    continue;
+                }
+
+                // Nothing that an object does when the room loads is meant for our player. The reward of a trial takes away
+                // their control for the moment when it is picked up, so they could not open the inventory in the Colosseum
+                if (action is SendMessage message && HeroController.SilentInstance is { } hero && hero &&
+                    message.Fsm.GetOwnerDefaultTarget(message.gameObject) == hero.gameObject) {
                     continue;
                 }
 

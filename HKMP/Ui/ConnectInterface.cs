@@ -142,6 +142,7 @@ internal class ConnectInterface {
     private ButtonComponent _updateButton;
 
     private ButtonComponent _savesButton;
+    private IInputComponent _playerTwoInput;
     private ButtonComponent _screenButton;
     private TextComponent _screenText;
     private ButtonComponent _enemiesButton;
@@ -557,10 +558,22 @@ internal class ConnectInterface {
     private void CreateLocalPage() {
         var y = CreateHeader(_localPage, "Local co-op");
 
+        // One line in both cases, because the page is as long as it can be with the buttons for Steam
         CreateText(
-            _localPage, y, "Two of you on this screen, with two controllers\nor keyboard and controller, in the world of player 1."
+            _localPage, y,
+            Computer.Kind == CoopSystem.CrossOver
+                ? "Two controllers, or keyboard and controller. Untested on CrossOver"
+                : "With two controllers, or keyboard and controller"
         ).SetColor(PanelStyle.ExplanationColor);
-        y = CreateLine(_localPage, y - TextHeight * 2f);
+        y = CreateLine(_localPage, y - TextHeight);
+
+        CreateLabel(_localPage, y, "Player 2's name");
+        _playerTwoInput = CreateInput(
+            _localPage, GetFieldPosition(y), FieldWidth, _modSettings.PlayerTwoName ?? SecondCopy.DefaultUsername,
+            SecondCopy.DefaultUsername, ServerManager.UsernameMaxLength,
+            addedChar => char.IsLetterOrDigit(addedChar) ? addedChar : '\0'
+        );
+        y -= InputComponent.DefaultHeight + Spacing;
 
         CreateLabel(_localPage, y, "Screen");
         _screenButton = CreateChoice(_localPage, y, () => {
@@ -893,6 +906,16 @@ internal class ConnectInterface {
             CoopHost.Current?.Stop();
             return true;
         }
+
+        var name = _playerTwoInput.GetInput()?.Trim() ?? "";
+        if ((name == "" ? SecondCopy.DefaultUsername : name).Equals(
+                _modSettings.Username, StringComparison.OrdinalIgnoreCase
+            )) {
+            SetFeedbackText(ErrorColor, "Player 2 needs another name than you.");
+            return false;
+        }
+
+        _modSettings.PlayerTwoName = name == "" ? null : name;
 
         var error = StartLocalCoop?.Invoke();
         if (error == null) {

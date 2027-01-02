@@ -7,6 +7,7 @@ using GlobalEnums;
 using Hkmp.Collection;
 using Hkmp.Game.Client.Entity;
 using Hkmp.Game.Client.Room;
+using Hkmp.Game.Server.Save;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Serialization;
@@ -494,6 +495,78 @@ internal class SaveManager {
     }
 
     /// <summary>
+    /// Watch the state of an object in this room, to send it when it changes.
+    /// </summary>
+    private void AddPersistentBool(PersistentBoolItem persistentBoolItem) {
+        var itemObject = persistentBoolItem.gameObject;
+
+        var persistentItemData = PersistentItemKey.Of(persistentBoolItem);
+
+        Logger.Info($"Found persistent bool in scene: {persistentItemData}");
+
+        Func<bool> getCurrentBoolFunc = null;
+        Action<bool> setCurrentBoolAction = null;
+        Func<bool> setOffFunc = null;
+
+        var fsm = FSMUtility.FindFSMWithPersistentBool(itemObject.GetComponents<PlayMakerFSM>());
+        if (fsm) {
+            var fsmBool = fsm.FsmVariables.GetFsmBool("Activated");
+            getCurrentBoolFunc = () => fsmBool.Value;
+            setCurrentBoolAction = value => fsmBool.Value = value;
+            setOffFunc = () => SaveChanges.SetOff(fsm);
+        }
+
+        var vinePlatform = itemObject.GetComponent<VinePlatform>();
+        if (vinePlatform) {
+            getCurrentBoolFunc = () => ReflectionHelper.GetField<VinePlatform, bool>(vinePlatform, "activated");
+            setCurrentBoolAction = value => ReflectionHelper.SetField(vinePlatform, "activated", value);
+            setOffFunc = () => RoomObjects.CutVine(vinePlatform);
+        }
+
+        var breakable = itemObject.GetComponent<Breakable>();
+        if (breakable) {
+            getCurrentBoolFunc = () => ReflectionHelper.GetField<Breakable, bool>(breakable, "isBroken");
+            setCurrentBoolAction = value => ReflectionHelper.SetField(breakable, "isBroken", value);
+            setOffFunc = () => {
+                breakable.Break(70f, 110f, 1f);
+                return true;
+            };
+        }
+
+        var dreamPlant = itemObject.GetComponent<DreamPlant>();
+        if (dreamPlant) {
+            getCurrentBoolFunc = () => ReflectionHelper.GetField<DreamPlant, bool>(dreamPlant, "completed");
+            setCurrentBoolAction = value => ReflectionHelper.SetField(dreamPlant, "completed", value);
+        }
+        
+        var dreamPlantOrb = itemObject.GetComponent<DreamPlantOrb>();
+        if (dreamPlantOrb) {
+            getCurrentBoolFunc = () => ReflectionHelper.GetField<DreamPlantOrb, bool>(dreamPlantOrb, "pickedUp");
+            setCurrentBoolAction = value => ReflectionHelper.SetField(dreamPlantOrb, "pickedUp", value);
+        }
+
+        if (getCurrentBoolFunc == null) {
+            return;
+        }
+        
+        var persistentFsmData = new PersistentFsmData {
+            PersistentItemKey = persistentItemData,
+            GetCurrentBool = getCurrentBoolFunc,
+            SetCurrentBool = setCurrentBoolAction,
+            LastBoolValue = getCurrentBoolFunc.Invoke(),
+            KnownBool = SceneData.instance.FindMyState(new PersistentBoolData {
+                id = persistentItemData.Id,
+                sceneName = persistentItemData.SceneName
+            })?.activated,
+            Fsm = fsm,
+            SetOff = setOffFunc
+        };
+
+        _persistentFsmData.Add(persistentFsmData);
+        GeoShares.OnEnterRoom(persistentFsmData);
+    }
+
+    /// <summary>
     /// Callback method for when the scene changes. Used to check for GeoRock, PersistentInt and PersistentBool
     /// instances in the scene.
     /// </summary>
@@ -540,77 +613,14 @@ internal class SaveManager {
             GeoShares.OnEnterRoom(persistentFsmData);
         }
 
-        foreach (var persistentBoolItem in Object.FindObjectsOfType<PersistentBoolItem>()) {
-            var itemObject = persistentBoolItem.gameObject;
-
-            if (itemObject.scene != newScene) {
-                continue;
+        // The places where a Grimmkin appears are not active here, because it is not known yet who simulates the enemies.
+        // Without them, nobody else knew that a flame was taken, and another player could take the same one again
+        foreach (var persistentBoolItem in Resources.FindObjectsOfTypeAll<PersistentBoolItem>()) {
+            if (persistentBoolItem.gameObject.scene == newScene && (
+                    persistentBoolItem.gameObject.activeInHierarchy ||
+                    PersistentItemKey.Of(persistentBoolItem).Id == ServerSaveData.GrimmkinPlaceId)) {
+                AddPersistentBool(persistentBoolItem);
             }
-
-            var persistentItemData = PersistentItemKey.Of(persistentBoolItem);
-
-            Logger.Info($"Found persistent bool in scene: {persistentItemData}");
-
-            Func<bool> getCurrentBoolFunc = null;
-            Action<bool> setCurrentBoolAction = null;
-            Func<bool> setOffFunc = null;
-
-            var fsm = FSMUtility.FindFSMWithPersistentBool(itemObject.GetComponents<PlayMakerFSM>());
-            if (fsm) {
-                var fsmBool = fsm.FsmVariables.GetFsmBool("Activated");
-                getCurrentBoolFunc = () => fsmBool.Value;
-                setCurrentBoolAction = value => fsmBool.Value = value;
-                setOffFunc = () => SaveChanges.SetOff(fsm);
-            }
-
-            var vinePlatform = itemObject.GetComponent<VinePlatform>();
-            if (vinePlatform) {
-                getCurrentBoolFunc = () => ReflectionHelper.GetField<VinePlatform, bool>(vinePlatform, "activated");
-                setCurrentBoolAction = value => ReflectionHelper.SetField(vinePlatform, "activated", value);
-                setOffFunc = () => RoomObjects.CutVine(vinePlatform);
-            }
-
-            var breakable = itemObject.GetComponent<Breakable>();
-            if (breakable) {
-                getCurrentBoolFunc = () => ReflectionHelper.GetField<Breakable, bool>(breakable, "isBroken");
-                setCurrentBoolAction = value => ReflectionHelper.SetField(breakable, "isBroken", value);
-                setOffFunc = () => {
-                    breakable.Break(70f, 110f, 1f);
-                    return true;
-                };
-            }
-
-            var dreamPlant = itemObject.GetComponent<DreamPlant>();
-            if (dreamPlant) {
-                getCurrentBoolFunc = () => ReflectionHelper.GetField<DreamPlant, bool>(dreamPlant, "completed");
-                setCurrentBoolAction = value => ReflectionHelper.SetField(dreamPlant, "completed", value);
-            }
-            
-            var dreamPlantOrb = itemObject.GetComponent<DreamPlantOrb>();
-            if (dreamPlantOrb) {
-                getCurrentBoolFunc = () => ReflectionHelper.GetField<DreamPlantOrb, bool>(dreamPlantOrb, "pickedUp");
-                setCurrentBoolAction = value => ReflectionHelper.SetField(dreamPlantOrb, "pickedUp", value);
-            }
-
-            if (getCurrentBoolFunc == null) {
-                continue;
-            }
-            
-            var persistentFsmData = new PersistentFsmData {
-                PersistentItemKey = persistentItemData,
-                GetCurrentBool = getCurrentBoolFunc,
-                SetCurrentBool = setCurrentBoolAction,
-                LastBoolValue = getCurrentBoolFunc.Invoke(),
-                KnownBool = SceneData.instance.FindMyState(new PersistentBoolData {
-                    id = persistentItemData.Id,
-                    sceneName = persistentItemData.SceneName
-                })?.activated,
-                Fsm = fsm,
-                SetOff = setOffFunc
-            };
-
-            _persistentFsmData.Add(persistentFsmData);
-            GeoShares.OnEnterRoom(persistentFsmData);
         }
 
         foreach (var persistentIntItem in Object.FindObjectsOfType<PersistentIntItem>()) {

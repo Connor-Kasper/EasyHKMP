@@ -44,6 +44,11 @@ internal class MenuInput {
     public bool Save { get; private set; }
 
     /// <summary>
+    /// The button of the quick map, which is used for going to the other player at this computer.
+    /// </summary>
+    public bool Switch { get; private set; }
+
+    /// <summary>
     /// Start to read the buttons. Those that are held already don't count until they are pressed again.
     /// </summary>
     public void Start() {
@@ -53,7 +58,7 @@ internal class MenuInput {
         var actions = InputHandler.Instance.inputActions;
         foreach (var action in new[] {
                      actions.left, actions.right, actions.up, actions.down, actions.menuSubmit, actions.menuCancel,
-                     actions.pause, actions.jump, actions.attack, actions.cast, actions.dreamNail
+                     actions.pause, actions.jump, actions.attack, actions.cast, actions.dreamNail, actions.quickMap
                  }) {
             if (GetPressed(action) != null) {
                 _pressedActions[action] = float.PositiveInfinity;
@@ -72,6 +77,7 @@ internal class MenuInput {
         Up = WasPressed(actions.up);
         Down = WasPressed(actions.down);
         Save = WasPressed(actions.dreamNail);
+        Switch = WasPressed(actions.quickMap);
 
         // The game decides which of these is which, because that differs between controllers
         var menuAction = Platform.Current.GetMenuAction(
@@ -92,6 +98,7 @@ internal class MenuInput {
         var actions = InputHandler.Instance.inputActions;
         return GetPressed(actions.jump) != null || GetPressed(actions.attack) != null ||
                GetPressed(actions.cast) != null || GetPressed(actions.dreamNail) != null ||
+               GetPressed(actions.quickMap) != null ||
                GetPressed(actions.menuSubmit) != null || GetPressed(actions.menuCancel) != null;
     }
 

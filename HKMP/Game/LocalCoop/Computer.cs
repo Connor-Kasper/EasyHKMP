@@ -11,13 +11,14 @@ using Logger = Hkmp.Logging.Logger;
 namespace Hkmp.Game.LocalCoop;
 
 /// <summary>
-/// The kind of computer that the game runs on. Wine on a Mac counts as <see cref="Unknown"/>.
+/// The kind of computer that the game runs on. Wine on anything but Linux, such as CrossOver on a Mac, is <see cref="CrossOver"/>.
 /// </summary>
 internal enum CoopSystem {
     Windows,
     Proton,
     Linux,
     Mac,
+    CrossOver,
     Unknown
 }
 
@@ -84,6 +85,11 @@ internal static class Computer {
     }
 
     /// <summary>
+    /// Whether the game that runs is the one for Windows, on Windows itself or with Wine.
+    /// </summary>
+    public static bool IsWindowsGame => Kind is CoopSystem.Windows or CoopSystem.Proton or CoopSystem.CrossOver;
+
+    /// <summary>
     /// Find out what system this is. Has to be called on the main thread before <see cref="Kind"/> is used on other threads.
     /// </summary>
     public static void Init() {
@@ -107,7 +113,9 @@ internal static class Computer {
         var freeMemory = GetFreeMemoryMb(kind);
         if (freeMemory != null) {
             Logger.Info($"Free memory: {freeMemory.Value} MB");
-            if (freeMemory.Value < neededMemory) {
+
+            // A Mac uses nearly all of its memory for something and makes room when it is needed, which Wine does not count
+            if (freeMemory.Value < neededMemory && kind != CoopSystem.CrossOver) {
                 return $"Not enough free memory for a second player ({freeMemory.Value / 1024f:F1} of {neededMemory / 1024f:F1} GB).\n" +
                        (isSplit && freeMemory.Value >= NeededMemory
                            ? "Choose the shared screen, or close other programs, like your browser."
@@ -168,7 +176,7 @@ internal static class Computer {
             return CoopSystem.Windows;
         }
 
-        // Wine on Linux (including Proton) counts as Proton; Wine on a Mac counts as Unknown
+        // Wine on Linux (including Proton) counts as Proton, and anywhere else as CrossOver
         if (GetProcAddress(ntdll, "wine_get_host_version") != IntPtr.Zero) {
             try {
                 wine_get_host_version(out var sysnamePtr, out _);
@@ -176,7 +184,7 @@ internal static class Computer {
                 if (!string.IsNullOrEmpty(sysname)) {
                     return sysname.Equals("Linux", StringComparison.OrdinalIgnoreCase)
                         ? CoopSystem.Proton
-                        : CoopSystem.Unknown;
+                        : CoopSystem.CrossOver;
                 }
             } catch (EntryPointNotFoundException) {
                 // Fall back to checking Linux-only paths and variables below
@@ -186,13 +194,13 @@ internal static class Computer {
         return File.Exists(@"Z:\proc\meminfo") ||
                !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("STEAM_COMPAT_DATA_PATH"))
             ? CoopSystem.Proton
-            : CoopSystem.Unknown;
+            : CoopSystem.CrossOver;
     }
 
     private static long? GetFreeMemoryMb(CoopSystem kind) {
         try {
             return kind switch {
-                CoopSystem.Windows or CoopSystem.Proton => GetWindowsFreeMemoryMb(kind),
+                CoopSystem.Windows or CoopSystem.Proton or CoopSystem.CrossOver => GetWindowsFreeMemoryMb(kind),
                 CoopSystem.Linux => GetLinuxFreeMemoryMb(),
                 CoopSystem.Mac => GetMacFreeMemoryMb(),
                 _ => null
@@ -310,7 +318,7 @@ internal static class Computer {
             return new DriveInfo(Path.GetPathRoot(fullPath)).AvailableFreeSpace / Megabyte;
         }
 
-        if (kind == CoopSystem.Proton) {
+        if (kind is CoopSystem.Proton or CoopSystem.CrossOver) {
             // In Wine/Proton, Path.GetPathRoot("Z:\run\media\...") is "Z:\", which checks Linux "/" instead of the real mount
             var target = GetExistingDirectory(fullPath);
             if (target != null && GetDiskFreeSpaceEx(target, out var freeBytes, out _, out _)) {

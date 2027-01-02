@@ -523,5 +523,31 @@ Changes made in December 2026:
   and only for a save that is new when the host starts with it. The host's save keeps where everything is, so it is the same
   after a break and for friends who join later. Every other save stays as it is, also when this is switched on.
   `/set randomizer on` in the chat.
+- Fixed: in local co-op, player 2 always had the normal buttons on their controller. They now have the ones that are saved in the
+  game for that kind of controller, and either player can change theirs in the pause menu while both are playing.
+- New: player 2 in local co-op can have their own name, on the page where local co-op starts, and their own skin. The skin picker
+  has a button that switches between the two players.
+- New: the health and soul in the corner can come from a skin too, with `Hud.png`, `OrbFull.png` and `Liquid.png`, the names that
+  Custom Knight uses. Only the player who wears the skin sees them.
+- Fixed: in local co-op on a save with many masks and vessels, player 2 got up to four masks and two vessels too many, and their
+  vessels did not refill their soul.
+- Fixed: only the player whose game controls the room could break the thorns of Hornet in Kingdom's Edge.
+- Fixed: the gates of Hornet in Greenpath stayed closed after the fight in a randomized world, and for a player who already had
+  the Mothwing Cloak.
+- Fixed: charms that Divine made unbreakable only went to the player who paid for them, also with shared charms on.
+- Fixed: the flames of the Grimm Troupe could be counted twice, because the other players did not know that a Grimmkin was
+  defeated and could defeat it again. The game only goes on with exactly three flames, so Grimm did not show up, or the way to
+  the Nightmare King stayed closed. The host now counts the flames that were taken, which also repairs worlds where this
+  already happened.
+- Local co-op can be chosen on a Mac with CrossOver too. Nobody has tried it there yet.
+- Fixed: if the player whose game controls a trial in the Colosseum of Fools died or left, the trial stopped for the others,
+  because their game had the waves switched off and did not count the enemies. They go on with the same wave now, and if an enemy
+  gets lost in that moment, the wave ends after a few seconds without enemies.
+- Fixed: a player who came later, or came back after they died, could not get into a trial, because the gate in the lobby was
+  closed for them and the gate and the wall of the arena were in their way. The gate in the lobby opens for everyone while somebody
+  is in a trial and leads to the same one, and the gate and the wall let players in, but not out.
+- Fixed: the player could lose control when they entered a trial with a friend.
+- Fixed: a player could stay marked as dead after a death that the game did not finish. They had 1 mask and nothing could hurt
+  them, and a spell or spikes froze them. The mod notices that and makes them alive again, or brings them to their bench.
 
 This version cannot play together with the regular HKMP (2.4.3) from Lumafly. Everyone needs this version.

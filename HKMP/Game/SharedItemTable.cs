@@ -125,11 +125,21 @@ internal static class SharedItemTable {
         StagStations.ContainsKey(name) || AreaMaps.ContainsKey(name) || name == NailUpgrades;
 
     /// <summary>
+    /// The fragile charms that Divine makes unbreakable: what the game stores then, with the number of the charm and what it
+    /// stores while she has the charm of the player.
+    /// </summary>
+    public static readonly Dictionary<string, (int Charm, string Given)> Unbreakable = new() {
+        ["fragileHealth_unbreakable"] = (23, "gaveFragileHeart"),
+        ["fragileGreed_unbreakable"] = (24, "gaveFragileGreed"),
+        ["fragileStrength_unbreakable"] = (25, "gaveFragileStrength")
+    };
+
+    /// <summary>
     /// Things that a player has or does not have. The fragments of charm 36 have their own names.
     /// </summary>
     public static readonly HashSet<string> OneTime = [
         ..Enumerable.Range(1, 40).Where(id => id != 36).Select(id => "gotCharm_" + id),
-        "gotQueenFragment", "gotKingFragment",
+        "gotQueenFragment", "gotKingFragment", ..Unbreakable.Keys,
         "hasDash", "hasWalljump", "hasSuperDash", "hasShadowDash", "hasAcidArmour", "hasDoubleJump",
         "hasDreamNail", "hasDreamGate", "dreamNailUpgraded", "hasCyclone", "hasDashSlash", "hasUpwardSlash",
         "hasLantern", "hasTramPass", "hasCityKey", "hasSlykey", "hasWhiteKey", "hasLoveKey",
@@ -203,7 +213,7 @@ internal static class SharedItemTable {
         [nameof(ServerSettings.ShareDreamNail)] = ["hasDreamNail", "dreamNailUpgraded", "hasDreamGate"],
         [nameof(ServerSettings.ShareCharms)] = [
             ..Enumerable.Range(1, 40).Where(id => id != 36).Select(id => "gotCharm_" + id),
-            "gotQueenFragment", "gotKingFragment", RoyalCharmState
+            "gotQueenFragment", "gotKingFragment", RoyalCharmState, ..Unbreakable.Keys
         ],
         [nameof(ServerSettings.ShareMasks)] = [HeartPieces, VesselFragments],
         [nameof(ServerSettings.ShareNotches)] = ["charmSlots"],

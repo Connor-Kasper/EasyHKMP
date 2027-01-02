@@ -27,9 +27,9 @@ internal static class SecondCopy {
     private const string Variable = "EASYHKMP_PLAYER_2";
 
     /// <summary>
-    /// The name of player 2.
+    /// The name of player 2 if they have no other one.
     /// </summary>
-    public const string Username = "Player2";
+    public const string DefaultUsername = "Player2";
 
     /// <summary>
     /// How often the hidden copy calculates its game. It draws nothing, and more than the screen shows makes the way from the
@@ -77,6 +77,11 @@ internal static class SecondCopy {
     public static bool IsOn { get; private set; }
 
     /// <summary>
+    /// The name of player 2, in both copies.
+    /// </summary>
+    public static string Username { get; set; } = DefaultUsername;
+
+    /// <summary>
     /// The port and the secret number for the connection to the copy that is shown.
     /// </summary>
     public static int LinkPort { get; private set; }
@@ -112,7 +117,10 @@ internal static class SecondCopy {
     /// </summary>
     public static Dictionary<string, string> GetVariables(int linkPort, ulong token, int processId, string authKey, string skin, bool isSplit, string company) {
         var variables = new Dictionary<string, string> {
-            [Variable] = string.Join(";", linkPort, token, processId, authKey, skin, isSplit ? 1 : 0, company)
+            [Variable] = string.Join(
+                ";", linkPort, token, processId, authKey, Uri.EscapeDataString(skin), isSplit ? 1 : 0,
+                Uri.EscapeDataString(Username), company
+            )
         };
 
         // Steam tells its games with these which one they are. Without them, and without the files of Steam in its folder, the
@@ -201,10 +209,10 @@ internal static class SecondCopy {
             return;
         }
 
-        var parts = value.Split([';'], 7);
-        if (Computer.Kind == CoopSystem.Unknown || !isInFolder || parts.Length != 7 ||
-            string.IsNullOrEmpty(parts[6]) || Application.companyName != parts[6] ||
-            !HasOwnSaveFolder(dataPath, parts[6]) ||
+        var parts = value.Split([';'], 8);
+        if (Computer.Kind == CoopSystem.Unknown || !isInFolder || parts.Length != 8 ||
+            string.IsNullOrEmpty(parts[7]) || Application.companyName != parts[7] ||
+            !HasOwnSaveFolder(dataPath, parts[7]) ||
             !int.TryParse(parts[0], out var linkPort) || !ulong.TryParse(parts[1], out var token) ||
             !int.TryParse(parts[2], out var processId)) {
             HiddenProcess.EndNow();
@@ -215,8 +223,9 @@ internal static class SecondCopy {
         LinkPort = linkPort;
         Token = token;
         _authKey = parts[3];
-        _skin = parts[4];
+        _skin = Uri.UnescapeDataString(parts[4]);
         IsSplit = parts[5] == "1";
+        Username = Uri.UnescapeDataString(parts[6]);
 
         // Windows ends us together with the other copy already. This is in case that does not work, and for Linux and Mac
         new Thread(() => HiddenProcess.EndWith(processId)) { IsBackground = true, Name = "HKMP other copy" }.Start();
@@ -329,7 +338,7 @@ internal static class SecondCopy {
 
         settings.AuthKey = _authKey;
         settings.Username = Username;
-        settings.Skin = _skin;
+        settings.Skin = _skin == "" ? null : _skin;
         settings.CheckForUpdates = false;
         settings.CountMe = false;
         settings.OpenSkinPicker = false;

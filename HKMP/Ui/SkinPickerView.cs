@@ -47,6 +47,7 @@ internal class SkinPickerView : Component.Component {
     private readonly RawImage[] _knights = new RawImage[2 * SideCount + 1];
 
     private readonly Image _wheelBox;
+    private readonly Text _header;
     private readonly Text _name;
     private readonly Text _details;
 
@@ -57,7 +58,7 @@ internal class SkinPickerView : Component.Component {
     private readonly Text _option;
     private readonly Text _message;
 
-    private readonly Hint[] _hints = new Hint[4];
+    private readonly Hint[] _hints = new Hint[5];
 
     public SkinPickerView(ComponentGroup group) : base(group, new Vector2(960f, 560f), new Vector2(Width, Height)) {
         var background = GameObject.AddComponent<Image>();
@@ -66,9 +67,8 @@ internal class SkinPickerView : Component.Component {
 
         const float innerWidth = Width - 2f * PanelStyle.Padding;
 
-        var header = AddText(GameObject, new Rect(PanelStyle.Padding, Height - 62f, innerWidth, 42f), UiManager.HeaderFontSize);
-        header.font = UiFonts.MenuFont;
-        header.text = "Choose Your Skin";
+        _header = AddText(GameObject, new Rect(PanelStyle.Padding, Height - 62f, innerWidth, 42f), UiManager.HeaderFontSize);
+        _header.font = UiFonts.MenuFont;
         AddLine(Height - PanelStyle.HeaderHeight);
 
         _wheelBox = AddGraphic<Image>(
@@ -205,6 +205,13 @@ internal class SkinPickerView : Component.Component {
         color.a *= opacity * Mathf.Lerp(1f, 0.35f, distance / SideCount);
         knight.color = color;
     }
+
+    /// <summary>
+    /// Show for whom a skin is chosen.
+    /// </summary>
+    /// <param name="playerTwo">The name of player 2 at this computer, or null if it is for the player.</param>
+    public void SetPlayer(string playerTwo) =>
+        _header.text = playerTwo == null ? "Choose Your Skin" : $"Choose the Skin of {playerTwo}";
 
     /// <summary>
     /// Show the text about the skin in the middle.

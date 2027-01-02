@@ -208,7 +208,8 @@ internal static class SkinLoader {
                 Directory.CreateDirectory(skinFolder);
                 Extract(knight.Entry, Path.Combine(skinFolder, KnightTextureFileName));
 
-                foreach (var name in new[] { SprintTextureFileName, ArrivalTextureFileName }.Concat(SkinSpells.FileNames)) {
+                foreach (var name in new[] { SprintTextureFileName, ArrivalTextureFileName }
+                             .Concat(SkinSpells.FileNames).Concat(HudSkin.FileNames)) {
                     var entry = images
                         .FirstOrDefault(image => image.Folder == knight.Folder && IsNamed(image.Name, name))
                         .Entry;
@@ -322,6 +323,16 @@ internal static class SkinLoader {
     /// <returns>The full path, or null if the skin has none.</returns>
     public static string FindArrivalTexture(SkinFiles files) =>
         FindFile(Path.GetDirectoryName(files.KnightPath)!, ArrivalTextureFileName);
+
+    /// <summary>
+    /// Find the textures for the health and soul in the corner.
+    /// </summary>
+    /// <param name="files">The files of a skin that is not built in.</param>
+    /// <returns>The full paths in the order of the names, with null for those that the skin does not have.</returns>
+    public static string[] FindHudTextures(SkinFiles files) {
+        var folder = Path.GetDirectoryName(files.KnightPath)!;
+        return HudSkin.FileNames.Select(name => FindFile(folder, name)).ToArray();
+    }
 
     /// <summary>
     /// Find a file in a folder, also if the case of its name is different.

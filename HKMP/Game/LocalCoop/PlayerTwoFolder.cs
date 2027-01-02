@@ -100,7 +100,7 @@ internal class PlayerTwoFolder {
     /// </summary>
     public string Company { get; }
 
-    private static bool IsWindowsLike => Computer.Kind is CoopSystem.Windows or CoopSystem.Proton;
+    private static bool IsWindowsLike => Computer.IsWindowsGame;
 
     /// <param name="program">The path of the program of the game that is running.</param>
     /// <param name="company">The name of the company of the game that is running.</param>

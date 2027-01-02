@@ -104,6 +104,11 @@ internal static class ItemIcons {
             name = Geo;
         }
 
+        // The game shows the unbreakable one to players who have it
+        if (SharedItemTable.Unbreakable.TryGetValue(name, out var unbreakable)) {
+            name = "gotCharm_" + unbreakable.Charm;
+        }
+
         if (name.StartsWith("gotCharm_") && int.TryParse(name.Substring("gotCharm_".Length), out var charm)) {
             return CharmIconList.Instance ? CharmIconList.Instance.GetSprite(charm) : null;
         }

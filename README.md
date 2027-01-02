@@ -59,9 +59,10 @@ Would you rather beat every boss yourself? Choose **Everyone has their own** ene
 
 Two controllers, one PC, one game: press **Start Multiplayer > Local co-op** and pick a save. The camera keeps both of you in the picture,
 or choose **Screen: Split** and each of you gets their own half and can go anywhere.
+Player 2 can have their own name and skin.
 Friends can join you two online at the same time. The menu asks who else can join before you pick the save.
 It is new, and only for Hollow Knight 1.5.12620 for now. It needs about 1.4 GB of free memory, or 2.2 GB for split screen. It should also work on Linux, Steam Deck
-and Mac, but nobody has tried it there yet, so please tell me if it does. On the shared screen, player 2
+and Mac (also with CrossOver), but nobody has tried it there yet, so please tell me if it does. On the shared screen, player 2
 can't open the inventory, change charms, shop or talk to anyone.
 
 ## Built-in skins

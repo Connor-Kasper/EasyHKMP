@@ -549,6 +549,7 @@ internal class SkinManager {
 
         StoreDefaultPlayerSkin();
         OwnMasks.SetLook(BuiltInSkins.GetMaskLook(LocalSkin?.Hash));
+        HudSkin.SetSkin(LocalSkin?.Files);
 
         // Another mod can have changed the knight of a player who doesn't use our skins
         var playerObject = HeroController.instance.gameObject;

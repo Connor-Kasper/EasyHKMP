@@ -122,6 +122,13 @@ internal class HealthManagerComponent : EntityComponent {
 
         Logger.Info("HealthManager Die was called on host entity");
 
+        // The cages in the Colosseum tell their enemy which arena has to count its death. While another player simulates the
+        // arena they only find its copy, so after we took over, the wave would never end
+        var arena = ReflectionHelper.GetField<HealthManager, GameObject>(self, "battleScene");
+        if (arena && Entity.GetHostObject(arena) is { } hostArena && hostArena) {
+            self.SetBattleScene(hostArena);
+        }
+
         // An enemy with a special death only goes on to its next phase. Some FSMs make the enemy alive again right away,
         // before the next update would see it dead, such as that of the Flukefeys
         if (!self.GetIsDead() && !ReflectionHelper.GetField<HealthManager, bool>(self, "hasSpecialDeath")) {

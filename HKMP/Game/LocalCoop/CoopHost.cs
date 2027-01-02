@@ -5,6 +5,7 @@ using System.Collections;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 using GlobalEnums;
 using Hkmp.Game.Client;
@@ -48,6 +49,11 @@ internal class CoopHost {
     /// How long the hidden copy can say nothing before it is started again. It says nothing while it loads a room.
     /// </summary>
     private const float SilenceTime = 60f;
+
+    /// <summary>
+    /// The time between two looks at what the buttons of player 2 do, in seconds.
+    /// </summary>
+    private const float ButtonsInterval = 1f;
 
     /// <summary>
     /// The buttons of player 2 that pause the game, and that bring them to player 1.
@@ -99,6 +105,18 @@ internal class CoopHost {
     private Task<HiddenProcess> _start;
     private HiddenProcess _process;
     private InputDevice _pad;
+
+    /// <summary>
+    /// The name under which the game saves what the buttons of that controller do, or null if it is not known yet.
+    /// </summary>
+    private string _buttonsKey;
+    private GamepadType _padType;
+    private float _nextButtonsTime;
+
+    /// <summary>
+    /// Whether the menu is open in which the buttons of a controller are changed.
+    /// </summary>
+    private bool _isInButtonMenu;
 
     /// <summary>
     /// The controller that player 1 used last, or null if they only used the keyboard.
@@ -173,7 +191,7 @@ internal class CoopHost {
     /// Get the path of the running program of the game.
     /// </summary>
     private static string GetProgramPath() {
-        if (Computer.Kind is CoopSystem.Windows or CoopSystem.Proton) {
+        if (Computer.IsWindowsGame) {
             return Process.GetCurrentProcess().MainModule!.FileName;
         }
 
@@ -255,6 +273,9 @@ internal class CoopHost {
             return problem;
         }
 
+        SecondCopy.Username = string.IsNullOrEmpty(modSettings.PlayerTwoName)
+            ? SecondCopy.DefaultUsername
+            : modSettings.PlayerTwoName;
         if (!AuthUtil.IsValidAuthKey(modSettings.PlayerTwoKey)) {
             modSettings.PlayerTwoKey = AuthUtil.GenerateAuthKey();
         }
@@ -277,6 +298,7 @@ internal class CoopHost {
         MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
         ModHooks.ApplicationQuitHook += Stop;
         On.GameManager.BeginSceneTransition += OnBeginSceneTransition;
+        On.InputHandler.SetActiveGamepadType += OnSetActiveGamepadType;
         _camera?.Register();
 
         StartProcess();
@@ -296,6 +318,7 @@ internal class CoopHost {
         MonoBehaviourUtil.Instance.OnUpdateEvent -= OnUpdate;
         ModHooks.ApplicationQuitHook -= Stop;
         On.GameManager.BeginSceneTransition -= OnBeginSceneTransition;
+        On.InputHandler.SetActiveGamepadType -= OnSetActiveGamepadType;
         _camera?.Deregister();
         _split?.Deregister();
         _split = null;
@@ -339,6 +362,7 @@ internal class CoopHost {
         Guest = new GuestMessage();
         _doorNumber = _passedDoor = 0;
         _message.RefusedDoor = 0;
+        _message.Skin = Skin;
 
         _split?.Deregister();
         _split = null;
@@ -351,7 +375,7 @@ internal class CoopHost {
         var ownFolder = Application.persistentDataPath;
         var ownCompany = Application.companyName;
         var variables = SecondCopy.GetVariables(
-            _link.Port, token, Process.GetCurrentProcess().Id, _modSettings.PlayerTwoKey, GetSkin(),
+            _link.Port, token, Process.GetCurrentProcess().Id, _modSettings.PlayerTwoKey, Skin,
             IsSplit, _folder.Company
         );
 
@@ -462,7 +486,7 @@ internal class CoopHost {
             "Player 2 could not start: the game has to be on a normal Windows drive (NTFS) that it can write to.",
         CoopSystem.Proton or CoopSystem.Linux =>
             "Player 2 could not start: the game has to be on a normal Linux drive (like ext4 or btrfs, not FAT32 or exFAT) that it can write to.",
-        CoopSystem.Mac =>
+        CoopSystem.Mac or CoopSystem.CrossOver =>
             "Player 2 could not start: the game has to be on a normal Mac drive (APFS) that it can write to.",
         _ =>
             "Player 2 could not start: the game has to be on a drive that it can write to."
@@ -490,9 +514,12 @@ internal class CoopHost {
     }
 
     /// <summary>
-    /// Get the character of player 2, which is never the one of player 1.
+    /// The name of the skin of player 2, or nothing for the default skin. Until they choose one, it is never that of player 1.
     /// </summary>
-    private string GetSkin() => _modSettings.Skin == PlayerTwoSkin ? OtherPlayerTwoSkin : PlayerTwoSkin;
+    public string Skin {
+        get => _modSettings.PlayerTwoSkin ?? (_modSettings.Skin == PlayerTwoSkin ? OtherPlayerTwoSkin : PlayerTwoSkin);
+        set => _message.Skin = _modSettings.PlayerTwoSkin = value;
+    }
 
     private void OnMessage(GuestMessage guest) {
         if (guest.Error != "" && guest.Error != Guest.Error) {
@@ -553,6 +580,7 @@ internal class CoopHost {
         _twins.Clear();
 
         _pad = pad;
+        _buttonsKey = null;
         if (pad == null) {
             return;
         }
@@ -647,6 +675,12 @@ internal class CoopHost {
             return;
         }
 
+        UpdateButtons();
+        if (_isInButtonMenu) {
+            Array.Clear(_message.Controls, 0, _message.Controls.Length);
+            return;
+        }
+
         PadControls.Read(_pad, _message.Controls);
 
         if (PauseButtons.Any(button => _pad.GetControl(button).WasPressed)) {
@@ -669,6 +703,69 @@ internal class CoopHost {
         if (_pad.LeftStickButton.IsPressed && _pad.RightStickButton.IsPressed) {
             Call();
         }
+    }
+
+    /// <summary>
+    /// Pass on what the buttons of player 2 do. The game saves that for each kind of controller, and only this copy has it.
+    /// </summary>
+    private void UpdateButtons() {
+        var input = InputHandler.Instance;
+        var ui = UIManager.instance;
+        if (!input || !ui || input.gamepadState == GamepadState.DETACHED) {
+            return;
+        }
+
+        var isInMenu = ui.menuState == MainMenuState.REMAP_GAMEPAD_MENU && ui.uiState != UIState.PLAYING;
+        if (isInMenu != _isInButtonMenu) {
+            _isInButtonMenu = isInMenu;
+            _buttonsKey = null;
+            if (isInMenu) {
+                // The menu waits for a button of the controller that is used
+                _pad.Passive = false;
+            } else {
+                TakeFromPlayerOne(_pad);
+            }
+        }
+
+        if (isInMenu || _buttonsKey != null && Time.unscaledTime < _nextButtonsTime) {
+            return;
+        }
+
+        _nextButtonsTime = Time.unscaledTime + ButtonsInterval;
+        var playerOnePad = _playerOnePad ?? _firstPad;
+        if (_buttonsKey == null || playerOnePad == null && input.activeGamepadType != _padType) {
+            // Only the game knows which kind it is. If player 1 has the keyboard, its menu stays at the controller of player 2
+            input.SetActiveGamepadType(_pad);
+            _padType = input.activeGamepadType;
+            // Some kinds share their buttons. In the older version of the game, this method is private
+            _buttonsKey = "Controller" + typeof(GameSettings)
+                .GetMethod("RemapGamepadTypeForSettings", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
+                .Invoke(global::GameManager.instance.gameSettings, [_padType]);
+            if (playerOnePad != null) {
+                input.SetActiveGamepadType(playerOnePad);
+            }
+        }
+
+#if GAME_12620
+        _message.Buttons = Platform.Current.LocalSharedData.GetString(_buttonsKey, "");
+#else
+        _message.Buttons = Platform.Current.SharedData.GetString(_buttonsKey, "");
+#endif
+    }
+
+    /// <summary>
+    /// Callback method for when the game goes to another controller. Its menu for the buttons only saves them when it is left, so
+    /// what one player changed there would be lost as soon as the other one touches their controller.
+    /// </summary>
+    private void OnSetActiveGamepadType(
+        On.InputHandler.orig_SetActiveGamepadType orig, InputHandler self, InputDevice device
+    ) {
+        if (_isInButtonMenu) {
+            self.SendButtonBindingsToGameSettings();
+            global::GameManager.instance.gameSettings.SaveGamepadSettings(self.activeGamepadType);
+        }
+
+        orig(self, device);
     }
 
     private static void TogglePause() {

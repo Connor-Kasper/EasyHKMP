@@ -47,6 +47,27 @@ internal class TrialSync {
     private static readonly string[] WonStates = [RewardState, "Geo Given Pause", "Open Gates"];
 
     /// <summary>
+    /// What controls the waves, and the number in it that counts the enemies.
+    /// </summary>
+    private const string WavesFsmName = "Battle Control";
+    private const string EnemiesVariable = "Battle Enemies";
+
+    /// <summary>
+    /// The states of a cage that is about to let its enemy go.
+    /// </summary>
+    private static readonly string[] BusyCageStates = ["Spawn Pause", "Anim", "Spawn", "Pause", "Summon", "Summon Init"];
+
+    /// <summary>
+    /// How far from the middle of the arena an enemy can be.
+    /// </summary>
+    private const float ArenaReach = 50f;
+
+    /// <summary>
+    /// How many checks in a row nobody has to be there before a wave is over, about 8 seconds.
+    /// </summary>
+    private const int EmptyChecks = 16;
+
+    /// <summary>
     /// The number of seconds between checks.
     /// </summary>
     private const float Interval = 0.5f;
@@ -56,6 +77,11 @@ internal class TrialSync {
     private readonly Func<bool> _areBossesShared;
 
     private float _nextTime;
+
+    /// <summary>
+    /// For how many checks in a row nobody was left in the wave, although it goes on.
+    /// </summary>
+    private int _emptyChecks;
 
     /// <summary>
     /// Whether the trial in this room was won.
@@ -96,11 +122,22 @@ internal class TrialSync {
         part.name == RewardName && part.parent && part.parent.name.StartsWith(ManagerName);
 
     /// <summary>
+    /// Whether a trial is in the scene with the given name.
+    /// </summary>
+    public static bool IsTrial(string scene) => scene != null && Trials.ContainsKey(scene);
+
+    /// <summary>
+    /// Get the scene of the trial with the given tag, or null if there is none.
+    /// </summary>
+    public static string FindTrial(int tag) => Trials.Keys.FirstOrDefault(scene => SceneTag.Get(scene) == tag);
+
+    /// <summary>
     /// Forget the previous room.
     /// </summary>
     public void Clear() {
         _isWon = false;
         _waitingChecks = 0;
+        _emptyChecks = 0;
         _nextTime = 0f;
         _arena = null;
         _reward = null;
@@ -166,7 +203,55 @@ internal class TrialSync {
         }
 
         OpenArena(arena, isCompleted);
+
+        if (isShared && arena) {
+            CheckWave(arena);
+        }
     }
+
+    /// <summary>
+    /// The arena counts the enemies that are left in a wave. If one dies just when the player who simulates the arena
+    /// leaves, the next one does not hear about it anymore, and the wave would never end. So if the cages are empty and no
+    /// enemy has been there for a while, the wave is over.
+    /// </summary>
+    private void CheckWave(PlayMakerFSM arena) {
+        var control = arena.GetComponents<PlayMakerFSM>().FirstOrDefault(fsm => fsm.FsmName == WavesFsmName);
+        var enemies = control ? control.FsmVariables.FindFsmInt(EnemiesVariable) : null;
+        if (enemies == null || enemies.Value <= 0 || !control.ActiveStateName.StartsWith("Wave") || IsAnyoneLeft(arena, control.ActiveStateName)) {
+            _emptyChecks = 0;
+            return;
+        }
+
+        _emptyChecks++;
+        if (_emptyChecks > EmptyChecks) {
+            _emptyChecks = 0;
+            Logger.Info($"Nobody is left in {control.ActiveStateName}, but {enemies.Value} were counted, so it is over");
+            enemies.Value = 0;
+        }
+    }
+
+    /// <summary>
+    /// Whether an enemy still waits for its own wave. The mages are not in cages, but in the arena from the start, unseen.
+    /// </summary>
+    private static bool IsOfOtherWave(Transform enemy, PlayMakerFSM arena, string wave) {
+        for (var part = enemy.parent; part && part != arena.transform; part = part.parent) {
+            if (part.name.StartsWith("Wave ")) {
+                return part.name != wave && !wave.StartsWith(part.name + " ");
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsAnyoneLeft(PlayMakerFSM arena, string wave) =>
+        Object.FindObjectsOfType<HealthManager>().Any(enemy => !enemy.isDead && enemy.hp > 0 &&
+            // The beast of the God Tamer waits far away from the arena
+            Mathf.Abs(enemy.transform.position.x - arena.transform.position.x) < ArenaReach &&
+            !IsOfOtherWave(enemy.transform, arena, wave)) ||
+        Object.FindObjectsOfType<PlayMakerFSM>().Any(fsm =>
+            fsm.name.StartsWith("Grub Mimic") ||
+            fsm.FsmName == "Spawn" && fsm.transform.IsChildOf(arena.transform) &&
+            BusyCageStates.Contains(fsm.ActiveStateName));
 
     private void SendWon(string scene) =>
         _send.Invoke(new RoomEvent { Type = RoomEventType.TrialWon, Key = SceneTag.Get(scene) });

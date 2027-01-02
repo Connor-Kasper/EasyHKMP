@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using GlobalEnums;
 using Hkmp.Game.Client.Skin;
+using Hkmp.Game.LocalCoop;
 using Hkmp.Game.Settings;
 using Hkmp.Imports;
 using Hkmp.Networking.Client;
@@ -168,6 +169,19 @@ internal class SkinPicker {
     /// The skin in the middle of the wheel, or null for the default skin.
     /// </summary>
     private InstalledSkin SelectedSkin => _skins[GetIndex(_position)];
+
+    /// <summary>
+    /// Whether the skin is for player 2 in local co-op.
+    /// </summary>
+    private bool _isForPlayerTwo;
+
+    /// <summary>
+    /// The name of the skin that is worn now, or null for the default skin.
+    /// </summary>
+    private string ChosenName => !_isForPlayerTwo ? _modSettings.Skin
+        : string.IsNullOrEmpty(CoopHost.Current?.Skin) ? null : CoopHost.Current.Skin;
+
+    private InstalledSkin ChosenSkin => _skinManager.Skins.FirstOrDefault(skin => skin.Name == ChosenName);
 
     private static int Health => PlayerData.instance.GetInt(nameof(PlayerData.health)) +
                                  PlayerData.instance.GetInt(nameof(PlayerData.healthBlue));
@@ -444,6 +458,8 @@ internal class SkinPicker {
         _opening = Opening.None;
         IsOpen = true;
 
+        _isForPlayerTwo = false;
+        _view.SetPlayer(null);
         FindSkins();
         _shownPosition = _position;
         _row = Row.Wheel;
@@ -458,7 +474,7 @@ internal class SkinPicker {
         _previews.Start();
         WantPreviews(_position);
 
-        var missingName = _modSettings.Skin != null && _skinClient.ChosenSkin == null ? _modSettings.Skin : null;
+        var missingName = ChosenName != null && ChosenSkin == null ? ChosenName : null;
         if (missingName != null) {
             _view.SetMessage($"'{missingName}' is no longer in your Skins folder.", true);
         } else if (_skins.All(skin => skin == null || skin.Files.IsBuiltIn)) {
@@ -479,7 +495,7 @@ internal class SkinPicker {
     /// </summary>
     private void FindSkins() {
         _skins = new InstalledSkin[] { null }.Concat(_skinManager.Skins).ToList();
-        _position = Mathf.Max(0, _skins.IndexOf(_skinClient.ChosenSkin));
+        _position = Mathf.Max(0, _skins.IndexOf(ChosenSkin));
     }
 
     /// <summary>
@@ -588,6 +604,8 @@ internal class SkinPicker {
             OnSubmit();
         } else if (_input.Save && _row == Row.Presets) {
             SavePreset();
+        } else if (_input.Switch && CoopHost.Current != null) {
+            SwitchPlayer();
         }
 
         if (IsOpen) {
@@ -623,10 +641,32 @@ internal class SkinPicker {
         }
     }
 
+    /// <summary>
+    /// Go to the skin of the other player at this computer.
+    /// </summary>
+    private void SwitchPlayer() {
+        _isForPlayerTwo = !_isForPlayerTwo;
+        _view.SetPlayer(_isForPlayerTwo ? SecondCopy.Username : null);
+        _view.SetMessage(null, false);
+
+        _position = Mathf.Max(0, _skins.IndexOf(ChosenSkin));
+        _shownPosition = _position;
+        _row = Row.Wheel;
+        ShowRow();
+    }
+
+    private void Choose(InstalledSkin skin) {
+        if (!_isForPlayerTwo) {
+            _skinClient.Choose(skin);
+        } else if (CoopHost.Current != null) {
+            CoopHost.Current.Skin = skin?.Name ?? "";
+        }
+    }
+
     private void OnSubmit() {
         switch (_row) {
             case Row.Wheel:
-                _skinClient.Choose(SelectedSkin);
+                Choose(SelectedSkin);
                 Close();
                 break;
             case Row.Presets:
@@ -739,7 +779,7 @@ internal class SkinPicker {
         if (preset == null) {
             SavePreset();
         } else if (TryFind(preset, out var index)) {
-            _skinClient.Choose(_skins[index]);
+            Choose(_skins[index]);
             Close();
         } else {
             _view.SetMessage($"'{preset.Name}' is no longer in your Skins folder.", true);
@@ -797,6 +837,10 @@ internal class SkinPicker {
             case Row.Option:
                 _hints.Add((submit, "Change", ChangeOption));
                 break;
+        }
+
+        if (CoopHost.Current != null) {
+            _hints.Add(([actions.quickMap], _isForPlayerTwo ? "Your skin" : $"{SecondCopy.Username}'s skin", SwitchPlayer));
         }
 
         _hints.Add(([actions.menuCancel], "Close", Close));
@@ -867,8 +911,8 @@ internal class SkinPicker {
         var details = $"{GetIndex(_position) + 1} of {count}";
         if (isSelectedFailed) {
             details += "  -  its Knight.png can't be read";
-        } else if (selectedSkin == _skinClient.ChosenSkin) {
-            details += "  -  you wear this one";
+        } else if (selectedSkin == ChosenSkin) {
+            details += _isForPlayerTwo ? "  -  they wear this one" : "  -  you wear this one";
         }
 
         _view.SetSkin(GetName(selectedSkin), details);

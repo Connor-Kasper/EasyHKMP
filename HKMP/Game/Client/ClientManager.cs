@@ -109,6 +109,11 @@ internal class ClientManager : IClientManager {
     private readonly GodhomeDeath _godhomeDeath;
 
     /// <summary>
+    /// Brings our player back if the game does not do it after a death.
+    /// </summary>
+    private readonly DeathRecovery _deathRecovery;
+
+    /// <summary>
     /// Shows the health of the other players.
     /// </summary>
     private readonly FriendHealth _friendHealth;
@@ -352,6 +357,7 @@ internal class ClientManager : IClientManager {
         _roomManager.AreBossesShared = () => _fullSynchronisation && !OwnBosses.IsOn;
 
         _godhomeDeath = new GodhomeDeath();
+        _deathRecovery = new DeathRecovery();
         _pantheonSync = new PantheonSync(
             netClient,
             () => _fullSynchronisation && !OwnBosses.IsOn,
@@ -463,6 +469,7 @@ internal class ClientManager : IClientManager {
         _gamePatcher.RegisterHooks();
         _fsmPatcher.RegisterHooks();
         _godhomeDeath.RegisterHooks();
+        _deathRecovery.RegisterHooks();
 
         if (_fullSynchronisation) {
             _entityManager.RegisterHooks();
@@ -508,6 +515,7 @@ internal class ClientManager : IClientManager {
         _gamePatcher.DeregisterHooks();
         _fsmPatcher.DeregisterHooks();
         _godhomeDeath.DeregisterHooks();
+        _deathRecovery.DeregisterHooks();
 
         if (_fullSynchronisation) {
             _entityManager.DeregisterHooks();
@@ -1519,6 +1527,21 @@ internal class ClientManager : IClientManager {
     /// Show the skins of the other players again after the player changed whose they want to see.
     /// </summary>
     public void UpdateShownSkins() => _playerManager.UpdateShownSkins();
+
+    /// <summary>
+    /// Wear the skin with the given name.
+    /// </summary>
+    /// <param name="name">The name, or nothing for the default skin.</param>
+    /// <returns>Whether there is such a skin. If not, the player keeps the one they have.</returns>
+    public bool ChooseSkin(string name) {
+        var skin = SkinManager.Skins.FirstOrDefault(installed => installed.Name == name);
+        if (skin == null && name != "") {
+            return false;
+        }
+
+        SkinClient.Choose(skin);
+        return true;
+    }
 
     /// <summary>
     /// Move the player with the given name in this room to a position right away.

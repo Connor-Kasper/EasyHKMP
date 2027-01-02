@@ -22,6 +22,16 @@ internal class ModSettings {
     public string PlayerTwoKey { get; set; }
 
     /// <summary>
+    /// The name of player 2 in local co-op, or null for the normal one.
+    /// </summary>
+    public string PlayerTwoName { get; set; }
+
+    /// <summary>
+    /// The name of the skin of player 2 in local co-op, empty for the default skin, or null if none was chosen yet.
+    /// </summary>
+    public string PlayerTwoSkin { get; set; }
+
+    /// <summary>
     /// Whether each player in local co-op has their own half of the screen, instead of both being in one picture.
     /// </summary>
     public bool SplitScreen { get; set; }

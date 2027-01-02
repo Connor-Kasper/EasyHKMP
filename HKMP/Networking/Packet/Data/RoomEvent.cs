@@ -72,6 +72,12 @@ internal enum RoomEventType : byte {
     /// <summary>A trial of the Colosseum was won, from the player that simulates it.</summary>
     TrialWon = 20,
 
+    /// <summary>A trial of the Colosseum can be entered, because a player chose it or is in it. Goes to everyone.</summary>
+    TrialOpen = 21,
+
+    /// <summary>A player in the lobby of the Colosseum asks if someone is in a trial. Goes to everyone.</summary>
+    TrialRequest = 22,
+
     /// <summary>A player took something that is counted, with the rule Shared Items. Only for the server.</summary>
     ItemFound = 30,
 
@@ -148,7 +154,8 @@ internal class RoomEvent : IPacketData {
     /// Whether the event goes to all players instead of only those in the same room.
     /// </summary>
     public bool IsForEveryone =>
-        Type is RoomEventType.ShadeInfo or RoomEventType.ShadeKilled or RoomEventType.ShadeRequest;
+        Type is RoomEventType.ShadeInfo or RoomEventType.ShadeKilled or RoomEventType.ShadeRequest
+            or RoomEventType.TrialOpen or RoomEventType.TrialRequest;
 
     /// <summary>
     /// Whether the event is about shared Geo, which the server keeps track of.

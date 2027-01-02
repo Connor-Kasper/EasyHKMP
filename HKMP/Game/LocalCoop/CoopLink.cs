@@ -70,6 +70,16 @@ internal class HostMessage : CoopMessage {
     public float Volume;
 
     /// <summary>
+    /// The name of the skin of player 2, or nothing for the default skin.
+    /// </summary>
+    public string Skin = "";
+
+    /// <summary>
+    /// What the buttons of player 2 do, in the form in which the game saves it, or nothing if they never changed that.
+    /// </summary>
+    public string Buttons = "";
+
+    /// <summary>
     /// How strong player 1 is: the values of <see cref="StrengthNames"/>.
     /// </summary>
     public readonly short[] Strength = new short[StrengthNames.Length];
@@ -97,6 +107,8 @@ internal class HostMessage : CoopMessage {
         writer.Write(ViewWidth);
         writer.Write(ViewHeight);
         writer.Write(Volume);
+        writer.Write(Skin ?? "");
+        writer.Write(Buttons ?? "");
         foreach (var value in Strength) {
             writer.Write(value);
         }
@@ -116,6 +128,8 @@ internal class HostMessage : CoopMessage {
         ViewWidth = reader.ReadInt16();
         ViewHeight = reader.ReadInt16();
         Volume = reader.ReadSingle();
+        Skin = reader.ReadString();
+        Buttons = reader.ReadString();
         for (var i = 0; i < Strength.Length; i++) {
             Strength[i] = reader.ReadInt16();
         }

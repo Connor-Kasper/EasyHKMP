@@ -201,6 +201,11 @@ internal class ModServerManager : ServerManager {
                 // In a randomized world, this depends on what the players took, so it needs all of the data
                 PlayerData.instance.SetIntInternal(ServerSaveData.GrubsVarName, ServerSaveData.UpdateGrubs());
 
+                // Older versions could count too many or too few flames, which kept the way to the Nightmare King closed
+                if (ServerSaveData.UpdateFlames() is { } flames) {
+                    PlayerData.instance.SetIntInternal(ServerSaveData.FlamesVarName, flames);
+                }
+
                 SharedGeo.OwnerKey = _modSettings.AuthKey;
             }
 

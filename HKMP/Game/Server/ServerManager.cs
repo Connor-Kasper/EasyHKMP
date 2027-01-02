@@ -2511,6 +2511,28 @@ internal abstract class ServerManager : IServerManager {
     }
 
     /// <summary>
+    /// Update the number of collected flames and send it.
+    /// </summary>
+    /// <param name="onlyTo">The ID of the only player that gets it, or null for all players.</param>
+    /// <param name="isNewLevel">Whether the flames of the level before were just handed over.</param>
+    /// <returns>Whether the number is known.</returns>
+    private bool SendFlames(ushort? onlyTo = null, bool isNewLevel = false) {
+        if (ServerSaveData.UpdateFlames(isNewLevel) is not { } count ||
+            !SaveDataMapping.Instance.PlayerDataIndices.TryGetValue(ServerSaveData.FlamesVarName, out var index)) {
+            return false;
+        }
+
+        var encodedCount = EncodeUtil.EncodeSaveDataValue(count);
+        foreach (var playerId in _playerData.Keys) {
+            if (onlyTo == null || onlyTo == playerId) {
+                _netServer.GetUpdateManagerForClient(playerId)?.SetSaveUpdate(index, encodedCount);
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Update the number of freed grubs and send it to all players.
     /// </summary>
     /// <param name="added">How many grubs were freed just now.</param>
@@ -2742,6 +2764,11 @@ internal abstract class ServerManager : IServerManager {
             return;
         }
 
+        // The number of collected flames follows from which ones were taken. The player can have counted something else
+        if (pdVarName == ServerSaveData.FlamesVarName && SendFlames(id)) {
+            return;
+        }
+
         // Each player sends the play time of the world as far as they know it, so only a higher one is new
         if (pdVarName == WorldPlayTime.Name &&
             ServerSaveData.GlobalSaveData.TryGetValue(packet.SaveDataIndex, out var storedTime) &&
@@ -2843,6 +2870,11 @@ internal abstract class ServerManager : IServerManager {
 
             if (GuardianNames.Contains(pdVarName)) {
                 SendGuardiansDefeated();
+            }
+
+            if (ServerSaveData.IsFlame(packet.SaveDataIndex)) {
+                SendFlames(isNewLevel: pdVarName == ServerSaveData.GrimmchildLevelVarName &&
+                                       (oldValue == null || !oldValue.SequenceEqual(packet.Value)));
             }
 
             // Also if it was freed before, because the sender counted it in their own game

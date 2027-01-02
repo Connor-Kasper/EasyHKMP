@@ -34,7 +34,7 @@ internal abstract class HiddenProcess : IDisposable {
         IReadOnlyList<string> arguments,
         IDictionary<string, string> variables
     ) => Computer.Kind switch {
-        CoopSystem.Windows or CoopSystem.Proton => new WindowsProcess(program, arguments, variables),
+        CoopSystem.Windows or CoopSystem.Proton or CoopSystem.CrossOver => new WindowsProcess(program, arguments, variables),
         CoopSystem.Linux or CoopSystem.Mac => new UnixProcess(program, arguments, variables),
         _ => throw new PlatformNotSupportedException("local co-op does not work on this system")
     };
@@ -46,6 +46,7 @@ internal abstract class HiddenProcess : IDisposable {
         switch (Computer.Kind) {
             case CoopSystem.Windows:
             case CoopSystem.Proton:
+            case CoopSystem.CrossOver:
                 WindowsProcess.EndWith(processId);
                 break;
             case CoopSystem.Linux:
@@ -65,6 +66,7 @@ internal abstract class HiddenProcess : IDisposable {
         switch (Computer.Kind) {
             case CoopSystem.Windows:
             case CoopSystem.Proton:
+            case CoopSystem.CrossOver:
                 WindowsProcess.EndNow();
                 break;
             case CoopSystem.Linux:

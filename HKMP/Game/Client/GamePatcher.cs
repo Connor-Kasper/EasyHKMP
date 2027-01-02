@@ -112,6 +112,12 @@ internal class GamePatcher {
     }
     
     /// <summary>
+    /// Whether an object is one of the thorns of Hornet Sentinel, which break when they are hit. Only the thorns in the game of
+    /// the scene host can do that, so the hits of the other players have to count there as well.
+    /// </summary>
+    private static bool IsThorn(TinkEffect tinkEffect) => tinkEffect.name.StartsWith("Hornet Barb");
+
+    /// <summary>
     /// IL hook to change the TinkEffect OnTriggerEnter2D to not trigger certain effects of it on remote players.
     /// This method will insert IL to check whether the player responsible for the attack is the local player and
     /// based on this, omit certain effects.
@@ -240,8 +246,9 @@ internal class GamePatcher {
             // Define a label to branch to
             var afterSendEventLabel = c.DefineLabel();
             
-            // Emit the 'isLocalPlayer' bool to the stack
-            c.EmitDelegate(() => isLocalPlayer);
+            // Load the TinkEffect onto the stack and emit whether this hit counts
+            c.Emit(OpCodes.Ldarg_0);
+            c.EmitDelegate<Func<TinkEffect, bool>>(tinkEffect => isLocalPlayer || IsThorn(tinkEffect));
             // Emit the instruction for branching after the 'SendEvent' call in case of a remote player hit
             c.Emit(OpCodes.Brfalse, afterSendEventLabel);
             

@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using GlobalEnums;
+using Hkmp.Game.LocalCoop;
 using Hkmp.Game.Randomizer;
 using Hkmp.Game.Server.Save;
 using Hkmp.Networking.Packet.Data;
@@ -90,6 +91,9 @@ internal class ItemSync {
         ["hasWhiteKey"] = "INV_NAME_WHITEKEY",
         ["hasLoveKey"] = "INV_NAME_LOVEKEY",
         ["hasKingsBrand"] = "INV_NAME_KINGSBRAND",
+        ["fragileHealth_unbreakable"] = "CHARM_NAME_23_G",
+        ["fragileGreed_unbreakable"] = "CHARM_NAME_24_G",
+        ["fragileStrength_unbreakable"] = "CHARM_NAME_25_G",
         ["gotQueenFragment"] = "CHARM_NAME_36_A",
         ["gotKingFragment"] = "CHARM_NAME_36_A",
         [SharedItemTable.RoyalCharmState] = "CHARM_NAME_36_C",
@@ -143,6 +147,20 @@ internal class ItemSync {
     private const string NailsmithRoom = "Room_nailsmith";
     private const string NailsmithName = "Nailsmith";
     private static readonly string[] NailsmithQuietStates = ["Init", "Idle"];
+
+    /// <summary>
+    /// The room of Divine and her object, with the states of her conversation in which nobody talks to her. Also the states in
+    /// which she asks for a charm or for Geo, and the variable with the charm that it is about, from 1 on in the order of
+    /// <see cref="DivineCharms"/>.
+    /// </summary>
+    private const string DivineRoom = "Grimm_Divine";
+    private const string DivineName = "Divine NPC";
+    private const string DivineCharmVariable = "Current Charm";
+    private static readonly string[] DivineQuietStates = ["Init", "Idle", "Poo Charm", "Spawn Ready"];
+    private static readonly string[] DivineQuestionStates = [QuestionState, "Send Text 2"];
+    private static readonly string[] DivineCharms = [
+        "fragileHealth_unbreakable", "fragileGreed_unbreakable", "fragileStrength_unbreakable"
+    ];
 
     /// <summary>
     /// The FSMs of a shop: the shop itself, the list of what it sells and the question whether to buy it. Also the states in
@@ -607,10 +625,11 @@ internal class ItemSync {
 
         if (_grants.Count > 0 && CanGive()) {
             var isTaking = Object.FindObjectsOfType<PersistentBoolItem>().Any(IsTaking);
-            var isTrading = _grants.Any(IsForTrade) && (IsTalkingToNailsmith() || IsShopOpen());
+            var isTrading = _grants.Any(IsForTrade) && (IsTalkingToNailsmith() || IsTalkingToDivine() || IsShopOpen());
             var askedCounter = _grants.Any(IsForQuestion) ? GetAskedCounter() : null;
             if (isTrading) {
                 CheckNailsmithQuestion();
+                CheckDivineQuestion();
             }
 
             // What changes the same counted thing is given in order, so something spent that has to wait is never taken
@@ -673,10 +692,10 @@ internal class ItemSync {
     /// </summary>
     /// <param name="grant">What they get.</param>
     /// <param name="isTaking">Whether they are taking something at this moment, which can be the same thing.</param>
-    /// <param name="isTrading">Whether they talk to the Nailsmith or have a shop open.</param>
+    /// <param name="isTrading">Whether they talk to the Nailsmith or Divine, or have a shop open.</param>
     /// <param name="askedCounter">What they are asked to use up, or null.</param>
     private static bool CanGive(Grant grant, bool isTaking, bool isTrading, string askedCounter) {
-        // What the Nailsmith, a shop or a door counts on must not change while the player is busy there, however long that
+        // What the Nailsmith, Divine, a shop or a door counts on must not change while the player is busy there, however long that
         // takes. Something spent after that is still taken away, so nothing is spent twice
         if (isTrading && IsForTrade(grant) || askedCounter != null && grant.Items.Any(item => item.Key == askedCounter)) {
             return false;
@@ -697,11 +716,12 @@ internal class ItemSync {
     }
 
     /// <summary>
-    /// Whether a grant changes what the Nailsmith or a shop counts on: an upgrade of the nail, or something that another
-    /// player spent.
+    /// Whether a grant changes what the Nailsmith, Divine or a shop counts on: an upgrade of the nail, a charm that became
+    /// unbreakable, or something that another player spent.
     /// </summary>
-    private static bool IsForTrade(Grant grant) =>
-        grant.Items.Any(item => item.Key == SharedItemTable.NailUpgrades || item.Value < 0);
+    private static bool IsForTrade(Grant grant) => grant.Items.Any(item =>
+        item.Key == SharedItemTable.NailUpgrades || SharedItemTable.Unbreakable.ContainsKey(item.Key) || item.Value < 0
+    );
 
     /// <summary>
     /// Whether a grant changes how many the local player has of something that they can be asked to use up.
@@ -818,6 +838,23 @@ internal class ItemSync {
                 item.Key == SharedItemTable.NailUpgrades && item.Value > upgrades.Value
             ))) {
             AnswerQuestionNo($"Getting nail upgrade {upgrades.Value + 1} from another player, not buying it");
+        }
+    }
+
+    /// <summary>
+    /// Say no for the local player when Divine asks for a charm, or for the Geo for it, that they get from another player as
+    /// soon as they are done talking to her.
+    /// </summary>
+    private void CheckDivineQuestion() {
+        var fsm = GetDivineFsm();
+        if (!fsm || !DivineQuestionStates.Contains(fsm.ActiveStateName) ||
+            fsm.FsmVariables.FindFsmInt(DivineCharmVariable) is not { Value: >= 1 and <= 3 } number) {
+            return;
+        }
+
+        var name = DivineCharms[number.Value - 1];
+        if (_grants.Any(grant => grant.Items.Any(item => item.Key == name))) {
+            AnswerQuestionNo($"Getting {name} from another player, not buying it");
         }
     }
 
@@ -986,6 +1023,9 @@ internal class ItemSync {
                 if (spent > 0) {
                     AddMessage(grant.Finder, item.Key, -spent);
                 }
+            } else if (SharedItemTable.Counters.Contains(item.Key) &&
+                       CoopGuest.IsInStrength(item.Key, item.Value, grant.Time)) {
+                Logger.Info($"Player 2 already has {item.Key} {item.Value} from player 1");
             } else if (SharedItemTable.Counters.Contains(item.Key)) {
                 Add(item.Key, item.Value);
                 AddMessage(grant.Finder, item.Key, item.Value);
@@ -1178,7 +1218,9 @@ internal class ItemSync {
 
         pd.SetBoolInternal(name, true);
 
-        if (DerivedData.AllowedNames.TryGetValue(name, out var allowedName)) {
+        if (SharedItemTable.Unbreakable.TryGetValue(name, out var unbreakable)) {
+            MakeUnbreakable(unbreakable.Charm, unbreakable.Given);
+        } else if (DerivedData.AllowedNames.TryGetValue(name, out var allowedName)) {
             pd.SetBoolInternal(allowedName, true);
         } else if (name.StartsWith("gotCharm_")) {
             AddCharm(int.Parse(name.Substring("gotCharm_".Length)));
@@ -1287,6 +1329,42 @@ internal class ItemSync {
         if (fsm && fsm.ActiveStateName == "Idle") {
             fsm.SetState("Idle");
         }
+    }
+
+    /// <summary>
+    /// Get the FSM of the conversation with Divine in her tent, if the local player is there.
+    /// </summary>
+    private static PlayMakerFSM GetDivineFsm() {
+        var gameManager = global::GameManager.instance;
+        if (!gameManager || gameManager.sceneName != DivineRoom) {
+            return null;
+        }
+
+        var divine = GameObject.Find(DivineName);
+        return divine ? FSMUtility.LocateFSM(divine, ConversationFsm) : null;
+    }
+
+    /// <summary>
+    /// Whether the local player talks to Divine right now. Not while the charm that she made lies in front of her.
+    /// </summary>
+    private static bool IsTalkingToDivine() {
+        var fsm = GetDivineFsm();
+        return fsm && !DivineQuietStates.Contains(fsm.ActiveStateName);
+    }
+
+    /// <summary>
+    /// Give a charm that Divine made unbreakable. It is whole again if it was broken, and Divine does not ask for Geo any more
+    /// if she has the one of the local player.
+    /// </summary>
+    private static void MakeUnbreakable(int id, string givenName) {
+        var pd = PlayerData.instance;
+        pd.SetBoolInternal("brokenCharm_" + id, false);
+        pd.SetBoolInternal(givenName, false);
+        AddCharm(id);
+
+        // If a broken heart is worn, its masks come back at the next bench, like when Leg Eater repairs it. Giving them now
+        // would heal the player
+        PlayMakerFSM.BroadcastEvent("CHARM INDICATOR CHECK");
     }
 
     private static void AddCharm(int id) {
