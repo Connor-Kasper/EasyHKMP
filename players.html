@@ -21,7 +21,7 @@ button:disabled{opacity:.5}button:focus-visible{outline:3px solid #fff;outline-o
 .tiles div{background:var(--mid);border-radius:10px;padding:14px 16px}
 .tiles b{display:block;font-size:38px;line-height:1.1}
 .tiles span,small,#s{color:var(--soft);font-size:15px}
-#s{margin:12px 0 0}.note{margin:14px 0 0;padding:12px 16px;border-left:3px solid var(--gold);background:var(--mid);font-size:16px}#s.bad{color:#ffab99}
+#s{margin:12px 0 0}.note{margin:14px 0 0;padding:12px 16px;border-left:3px solid var(--gold);background:var(--mid);font-size:16px}#s.bad{color:#ffab99}.go{margin:12px 0 0}.go a{display:inline-block;padding:10px 18px;border:2px solid var(--gold);border-radius:8px;color:var(--gold);font-size:16px;font-weight:600;text-decoration:none}.go a:focus-visible{outline:3px solid #fff;outline-offset:3px}
 table{border-collapse:collapse;width:100%}td{padding:7px 12px 7px 0;white-space:nowrap}
 td:nth-child(2){text-align:right;font-variant-numeric:tabular-nums}td:last-child{width:100%;padding-right:0}
 i{display:block;height:12px;background:var(--gold);border-radius:0 4px 4px 0;min-width:2px}
@@ -31,16 +31,18 @@ small{display:block;margin-top:28px;border-top:1px solid var(--line);padding-top
 <body>
 <header><h1>Easy HKMP players</h1><button id="r">Refresh</button></header>
 <div class="tiles">
-  <div><b id="e">-</b><span>people got it before easy18, roughly</span></div>
+  <div><b id="p">-</b><span>people</span></div>
   <div><b id="n">-</b><span>downloads, all versions</span></div>
-  <div><b id="p">-</b><span>people on easy18 or newer</span></div>
-  <div><b id="t">-</b><span>of them played today</span></div>
+  <div><b id="t">-</b><span>played today</span></div>
+  <div><b id="m">-</b><span>sponsors right now</span></div>
 </div>
 <p id="s" role="status">Loading...</p>
-<p class="note">Counting people only started with easy18, on Dec 24 at 5:20 pm. Anyone on an older version is missing from the bottom two numbers until they update.</p>
-<h2>Played on easy18 or newer, by day</h2><table id="d"></table>
+<h2>Donations</h2>
+<p class="note" id="g">-</p>
+<p class="go"><a href="https://github.com/sponsors/Connor-Kasper/dashboard">Who gave and how much</a></p>
+<h2>Played, by day</h2><table id="d"></table>
 <h2>Downloads by version</h2><table id="v"></table>
-<small>The estimate is the downloads of the older version with the most, so it is a rough number. "People on easy18 or newer" counts everyone who started the mod, once each, unless they turned Count Me off. "Played" means they hosted or joined a game that day. Downloads leave out our own tests, but someone who updates counts again. The numbers can be about 10 minutes behind.</small>
+<small>"People" counts everyone who started the mod since easy18 (Dec 24), once each, unless they turned Count Me off, plus about how many had it before that. "Played" means they hosted or joined a game that day. Downloads leave out our own tests, but someone who updates counts again. Sponsors are the ones GitHub shows in public, so one-time and private donations may only be on the GitHub page. The numbers can be about 10 minutes behind.</small>
 <script>
 // One person was counted before the first version with the counter, and these many downloads were our own tests
 const EARLY = 1, OWN = 22;
@@ -74,12 +76,21 @@ function table(t, rows) {
   rows.forEach(([a, n]) => { const r = t.insertRow(); r.insertCell().textContent = a; r.insertCell().textContent = n; const b = document.createElement('i'); b.style.width = n / max * 100 + '%'; if (!n) b.style.visibility = 'hidden'; r.insertCell().append(b); });
 }
 function show(x) {
-  $('p').textContent = Math.max(0, x.person - EARLY);
+  // Counting people started with easy18. The older version with the most downloads is about how many had it before
+  const before = x.versions ? Math.max(0, ...x.versions.filter(v => +v[0].slice(4) < 18).map(v => v[1])) - 1 : 0; // one of them was our own test
+  $('p').textContent = Math.max(0, x.person - EARLY) + Math.max(0, before);
   $('t').textContent = (x.days.find(d => d[0] === iso(new Date())) || [0, 0])[1];
   table($('d'), x.days.map(([d, n]) => [new Date(d + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }), n]));
   if (x.versions) {
-    const before = Math.max(0, ...x.versions.filter(v => +v[0].slice(4) < 18).map(v => v[1])) - 1; // one of them was our own test
-    $('e').textContent = before > 0 ? '~' + before : '-'; $('n').textContent = Math.max(0, x.versions.reduce((s, v) => s + v[1], 0) - OWN); table($('v'), x.versions.slice(0, 8)); }
+    $('n').textContent = Math.max(0, x.versions.reduce((s, v) => s + v[1], 0) - OWN); table($('v'), x.versions.slice(0, 8)); }
+}
+async function donations() {
+  try {
+    const n = parseInt((await get('https://img.shields.io/github/sponsors/Connor-Kasper.json')).message, 10);
+    if (isNaN(n)) throw Error('no number');
+    $('m').textContent = n;
+    $('g').textContent = n ? n + (n === 1 ? ' person sponsors' : ' people sponsor') + ' you on GitHub right now.' : 'Nobody sponsors you on GitHub yet.';
+  } catch { $('g').textContent = "Couldn't get the number of sponsors. The button below always has it."; }
 }
 const clock = t => new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
@@ -87,6 +98,7 @@ let old = null, last = 0, busy = false;
 try { old = JSON.parse(localStorage.getItem(KEEP)); if (old) show(old); } catch { old = null; }
 async function load() {
   if (busy) return;
+  donations();
   busy = $('r').disabled = true; $('s').className = ''; $('s').textContent = 'Loading...';
   try {
     let x, slow = false;
